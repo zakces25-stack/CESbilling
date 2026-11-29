@@ -1470,10 +1470,12 @@ let ME = null;      // staff_whoami(): { user_id, email, microsoft, staff{id,nam
 let MS_ON = null;   // is the Azure provider switched on in Supabase (null until asked)
 const isPricing = () => !!(ME && ME.pricing);
 // 29 Nov 2026: the simplified desk (Vick, profiles.pricing_simple; staff_whoami says simple). Pricing-team rights,
-// three things on screen: Pricing (Price a meter, Saved quotes), Pricebooks (Live pricebooks), Customers (everyone).
+// three things on screen: Pricing, Pricebooks (Live pricebooks), Customers (everyone). Pricing holds Price a meter
+// and Saved quotes, and from the evening of 29 Nov (CES) AQ opportunities, Supplier quotes and Contract forms too.
 const isSimple = () => !!(ME && ME.simple && ME.pricing);
 const SIMPLE_SECS = new Set(['pricing', 'customers', 'books']);
-const SIMPLE_SUBS = new Set(['price', 'crm:saved', 'books:live', 'crm:portfolios', 'crm:contracts', 'crm:services',
+const SIMPLE_SUBS = new Set(['price', 'crm:saved', 'aq', 'quotes', 'contracts',
+                             'books:live', 'crm:portfolios', 'crm:contracts', 'crm:services',
                              'crm:documents', 'crm:tenders', 'crm:loas', 'crm:customer']);
 const HOME = () => (isSimple() ? 'pricing' : isPricing() ? 'today' : 'mine');
 
@@ -8124,6 +8126,13 @@ async function exportLive(kind) {
   catch (e) { alert('Could not build the spreadsheet: ' + e.message); }
 }
 
+/** 29 Nov 2026 (CES): a quote document's lines, cheapest annual cost first. Ties: shorter term, then supplier name. */
+function linesByPrice(lines) {
+  const v = (l) => (l == null || l.annual == null || !isFinite(Number(l.annual)) ? Infinity : Number(l.annual));
+  return (lines || []).slice().sort((a, b) => (v(a) - v(b)) || ((a.term || 0) - (b.term || 0))
+    || String(a.name || '').localeCompare(String(b.name || '')));
+}
+
 /**
  * The quote sheet, in CES's own format (see the notes above QUOTE_DECLARATION).
  *
@@ -8133,7 +8142,9 @@ async function exportLive(kind) {
  */
 async function quotePdf(ctx, opt) {
   opt = opt || {};
-  const rows = (ctx && ctx.lines) || [];
+  // 29 Nov 2026 (CES): "it should only sort by price in the final exported pdf". Cheapest first down the sheet,
+  // whatever the term. The term has its own column, so nothing is lost by not grouping on it.
+  const rows = linesByPrice(ctx && ctx.lines);
   if (!rows.length) return null;
   const btn = opt.btn || null;
   const was = btn ? btn.innerHTML : '';
