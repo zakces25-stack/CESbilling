@@ -1323,7 +1323,7 @@
 <script src="/pricing-topline.js?v=2026-11-28.5"></script>
 <!-- 28 Nov 2026 (round 4): the search drop-down, TotalEnergies filling a meter typed in, Meter details, Manual review -->
 <script src="/pricing-meter-tools.js?v=2026-11-28.4"></script>
-<script src="/portal-switch.js?v=2026-11-08.1" data-portal="pricing"></script>
+<script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════════════════
 // CES Pricing Desk
@@ -1469,7 +1469,13 @@ async function signIn() {
 let ME = null;      // staff_whoami(): { user_id, email, microsoft, staff{id,name,roles,uc_name,colour}, pricing, broker, admin, shared, name }
 let MS_ON = null;   // is the Azure provider switched on in Supabase (null until asked)
 const isPricing = () => !!(ME && ME.pricing);
-const HOME = () => (isPricing() ? 'today' : 'mine');
+// 29 Nov 2026: the simplified desk (Vick, profiles.pricing_simple; staff_whoami says simple). Pricing-team rights,
+// three things on screen: Pricing (Price a meter, Saved quotes), Pricebooks (Live pricebooks), Customers (everyone).
+const isSimple = () => !!(ME && ME.simple && ME.pricing);
+const SIMPLE_SECS = new Set(['pricing', 'customers', 'books']);
+const SIMPLE_SUBS = new Set(['price', 'crm:saved', 'books:live', 'crm:portfolios', 'crm:contracts', 'crm:services',
+                             'crm:documents', 'crm:tenders', 'crm:loas', 'crm:customer']);
+const HOME = () => (isSimple() ? 'pricing' : isPricing() ? 'today' : 'mine');
 
 /** Any error Microsoft or Supabase handed back on the address bar, read once and cleared. */
 const OAUTH_ERR = (() => {
@@ -1592,18 +1598,23 @@ const BROKER_SUBS = new Set(['team:mine', 'team:mybook', 'crm:loas', 'crm:portfo
                              'price', 'crm:saved']);
 function secAllowed(sec) {
   if (!ME) return false;
+  if (isSimple()) return SIMPLE_SECS.has(sec);
   // An admin has it too, to see anyone's page as they see it (07b).
   if (sec === 'mine') return !!(ME.broker || (ME.staff && ME.staff.uc_name) || ME.admin);
   if (sec === 'customers' || sec === 'pricing') return true;
   return isPricing();
 }
-function subAllowed(sub) { return isPricing() || BROKER_SUBS.has(sub); }
+function subAllowed(sub) { if (isSimple()) return SIMPLE_SUBS.has(sub); return isPricing() || BROKER_SUBS.has(sub); }
 function applyRoles() {
-  const P = isPricing();
-  const show = { 'tab-mine': secAllowed('mine'), 'tab-today': P, 'tab-req': P, 'tab-price': secAllowed('pricing'), 'tab-ren': P,
-                 'tab-crm': true, 'tab-upload': P, 'tab-nc': P, 'tab-books': P, 'tab-ref': P };
+  const P = isPricing(), SIMPLE = isSimple();
+  const show = SIMPLE
+    ? { 'tab-mine': false, 'tab-today': false, 'tab-req': false, 'tab-price': true, 'tab-ren': false,
+        'tab-crm': true, 'tab-upload': false, 'tab-nc': false, 'tab-books': true, 'tab-ref': false }
+    : { 'tab-mine': secAllowed('mine'), 'tab-today': P, 'tab-req': P, 'tab-price': secAllowed('pricing'), 'tab-ren': P,
+        'tab-crm': true, 'tab-upload': P, 'tab-nc': P, 'tab-books': P, 'tab-ref': P };
   for (const id in show) { const el = $(id); if (el) el.classList.toggle('hide', !show[id]); }
-  $('gearBtn').classList.toggle('hide', !P);
+  $('gearBtn').classList.toggle('hide', !P || SIMPLE);
+  document.body.classList.toggle('desk-simple', SIMPLE);
   if (!P) $('sideStatus').classList.add('hide');
   const shared = !!(ME && ME.shared);
   $('notYouBtn').classList.toggle('hide', !shared);
@@ -2980,8 +2991,9 @@ async function inboxBadge() {
       .eq('status', 'new').eq('kind', 'attachment');
     if (error) throw error;
     const b = $('inboxBadge');
-    if (b) { b.textContent = count ? String(count) : ''; b.classList.toggle('hide', !count); }
-    paintInboxBanner(count || 0);
+    const shown = isSimple() ? 0 : (count || 0);   // the simplified desk has no Mailbox page to send anyone to
+    if (b) { b.textContent = shown ? String(shown) : ''; b.classList.toggle('hide', !shown); }
+    paintInboxBanner(shown);
     return count || 0;
   } catch (e) { return 0; }
 }

@@ -19,10 +19,19 @@
  *   data-ps-style="list"   the links one under another (side menus)
  *   data-ps-class="..."    classes for the button or links, so they look like the page's own
  * A login with one portal sees nothing. Anything that goes wrong here leaves the page as it was.
+ *
+ * 29 Nov 2026 (CES): a customer with both the billing portal and the flex client portal (Pulsant, for one) gets ONE
+ * button instead of the Portals menu, in the same top-right spot on both pages:
+ *   on the flex client portal  "Switch to billing portal"
+ *   on the billing portal      "Flexible trading portal"
+ * Only when the login's portals are exactly those two; staff and admins keep the menu. A slot marked
+ *   data-ps-pair="button"   takes that button (data-ps-class still styles it)
+ *   data-ps-pair-only       stays empty unless it is that button (so staff see nothing extra there)
+ * and every other slot on the page is left empty while the button shows, so it is the one way across.
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-08.1';
+  var VERSION = '2026-11-29.1';
   var doc = root.document;
   var me = doc.currentScript;
   var CURRENT = (me && me.getAttribute('data-portal')) || '';
@@ -35,6 +44,9 @@
     flexclient: ['Flex client portal', '/flexclient.html'],
   };
   var ORDER = ['sales', 'flex', 'pricing', 'cot', 'billing', 'flexclient'];
+  // The customer pair (29 Nov 2026): the button's words, by where it goes.
+  var PAIR = { billing: 'flexclient', flexclient: 'billing' };
+  var PAIR_LABEL = { billing: 'Switch to billing portal', flexclient: 'Flexible trading portal' };
   var STYLES = [
     '.ps-menu{position:relative;display:inline-block}',
     '.ps-pop{position:absolute;right:0;top:calc(100% + 6px);min-width:190px;background:#fff;color:#1d2a4d;border:1px solid #d5dbea;',
@@ -50,6 +62,8 @@
     '.ps-list a:hover,.ps-list a:focus{background:#e2e8fb}',
     '.ps-float{position:fixed;left:12px;bottom:12px;z-index:2147482000}',
     '.ps-float .ps-pop{left:0;right:auto;top:auto;bottom:calc(100% + 6px)}',
+    '.ps-go{white-space:nowrap;cursor:pointer}',
+    '@media (max-width:600px){.ps-go{padding-left:10px;padding-right:10px;font-size:12.5px}}',
   ].join('');
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -103,6 +117,19 @@
     }).join('') + '</div>';
   }
 
+  /** The customer pair: the one place to go when this login has just billing and the flex client portal. */
+  function pairTarget(keys) {
+    return keys.length === 1 && PAIR[CURRENT] === keys[0] ? keys[0] : null;
+  }
+
+  function drawPair(slot, key) {
+    var cls = slot.getAttribute('data-ps-class') || '';
+    slot.innerHTML = '<button type="button" class="' + esc((cls ? cls + ' ' : '') + 'ps-go') + '" data-ps-go="' + esc(key) + '"'
+      + ' title="Open your ' + esc(key === 'billing' ? 'billing portal' : 'flexible trading portal') + ' without signing in again">'
+      + esc(PAIR_LABEL[key]) + '</button>';
+    slot.querySelector('button').addEventListener('click', function () { root.location.href = PORTALS[key][1]; });
+  }
+
   function draw(keys) {
     var slots = Array.prototype.slice.call(doc.querySelectorAll('[data-portal-switch]'));
     var float = doc.getElementById('psFloat');
@@ -112,6 +139,16 @@
       return;
     }
     injectStyles();
+    var pair = pairTarget(keys);
+    if (pair && slots.length) {
+      var spot = slots.filter(function (s) { return s.getAttribute('data-ps-pair') === 'button'; })[0]
+        || slots.filter(function (s) { return s.getAttribute('data-ps-style') !== 'list'; })[0] || slots[0];
+      slots.forEach(function (s) { if (s === spot) drawPair(s, pair); else s.innerHTML = ''; });
+      if (float) float.remove();
+      return;
+    }
+    slots.forEach(function (s) { if (s.hasAttribute('data-ps-pair-only')) s.innerHTML = ''; });
+    slots = slots.filter(function (s) { return !s.hasAttribute('data-ps-pair-only'); });
     if (!slots.length) {
       if (!float) { float = doc.createElement('div'); float.id = 'psFloat'; float.setAttribute('data-ps-style', 'menu'); doc.body.appendChild(float); }
       drawMenu(float, keys, true);
@@ -151,7 +188,7 @@
   doc.addEventListener('click', function (e) { if (OPEN && !OPEN.pop.contains(e.target)) closeAll(); });
   doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
 
-  var API = { VERSION: VERSION, current: CURRENT, portals: null, targets: targets, refresh: function () { LAST_USER = null; var c = client(); if (c) c.auth.getSession().then(function (r) { refresh(r.data.session); }); } };
+  var API = { VERSION: VERSION, current: CURRENT, portals: null, targets: targets, pairTarget: pairTarget, labels: PAIR_LABEL, refresh: function () { LAST_USER = null; var c = client(); if (c) c.auth.getSession().then(function (r) { refresh(r.data.session); }); } };
   root.PortalSwitch = API;
 
   // The page's client may be made after this file runs: try now, then for a few seconds.
