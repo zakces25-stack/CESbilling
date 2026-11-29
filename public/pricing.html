@@ -5658,9 +5658,26 @@ function teKwhAfter(m) {
  * has only that register. Charging a whole year at it quoted £1,171 on a meter that would
  * really pay £1,728, and because it is the cheapest thing in the book it won every time.
  */
-function energyCost(rates, k, rs) {
+/**
+ * 29 Nov 2026 (round 6): which REGISTER each filled column prices.
+ *
+ * Suppliers do not agree on the columns. On an evening/weekend tariff TotalEnergies, Corona and Utilita put the day
+ * rate in the unit column, and EDF put the evening/weekend rate in the night column. Read literally, the first
+ * priced every kWh at the day rate ("single rate on the total") and the second charged the evening/weekend kWh at
+ * the day rate too: about £1,400 and £990 a year too dear on a 65,816 kWh meter, checked against UtilityClick and
+ * the supplier's own figures. A unit rate that sits beside another register's rate is the day rate, and on a row the
+ * supplier calls evening/weekend the second rate is the evening/weekend one whichever column it arrived in.
+ */
+function normRegs(rates, rs) {
   const num = (v) => (v == null || v === '' ? null : Number(v));
-  const u = num(rates.u), d = num(rates.d), nt = num(rates.nt), ew = num(rates.ew);
+  let u = num(rates.u), d = num(rates.d), nt = num(rates.nt), ew = num(rates.ew);
+  if (u != null && d == null && (nt != null || ew != null)) { d = u; u = null; }
+  if (rs === 'eve_weekend' && d != null && ew == null && nt != null) { ew = nt; nt = null; }
+  return { u, d, nt, ew };
+}
+
+function energyCost(rates, k, rs) {
+  const { u, d, nt, ew } = normRegs(rates, rs);     // 29 Nov 2026 (round 6)
   const multi = k.regs.length > 1;
   const p = (kwh, rate) => kwh * rate / 100;
 
@@ -6508,47 +6525,20 @@ function aqSameShape(a, b) {
  * returns, and it is the query path that has been proved on the desk all day.
  */
 async function aqRatesAt(aq, a, term, start) {
-  let sel = sb.from('pricebook_rates_live')
-    .select('supplier_key,product_key,product_display,product_name,quotable,fuel,sale_type,'
-          + 'term_months,rate_structure,profile_class,dno_id,ldz,exit_zone,tcr_band,ssc,'
-          + 'aq_min,aq_max,standing_charge_p_day,unit_rate_p_kwh,day_rate_p_kwh,'
-          + 'night_rate_p_kwh,sc_type,green')
-    .eq('fuel', a.fuel).eq('quotable', true).eq('term_months', term)
-    .not('aq_min', 'is', null)
-    // ── Ask with IN, not OR. Same rows, 76x less work. ───────────────────────────────
-    // A NULL on a rate row means "applies to anything", which used to be asked for as
-    // `(col IS NULL OR col = value)`. Postgres cannot index a disjunction, so this query
-    // heap-fetched 33,948 rows and threw away all but 43. The k_ columns are the same
-    // values with NULL spelled '*', so the same question becomes an IN list, which btree
-    // answers with a seek. Measured on CES's own failing query: 21,683 buffers -> 282.
-    //
-    // That is the fix for "it fails the first time and works after a hard refresh": warm,
-    // those 21,683 buffers cost 143ms, and cold off network storage they cost 8,316ms
-    // against the authenticated role's 8s limit. 282 buffers cannot get there.
-    //
-    // aq_min and aq_max are never independently null (checked: 0 rows either way across all
-    // 1,208,290), and aq_min is already asserted NOT NULL above, so the IS NULL halves of
-    // those two were dead weight that cost an index condition.
-    .lte('aq_min', aq)
-    .gte('aq_max', aq)
-    .or(`start_date_min.is.null,start_date_min.lte.${start}`)
-    .or(`start_date_max.is.null,start_date_max.gte.${start}`)
-    .limit(1000);
+  // 29 Nov 2026 (round 6): the same server matcher as the quote (pricing_match_rates), so the two cannot drift.
+  // This used to be its own PostgREST query with its own 1,000 row ceiling and none of the supplier rules: gas
+  // books keyed by electricity region gave their cheapest region here, and Corona's "Standard" still won.
+  const m = (typeof AQ_METER !== 'undefined' && AQ_METER) || {};
+  const P = { fuel: a.fuel, terms: [term], aq, start, uplift: 0, mpan: m.mpan || null, postcode: m.postcode || null };
   if (a.fuel === 'electricity') {
-    // Each line is a one-for-one translation of what was here before, so "a missing
-    // attribute must NARROW" still holds: unknown means '*' only, never "no filter".
-    sel = a.dno ? sel.in('k_dno', ['*', a.dno]) : sel.eq('k_dno', '*');
-    sel = a.pc != null ? sel.in('k_profile_class', ['*', String(a.pc)])
-                       : sel.eq('k_profile_class', '*');
-    sel = sel.in('k_rate_structure',
-      a.rate_structure ? ['*', a.rate_structure, 'any'] : ['*', 'any']);
-    sel = a.tcr_band ? sel.in('k_tcr_band', ['*', a.tcr_band]) : sel.eq('k_tcr_band', '*');
-    sel = a.ssc ? sel.in('k_ssc', ['*', a.ssc]) : sel.eq('k_ssc', '*');
+    Object.assign(P, { dno: a.dno || null, profile_class: a.pc == null ? null : String(a.pc),
+                       rate_structure: a.rate_structure || null, tcr_band: a.tcr_band || null, ssc: a.ssc || null });
   } else {
-    sel = a.ldz ? sel.in('k_ldz', ['*', a.ldz]) : sel.eq('k_ldz', '*');
-    sel = a.exit_zone ? sel.in('k_exit_zone', ['*', a.exit_zone]) : sel.eq('k_exit_zone', '*');
+    Object.assign(P, { ldz: a.ldz || null, exit_zone: a.exit_zone || null, dno: m.dno_id || null });
   }
-  const rows = await q(sel, `rates at ${aq.toLocaleString()} kWh`);
+  const res = (await q(sb.rpc('pricing_match_rates', { p: P }), `rates at ${aq.toLocaleString()} kWh`)) || {};
+  // Only banded rows: this tab is about where the AQ bands fall. A row with no band prices the same at any AQ.
+  const rows = (res.rows || []).filter(r => r.aq_min != null);
   // Sale type is DERIVED, as on the quote screen: only the incumbent can offer a renewal.
   const inc = supplierKeyOf(a.supplier);
   return rows.filter(r => r.sale_type === 'any'
@@ -7134,6 +7124,39 @@ async function showMeter() {
  * portfolio figure and the start date to its default — a measured HHD split and a chosen
  * start date, gone because somebody fixed an LLFC.
  */
+// 29 Nov 2026 (round 6): the gas exit zones and electricity regions a meter can be put in from the meter panel.
+const GAS_ZONES = ['EA1','EA2','EA3','EA4','EM1','EM2','EM3','EM4','NE1','NE2','NE3','NO1','NO2','NT1','NT2','NT3',
+                   'NW1','NW2','SC1','SC2','SC4','SE1','SE2','SO1','SO2','SW1','SW2','SW3','WA1','WA2','WM1','WM2','WM3',
+                   'LC','LO','LS','LT','LW'];
+const GAS_REGIONS = [['10','Eastern'],['11','East Midlands'],['12','London'],['13','Merseyside & North Wales'],
+                     ['14','West Midlands'],['15','North East'],['16','North West'],['17','North Scotland'],
+                     ['18','South Scotland'],['19','South East'],['20','Southern'],['21','South Wales'],
+                     ['22','South West'],['23','Yorkshire']];
+/** Wales is the exception to "the first two letters are the LDZ": WA1 is WN, WA2 is WS. */
+const ldzOfExitZone = (zc) => (zc === 'WA1' ? 'WN' : zc === 'WA2' ? 'WS' : String(zc || '').slice(0, 2));
+
+/**
+ * Put a gas meter in its exit zone or its electricity region from the meter panel. The pricing team's choice is
+ * saved to the meter (pricing_set_meter_attrs); anyone else's, or a typed-in meter's, holds for this quote only.
+ */
+async function setMeterGas(attr, value) {
+  const m = METER;
+  if (!m || m.utility !== 'gas' || !value) return;
+  try {
+    if (!m.manual && m.id && isPricing()) {
+      await q(sb.rpc('pricing_set_meter_attrs', { p_meter_id: m.id, p_attrs: { [attr]: value } }), 'save to the meter');
+    }
+    if (attr === 'exit_zone') { m.exit_zone = value; m.ldz = ldzOfExitZone(value); m.zone_src = 'desk'; }
+    else m.dno_id = value;
+    if (METER !== m) return;
+    paintMeterFacts();
+    if ($('quoteCard') && !$('quoteCard').classList.contains('hide')) $('priceMsg').textContent = 'The meter changed: price it again.';
+  } catch (e) {
+    if (METER === m) paintMeterFacts();      // the drop-down goes back to what the meter really holds
+    $('priceMsg').textContent = e.message;
+  }
+}
+
 function paintMeterFacts() {
   if (!METER) return;
   const missing = [];
@@ -7190,7 +7213,22 @@ function paintMeterFacts() {
           </select>${structBadge()}</dd>`
       : `<dt>LDZ</dt><dd>${esc(METER.ldz || '—')}${
              METER.zone_src === 'postcode' ? ' <span class="pill p-mute">from the postcode</span>' : ''}</dd>
-         <dt>Exit zone</dt><dd>${esc(METER.exit_zone || '—')}</dd>`}
+         <!-- 29 Nov 2026 (round 6): the exit zone and the electricity region can be set here. A quarter of the gas
+              book sits in postcode districts that span more than one exit zone and so holds no zone at all. -->
+         <dt>Exit zone</dt><dd>
+           <select id="mZone" onchange="setMeterGas('exit_zone', this.value)" aria-label="Gas exit zone"
+                   title="The exit zone fixes the LDZ. It is on the gas bill and on the supplier's portal."
+                   style="width:auto;padding:3px 8px;font-size:12.5px;height:auto">
+             <option value="">${METER.exit_zone ? '' : 'not known'}</option>
+             ${GAS_ZONES.map(zc => `<option value="${zc}"${zc === (METER.exit_zone || '') ? ' selected' : ''}>${zc}</option>`).join('')}
+           </select>${METER.zone_src === 'desk' ? ' <span class="pill p-mute">set here</span>' : ''}</dd>
+         <dt>Electricity region</dt><dd>
+           <select id="mGasDno" onchange="setMeterGas('dno_id', this.value)" aria-label="Electricity region of this site"
+                   title="EDF, Scottish Power and Utilita price gas by the electricity region the site is in."
+                   style="width:auto;padding:3px 8px;font-size:12.5px;height:auto">
+             <option value="">${METER.dno_id ? '' : 'from the postcode'}</option>
+             ${GAS_REGIONS.map(([dc, dn]) => `<option value="${dc}"${dc === (METER.dno_id || '') ? ' selected' : ''}>${dc} ${esc(dn)}</option>`).join('')}
+           </select></dd>`}
       ${METER.utility === 'gas' ? teGasRow() : ''}
       <dt>Current supplier</dt><dd>${esc(METER.supplier || '—')} ${METER.contract_end_date ? 'to ' + uk(METER.contract_end_date) : ''}</dd>
     </dl>
@@ -7315,7 +7353,9 @@ async function priceMeter() {
     const terms  = TERMS.slice();
     const kwh    = readKwh();
     const aq     = kwh.total;
-    const uplift = Number($('qUplift').value || 0);
+    // 29 Nov 2026 (round 6): "1,5" used to become NaN and blank every line; a negative figure cut the rates.
+    const uplift = Number(String($('qUplift').value || 0).trim().replace(',', '.'));
+    if (!isFinite(uplift) || uplift < 0 || uplift > 10) throw new Error('The uplift is in pence per kWh, between 0 and 10. Check the uplift box.');
     const customer = ($('qCustomer').value || '').trim();
     const manager  = pickedManager();
     if (!terms.length) throw new Error('Tick at least one term to quote.');
@@ -7338,80 +7378,33 @@ async function priceMeter() {
 
     const incumbent = INCUMBENT_KEY;    // set when the meter was picked, may be null
 
-    let sel = sb.from('pricebook_rates_live')
-      // product_code is the supplier's own code for the row (EDF: "E-1R-EDF_FOL_06M_B2_1YR_
-      // 26-07-02_v1-E"). The customer never sees it; EDF's contract form asks for it.
-      .select('supplier_key,product_key,product_display,product_name,product_code,term_months,sale_type,'
-            + 'rate_structure,profile_class,dno_id,ldz,exit_zone,tcr_band,ssc,aq_min,aq_max,'
-            + 'start_date_min,start_date_max,sell_days_min,sell_days_max,'
-            + 'standing_charge_p_day,unit_rate_p_kwh,'
-            + 'day_rate_p_kwh,night_rate_p_kwh,eve_weekend_p_kwh,capacity_p_kva_month,'
-            + 'sc_type,green')
-      .eq('fuel', METER.utility)
-      .eq('quotable', true)
-      .in('term_months', terms)
-      // Every sale type is fetched and then filtered per supplier below, because PostgREST
-      // cannot express "renewal from this one, acquisition from the others" in one filter.
-      .in('sale_type', ['acquisition','renewal','any'])
-      .or(`aq_min.is.null,aq_min.lte.${aq}`)
-      .or(`aq_max.is.null,aq_max.gte.${aq}`)
-      .or(`start_date_min.is.null,start_date_min.lte.${start}`)
-      .or(`start_date_max.is.null,start_date_max.gte.${start}`)
-      // EDF express the supply-start window as DAYS AHEAD rather than dates, and leave
-      // every date column blank. Their 186-365 day rates are cheaper than their 1-185 ones
-      // because they are further out on the forward curve, so with this filter missing the
-      // far-forward row won every EDF quote at a price they would refuse to honour: 25.0
-      // p/kWh shown where 26.7 was the only sellable rate for a start 82 days out.
-      .or(`sell_days_min.is.null,sell_days_min.lte.${daysAhead}`)
-      .or(`sell_days_max.is.null,sell_days_max.gte.${daysAhead}`)
-      // 1,000, not 8,000. PostgREST caps every response at 1,000 rows and a client .limit()
-      // cannot raise it, so asking for 8,000 only made the cap invisible: the matcher would
-      // quietly analyse a thousand of them and rank on a truncated set. Saying 1,000 means
-      // the guard below can tell a full page from a short one and say so.
-      .limit(1000);
-
-    // ── IN, not OR. See the note in aqRatesAt. ─────────────────────────────────────────
-    // Every line below is a one-for-one translation of the predicate that was here:
-    //     .or('x.is.null,x.eq.V')  ->  .in('k_x', ['*', V])
-    //     .is('x', null)           ->  .eq('k_x', '*')
-    //     no filter at all         ->  still no filter
-    // so nothing about WHICH rows match changes. The k_ columns are the same values with
-    // NULL spelled '*', which turns an unindexable disjunction into an index seek.
+    // ── 29 Nov 2026 (round 6): the match runs on the SERVER (pricing_match_rates). ─────────
+    // It used to be a PostgREST query here, and PostgREST stops at 1,000 rows. UGP alone matched 1,456 rows for one
+    // meter (every region, every start month), so other suppliers fell off the page at random: BG Lite, British
+    // Gas, Ecotricity and Utilita vanished from a Westwood quote, and TotalEnergies' dearer product was shown
+    // because the cheaper row had been cut. One JSON answer from a function has no cap, and the function is also the
+    // one place the supplier rules live: UGP's region and start month, the gas books keyed by electricity region
+    // (EDF, Scottish Power, Utilita), Utilita's commission ladder, Scottish Power's fixed end dates, Corona's
+    // product types and meter segment. Checked line by line against UtilityClick on 29 Nov 2026.
+    //
+    // A missing attribute NARROWS the search on the server as it did here: no TCR band means only the books that
+    // do not price by band, no gas zone means only the books priced by electricity region. Each is said out loud
+    // under the quote (matchNotes) instead of quietly matching every band or every zone and showing the cheapest.
+    const P = { fuel: METER.utility, terms, aq, start, uplift,
+                mpan: METER.mpan || null, postcode: METER.postcode || null };
     if (METER.utility === 'electricity') {
-      if (dno) sel = sel.in('k_dno', ['*', dno]);
-      if (METER.profile_class != null) sel = sel.in('k_profile_class', ['*', String(METER.profile_class)]);
-      // A missing attribute must NARROW the search, not remove the constraint. With the
-      // rate structure unknown this used to accept every structure a supplier publishes,
-      // and the cheapest of those is always the single-register oddity — an off-peak grid
-      // priced for a meter that has only an off-peak register. Unknown now means: only
-      // rows that do not care about the rate structure at all.
-      sel = sel.in('k_rate_structure',
-        METER.rate_structure ? ['*', METER.rate_structure, 'any'] : ['*', 'any']);
-      if (METER.tcr_band) sel = sel.in('k_tcr_band', ['*', METER.tcr_band]);
-      // ── The SSC. TotalEnergies price electricity BY it. ────────────────────────────
-      // Their product name says so outright: "YELG 2R B3 04_0153_2C" is PES area, 2-rate,
-      // band 3, profile class 04, SSC 0153, LLFC 2C. With the SSC missing from the match,
-      // every one of their 13,255 keys carried more than one price — up to 120 — with a
-      // median spread of 2.28 p/kWh, £912 a year on a 40,000 kWh site. The fold picked the
-      // cheapest, so TotalEnergies won quotes at prices TotalEnergies would refuse.
-      //
-      // A NULL ssc on a rate row means "this supplier does not price by SSC", so those rows
-      // must still match. Only rows that name an SSC are constrained.
-      if (METER.ssc) sel = sel.in('k_ssc', ['*', METER.ssc]);
-      else sel = sel.eq('k_ssc', '*');   // no SSC on the meter: refuse to guess. See below.
+      Object.assign(P, { dno: dno || null,
+        profile_class: METER.profile_class == null ? null : String(METER.profile_class),
+        rate_structure: METER.rate_structure || null, tcr_band: METER.tcr_band || null, ssc: METER.ssc || null });
     } else {
-      if (METER.exit_zone) sel = sel.in('k_exit_zone', ['*', METER.exit_zone]);
-      if (METER.ldz)       sel = sel.in('k_ldz', ['*', METER.ldz]);
+      Object.assign(P, { ldz: METER.ldz || null, exit_zone: METER.exit_zone || null, dno: METER.dno_id || null });
     }
-
-    const raw = await q(sel, 'match rates');
+    const MATCH = (await q(sb.rpc('pricing_match_rates', { p: P }), 'match rates')) || {};
+    const raw = MATCH.rows || [];
     await pausedP;
 
-    // ── Say so if the match hit the ceiling. ───────────────────────────────────────────
-    // PostgREST stops at 1,000 rows. A full page means there may be rows it never sent, so
-    // the cheapest row on the screen is the cheapest of what arrived, not necessarily the
-    // cheapest that exists. That is a quote that could be wrong, so it must not be silent.
-    const CAPPED = raw.length >= 1000;
+    // The 1,000 row ceiling is gone with the PostgREST query. Kept as a name because the saved quote has the column.
+    const CAPPED = false;
 
     // ── The sale-type gate. One line, and it is the whole rule. ─────────────────────────
     const wanted = (k) => (k === incumbent ? 'renewal' : 'acquisition');
@@ -7427,7 +7420,7 @@ async function priceMeter() {
         every band on file. It does <b>not</b> mean the meter is expensive.
         ${droppedWrongSale ? `<br>${droppedWrongSale.toLocaleString()}
           row${droppedWrongSale === 1 ? ' was' : 's were'} the wrong sale type for this meter
-          and not considered.` : ''}</div>`;
+          and not considered.` : ''}</div>${matchNotes(MATCH, METER.utility, uplift)}`;
       return;
     }
 
@@ -7435,9 +7428,13 @@ async function priceMeter() {
     const priced = rows.map(r => {
       // Uplift goes on the unit rate, on every register that EXISTS. Adding it to an absent
       // register would invent a rate.
-      const up = (v) => v == null ? null : v + uplift;
-      const u  = up(r.unit_rate_p_kwh), d = up(r.day_rate_p_kwh);
-      const nt = up(r.night_rate_p_kwh), ew = up(r.eve_weekend_p_kwh);
+      // 29 Nov 2026 (round 6): a commission-ladder row (Utilita publish one tariff per commission step) already
+      // carries the commission asked for, so nothing goes on top of it. And each rate goes in the column of the
+      // register it prices (normRegs), so the table and the document read true.
+      const add = r.uplift_included ? 0 : uplift;
+      const up = (v) => v == null ? null : v + add;
+      const { u, d, nt, ew } = normRegs({ u: up(r.unit_rate_p_kwh), d: up(r.day_rate_p_kwh),
+                                          nt: up(r.night_rate_p_kwh), ew: up(r.eve_weekend_p_kwh) }, r.rate_structure);
       // Each register at its own rate, on the kWh typed or measured for that register. The
       // rules for which rows can price which meters live in energyCost, shared with the
       // current-contract figure so the two are measured identically.
@@ -7456,6 +7453,7 @@ async function priceMeter() {
     for (const r of priced) {
       const k = [r.supplier_key, r.product_key, r.product_name, r.term_months, r.sale_type,
                  r.sc_type, r.green, r.rate_structure,
+                 r.contract_end || '', r.uplift_included ? 'ladder' : '',     // 29 Nov 2026 (round 6)
                  n2(r.u,4), n2(r.d,4), n2(r.nt,4), n2(r.ew,4),
                  n2(r.standing_charge_p_day,4), n2(r.capacity_p_kva_month,4)].join('|');
       const g = groups.get(k);
@@ -7521,6 +7519,9 @@ async function priceMeter() {
     QUOTE = { shortlist, terms: [...new Set(shortlist.map(x => x.win.term_months))].sort((a,b)=>a-b),
               aq, kwh, uplift, start, daysAhead, incumbent, customer, manager, singleWins,
               matched: rows.length, raw: raw.length, capped: CAPPED,
+              // 29 Nov 2026 (round 6): what the server narrowed, assumed or left out, for the notes under the quote
+              match: { missing: MATCH.missing || [], zone: MATCH.zone || {}, dropped: MATCH.dropped || [],
+                       ladders: MATCH.ladders || {}, segment: MATCH.segment || null, version: MATCH.version || null },
               folded, droppedWrongSale, hidden: quotes.length - shortlist.length };
     QUOTE_TERM = QUOTE.terms[0];
     // Drop ticks whose quote is no longer in the results — a changed consumption or start
@@ -7548,6 +7549,84 @@ async function priceMeter() {
 let QUOTE = null, QUOTE_TERM = null;
 
 function showTerm(t) { QUOTE_TERM = t; renderQuotes(); }
+
+/**
+ * 29 Nov 2026 (round 6): what the server narrowed, assumed or left out, said under the quote.
+ *
+ * Every one of these used to be silent. No TCR band matched every band and the cheapest band won; no gas zone
+ * matched every LDZ in the country (195 gas meters, a quarter of the book, sit in postcode districts that span more
+ * than one exit zone and so hold no zone at all); a gas book keyed by electricity region gave its cheapest region.
+ * A quote that is thinner but right beats a full one that is wrong, provided the desk is told why it is thinner.
+ */
+function matchNotes(M, fuel, uplift) {
+  if (!M) return '';
+  const out = [];
+  const miss = new Set(M.missing || []);
+  const z = M.zone || {};
+  const note = (cls, html) => out.push(`<div class="note${cls ? ' ' + cls : ''}" style="margin-top:10px">${html}</div>`);
+  if (fuel === 'electricity') {
+    if (miss.has('region')) note('bad', `<b>No distributor region for this meter.</b> The first two digits of the MPAN
+      say which of the 14 regions (10 to 23) it is in, and every price book is keyed by it. Check the MPAN.`);
+    if (miss.has('tcr_band')) note('warn', `<b>No TCR band is held for this meter</b>, so the suppliers who price by
+      band are left out (British Gas, BG Lite, Corona, Ecotricity, SmartestEnergy, SSE, TotalEnergies, UGP). A band 1
+      price on a band 3 meter is hundreds of pounds a year short. Type the top line (PC, SSC, LLFC) in the meter panel
+      above and the band follows from the LLFC, or use Check against portal, then price again.`);
+    if (miss.has('profile_class')) note('warn', `<b>No profile class is held for this meter</b> (or it is 00), so
+      only the books that do not price by profile class 1 to 4 can answer. Type the top line in the meter panel
+      above, or use Check against portal: TotalEnergies still return the profile class of a migrated meter.`);
+    if (miss.has('ssc')) note('warn', `<b>No SSC is held for this meter</b>, so TotalEnergies, who price by it, are
+      left out.`);
+    if (miss.has('rate_structure')) note('warn', `<b>No meter type is held for this meter</b>, so only prices that
+      do not depend on the register layout are shown.`);
+  } else {
+    if (z.bad_zone) note('bad', `<b>The exit zone held for this meter is not a gas exit zone, or it is not in the
+      LDZ held for it</b>, so it is not used. Pick the right one in the meter panel above.`);
+    if (miss.has('ldz')) note('bad', `<b>This meter's gas zone (LDZ) is not known.</b> Its postcode district spans
+      more than one zone, so only the suppliers who price gas by electricity region can be
+      shown${z.dno ? '' : ', and that region is not known either'}. Pick the exit zone in the meter panel above (it
+      is on the gas bill and on the supplier's portal) and price again: every other supplier needs it.`);
+    else if (miss.has('exit_zone')) note('warn', `<b>Exit zone not known.</b> LDZ ${esc(z.ldz || '')} comes from
+      the ${esc(z.ldz_src || 'postcode')}. Where a supplier prices by exit zone the dearest zone in
+      ${esc(z.ldz || 'the LDZ')} is used, so those lines can be a few hundredths of a penny high and never low.
+      Pick the exit zone in the meter panel above to settle it.`);
+    if (miss.has('region')) note('warn', `EDF, Scottish Power and Utilita price gas by <b>electricity region</b>,
+      and none is known for this postcode, so they are left out. Pick the region in the meter panel above.`);
+    else if (z.dno && z.dno_src && z.dno_src !== 'meter') note('', `EDF, Scottish Power and Utilita price gas by
+      electricity region: region ${esc(z.dno)} is used here, from ${esc(z.dno_src)}.`);
+  }
+  for (const d of (M.dropped || [])) {
+    const nm = esc(supplierName(d.supplier_key));
+    if (d.reason === 'excluded_product') note('', `<b>${nm}</b>: a product CES does not quote as fixed is left out
+      (their "Standard" type, which used to win quotes and print as Fixed).`);
+    else if (d.reason === 'ends_too_soon') note('', `<b>${nm}</b> left out: their products end on a fixed date and
+      from this start date would run for less than the term.`);
+    else if (d.reason === 'no_end_date') note('warn', `<b>${nm}</b> left out: their products run to a fixed end date
+      and this book's product names do not say which. Tell the pricing team: the book's layout has changed.`);
+    else if (d.reason === 'no_ladder_step') {
+      const steps = ((M.ladders || {})[d.supplier_key] || []).map(Number).sort((a, b) => a - b);
+      note('warn', `<b>${nm}</b> left out: they sell at set commission steps only
+        (${steps.length ? steps.join(', ') + ' p/kWh' : 'see their tariff list'}) and
+        ${Number(uplift || 0).toFixed(2)}p is not one of them. Use one of those to include them.`);
+    }
+  }
+  return out.join('');
+}
+
+/** 29 Nov 2026 (round 6): the facts about ONE line that change what it means. Shown under the product name. */
+function lineFacts(r, Q) {
+  const out = [];
+  const small = (html, warn) => out.push(`<div style="font-size:10.5px;color:var(--${warn ? 'text' : 'text-2'});margin-top:3px">${
+    warn ? '<span class="pill p-warn">check</span> ' : ''}${html}</div>`);
+  if (r.contract_end) {
+    const m = Math.round((new Date(r.contract_end) - new Date(Q.start)) / 86400000 / 30.4375);
+    small(`runs to <b>${uk(r.contract_end)}</b>, about ${m} months from this start: a fixed end date, not a term`, true);
+  }
+  if (r.uplift_included) small(`their ${Number(r.ladder_step == null ? Q.uplift : r.ladder_step).toFixed(2)}p commission tariff, as published: nothing added on top`);
+  if (r.zone_assumed) small(`exit zone not known: the dearest in ${esc(r.ldz || 'the LDZ')} is used`, true);
+  if (r.segment_unknown) small('meter kind not known, so their AMR price is shown: a smart or traditional meter is cheaper (Check against portal settles it)', true);
+  if (r.stale) small('from the last working day\'s book: they reprice daily, so check their portal before contracting', true);
+  return out.join('');
+}
 
 /** One tab per term, cheapest first inside each. */
 function renderQuotes() {
@@ -7666,6 +7745,7 @@ function renderQuotes() {
             // Zero Standing Charge" under one CES product, and without this both rows read
             // "Fixed Online" and look like a duplicate.
             ? `<div style="font-size:10.5px;color:var(--text-2)">${esc(r.product_name)}</div>` : ''}
+          ${lineFacts(r, Q)}
           ${saving != null && saving >= 1
             ? `<div style="font-size:10.5px;color:var(--ok);margin-top:3px">£${Math.round(saving).toLocaleString()}
                  cheaper than their ${esc(runnerUp.product_display || runnerUp.product_name || 'other product')}</div>`
@@ -7699,7 +7779,9 @@ function renderQuotes() {
     ${QUOTE_TERM} months${list.length !== groups.length
       ? `, shown as <b>${list.length}</b> quotes because a no standing charge option is
          listed separately` : ''}, from ${Q.raw.toLocaleString()} matched pricebook rows.
-    Uplift <b>${Q.uplift.toFixed(2)} p/kWh</b> on every unit rate.
+    Uplift <b>${Q.uplift.toFixed(2)} p/kWh</b> on every unit rate${
+      Q.shortlist.some(x => x.win.uplift_included || (x.lowSc && x.lowSc.uplift_included))
+        ? ` (a supplier who publishes one tariff per commission step is shown at their ${Q.uplift.toFixed(2)}p tariff as it stands)` : ''}.
     Annual cost on <b>${Q.aq.toLocaleString()} kWh</b>${Q.kwh.regs.length > 1
       ? ` (${[Q.kwh.regs.includes('day') ? Q.kwh.day.toLocaleString() + ' day' : '',
               Q.kwh.regs.includes('night') ? Q.kwh.night.toLocaleString() + ' night' : '',
@@ -7723,12 +7805,7 @@ function renderQuotes() {
            renewal here.`
         : `Its current supplier has no pricebook here, so every quote is an acquisition.`}
       </div>` : ''}
-    ${!METER.tcr_band && METER.utility === 'electricity' ? `<div class="note warn" style="margin-top:10px">
-      <b>No TCR band on file for this meter</b>, so every band's prices matched. Where a
-      supplier charges the same in all of them that is harmless and the rows are folded
-      together; where they differ you are seeing more than one band's price and only the
-      band this meter is really in applies. Decode the LLFC on the Reference tab to settle
-      it.</div>` : ''}
+    ${matchNotes(Q.match, METER.utility, Q.uplift)}
     ${Q.kwh.regs.length > 1 ? `<div class="note${Q.kwh.source && Q.kwh.source.kind === 'hhd' ? '' : ' warn'}" style="margin-top:10px">
       Consumption split <b>${esc(splitText(Q.kwh, true))}</b>${Q.kwh.source && Q.kwh.source.kind === 'hhd' ? '.'
         : '. If the real split is known, type it above and price again; a measured split from a Stark export is better still.'}</div>` : ''}
@@ -7959,14 +8036,21 @@ const r2 = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Math.r
 function lineOf(r) {
   return {
     k: pickKey(r), key: r.supplier_key, name: supplierName(r.supplier_key),
-    product: r.product_display || r.product_name || '', pname: r.product_name || '', code: r.product_code || null,
+    // 29 Nov 2026 (round 6): a product that runs to a fixed end date says so wherever the line is printed
+    product: (r.product_display || r.product_name || '') + (r.contract_end ? ` (to ${uk(r.contract_end)})` : ''),
+    pname: r.product_name || '', code: r.product_code || null,
+    ends: r.contract_end || null, ladder: r.uplift_included ? (r.ladder_step ?? null) : null,
     term: r.term_months, sale: r.sale_type || null, rs: r.rate_structure || null,
     u: r4(r.u), d: r4(r.d), nt: r4(r.nt), ew: r4(r.ew),
     sc: r4(r.standing_charge_p_day), cap: r4(r.capacity_p_kva_month), annual: r2(r.annual),
     green: !!r.green, sct: r.sc_type || null, bands: r.bands ? [...r.bands] : [],
-    bu: r4(r.unit_rate_p_kwh), bd: r4(r.day_rate_p_kwh), bnt: r4(r.night_rate_p_kwh), bew: r4(r.eve_weekend_p_kwh),
+    // 29 Nov 2026 (round 6): on a commission-ladder line the published tariff already holds the commission, so the
+    // supplier's own rate is that less the step. Without this the internal sheets showed no commission on the line.
+    bu: r4(lineBase(r, r.unit_rate_p_kwh)), bd: r4(lineBase(r, r.day_rate_p_kwh)),
+    bnt: r4(lineBase(r, r.night_rate_p_kwh)), bew: r4(lineBase(r, r.eve_weekend_p_kwh)),
   };
 }
+const lineBase = (r, v) => (v == null ? null : Number(v) - (r.uplift_included ? Number(r.ladder_step || 0) : 0));
 /** What a saved quote needs to know about the meter: enough to print it and to price it again. */
 function meterSnapshot(m) {
   if (!m) return {};
