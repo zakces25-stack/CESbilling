@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-11-18a" />
+  <meta name="build" content="pricing 2026-12-01a" />
   <title>CES Pricing Portal</title>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -1323,6 +1323,9 @@
 <script src="/pricing-topline.js?v=2026-11-28.5"></script>
 <!-- 28 Nov 2026 (round 4): the search drop-down, TotalEnergies filling a meter typed in, Meter details, Manual review -->
 <script src="/pricing-meter-tools.js?v=2026-11-28.4"></script>
+<!-- 1 Dec 2026: the supplier picker with logos (current supplier, + Quote), "+ Quote" for a supplier with no pricebook here,
+     and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
+<script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -2730,7 +2733,11 @@ async function priceFromCrm(m) {
   const sup = String(m.cur_supplier || m.next_supplier || m.last_supplier || m.uc_current_supplier || '').trim();
   const hit = [...$('xSupplier').options].map(o => o.value)
     .find(v => v && v !== '__other' && v.toLowerCase() === sup.toLowerCase());
-  $('xSupplier').value = !sup ? '' : (hit || '__other');
+  if (sup && !hit) {                    // 1 Dec 2026: the real name (and its logo), not "Another supplier"
+    const o = document.createElement('option'); o.value = sup; o.textContent = sup; $('xSupplier').appendChild(o);
+    $('xSupplier').value = sup;
+  } else $('xSupplier').value = !sup ? '' : hit;
+  QuoteExtras.syncManualSupplier();
   if (!m.aq) { $('xAq').focus(); return; }
   PENDING_CRM = m;
   useManualMeter();
@@ -2811,6 +2818,7 @@ async function loadSuppliers() {
     $('xSupplier').innerHTML = '<option value="">None / not known — everything is an acquisition</option>'
       + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
       + '<option value="__other">Someone else (no pricebook here)</option>';
+    QuoteExtras.mountManualSupplier();    // 1 Dec 2026: chosen with the picker (logos); the select keeps the value
   }
   $('upSupplier').innerHTML = '<option value="">Choose…</option>' +
     SUPPLIERS.filter(x => x.parser_ready)
@@ -2850,6 +2858,9 @@ function supplierKeyOf(name) {
 const supplierName = (k) => {
   const hit = (SUPPLIERS.find(s => s.supplier_key === k) || {}).display_name;
   if (hit) return hit;
+  // 1 Dec 2026: a supplier with no pricebook here (Drax, PE Solutions ...) by its own name, never its key title-cased.
+  const extra = window.QuoteExtras ? QuoteExtras.nameOf(k) : null;
+  if (extra) return extra;
   return String(k || '').replace(/_/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());
 };
 
@@ -5079,7 +5090,28 @@ const SUPPLIER_LOGO = {
   scottish_power: 'scottishpower.png', sefe: 'sefe.png', smartest: 'smartestenergy.png',
   sse: 'sse.png', total_energies: 'totalenergies.png', ugp: 'ugp.png',
   utilita: 'utilita.png', yu: 'yuenergy.webp',
+  // 1 Dec 2026: suppliers with no pricebook on the desk, for the current supplier and "+ Quote" lines
+  // (pricing-quote-extras.js holds their names). Same origin, so the quote PDF can draw them.
+  drax: 'drax.png', pe_solutions: 'pe-solutions.png', shell_energy: 'shellenergy.png', brook_green: 'brookgreen.png',
+  crown: 'crown.png', marble_power: 'marblepower.png', regent: 'regent.png', npower: 'npower.png',
+  good_energy: 'goodenergy.png', tem: 'tem.png',
 };
+
+// 1 Dec 2026: pricing-quote-extras.js reads and sets the desk's state through these two. A let or const is not a
+// window property, and the module loads before this script.
+function __deskGet(name) {
+  switch (name) {
+    case 'QUOTE': return QUOTE; case 'QUOTE_TERM': return QUOTE_TERM; case 'CURRENT': return CURRENT;
+    case 'METER': return METER; case 'SUPPLIERS': return SUPPLIERS; case 'PICKED': return PICKED;
+    case 'pickKey': return pickKey; case 'supplierName': return supplierName; case 'sb': return sb;
+    case 'SUPPLIER_LOGO': return SUPPLIER_LOGO;
+    default: return undefined;
+  }
+}
+function __deskSet(name, v) {
+  if (name === 'QUOTE_TERM') QUOTE_TERM = v;
+  else if (name === 'CURRENT') CURRENT = v;
+}
 
 /** A logo, or nothing. onerror removes it so a missing file never leaves a broken image. */
 function supplierLogo(key, h) {
@@ -5398,26 +5430,17 @@ async function autofillZones() {
   const incode = raw.slice(-3), outcode = raw.slice(0, -3);
   note.textContent = 'Looking up…';
   try {
-    const exact = await q(sb.from('ref_postcode_gas_zone')
-      .select('ldz,exit_zone').eq('outcode', outcode).eq('incode', incode).limit(1), 'postcode');
+    // 1 Dec 2026: the longest prefix of the FULL postcode in British Gas's and UGP's own postcode tables
+    // (pricing_gas_zone_lookup), the way their broker tools do it. N12 7HX: NT / NT2.
+    const z = await QuoteExtras.gasZone(outcode + ' ' + incode);
     if (mine !== ZONE_LOOKUP) return;                 // a later keystroke already won
-    if (exact.length) {
-      ldz.value = exact[0].ldz || ''; zone.value = exact[0].exit_zone || '';
-      note.innerHTML = `Filled from <b>${esc(outcode)} ${esc(incode)}</b>.`;
-      return;
-    }
-    const oc = await q(sb.from('ref_outcode_gas_zone')
-      .select('ldz,exit_zone,ambiguous').eq('outcode', outcode).limit(1), 'outcode');
-    if (mine !== ZONE_LOOKUP) return;
-    if (!oc.length) {
-      note.innerHTML = `<b>${esc(outcode)}</b> is not in the gas zone list at all.`;
-    } else if (oc[0].ambiguous) {
-      ldz.value = ''; zone.value = '';
-      note.innerHTML = `<b>${esc(outcode)}</b> spans more than one exit zone and this full
-        postcode is not held, so nothing has been filled in. Type them by hand.`;
+    if (z) {
+      ldz.value = z.ldz || ''; zone.value = z.exit_zone || '';
+      note.innerHTML = `Filled from the ${esc(z.src || 'postcode')}.`
+        + (z.other ? ` <span style="color:var(--warn)">${esc(z.other)}.</span>` : '');
     } else {
-      ldz.value = oc[0].ldz || ''; zone.value = oc[0].exit_zone || '';
-      note.innerHTML = `Filled from the <b>${esc(outcode)}</b> outcode, which has only one zone.`;
+      note.innerHTML = `<b>${esc(outcode)} ${esc(incode)}</b> is not in British Gas's or UGP's postcode table, so nothing
+        has been filled in. Type them by hand.`;
     }
   } catch (e) {
     if (mine === ZONE_LOOKUP) note.textContent = 'Could not look that up: ' + e.message;
@@ -5446,17 +5469,19 @@ async function fillMeterGaps() {
     const d = digits.slice(0, 2);
     if (Number(d) >= 10 && Number(d) <= 28) { METER.dno_id = d; METER.dno_src = 'mpan'; }
   }
-  if ((METER.ldz && METER.exit_zone) || !METER.postcode) { await showMeter(); return; }
+  // 1 Dec 2026: gas only. An electricity meter has no gas zone; asking cost a lookup on every meter picked.
+  if (METER.utility !== 'gas' || (METER.ldz && METER.exit_zone) || !METER.postcode) { await showMeter(); return; }
   const raw = String(METER.postcode).toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (raw.length < 5) { await showMeter(); return; }
   try {
-    const hit = await q(sb.from('ref_postcode_gas_zone')
-      .select('ldz,exit_zone').eq('outcode', raw.slice(0, -3)).eq('incode', raw.slice(-3))
-      .limit(1), 'postcode');
-    if (hit.length) {
-      METER.ldz = METER.ldz || hit[0].ldz;
-      METER.exit_zone = METER.exit_zone || hit[0].exit_zone;
+    // 1 Dec 2026: British Gas's and UGP's postcode tables (pricing_gas_zone_lookup). An exit zone outside the LDZ the
+    // meter already holds is not used: a value the portfolio holds is a fact.
+    const z = await QuoteExtras.gasZone(raw.slice(0, -3) + ' ' + raw.slice(-3));
+    if (z && (!METER.ldz || METER.ldz === z.ldz)) {
+      METER.ldz = METER.ldz || z.ldz;
+      METER.exit_zone = METER.exit_zone || z.exit_zone;
       METER.zone_src = 'postcode';
+      METER.zone_src_text = z.src || '';
     }
   } catch (_) { /* a quote without the zone is still a quote; the matcher says so */ }
   await showMeter();
@@ -5844,12 +5869,9 @@ function paintCurrent() {
              onchange="setCurrent('${name}', this.value)"></div>`;
   box.innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-      <div style="flex:0 0 200px">
+      <div style="flex:0 0 230px">
         <label style="font-size:10px" for="cur_supplier">Current supplier</label>
-        <input id="cur_supplier" style="padding:6px 8px;font-size:12px"
-               value="${esc(v(CURRENT && CURRENT.supplier))}"
-               placeholder="${esc(METER && METER.supplier ? METER.supplier : 'who they are with')}"
-               onchange="setCurrent('supplier', this.value)"></div>
+        ${QuoteExtras.currentButtonHtml()}</div>
       ${f('u', 'Unit p/kWh', CURRENT && CURRENT.u, '100px')}
       ${f('d', 'Day', CURRENT && CURRENT.d, '90px')}
       ${f('nt', 'Night', CURRENT && CURRENT.nt, '90px')}
@@ -7214,7 +7236,7 @@ function paintMeterFacts() {
             ${STRUCT_OPTIONS.map(([v, l]) => `<option value="${v}"${v === (METER.rate_structure || '') ? ' selected' : ''}>${esc(l)}</option>`).join('')}
           </select>${structBadge()}</dd>`
       : `<dt>LDZ</dt><dd>${esc(METER.ldz || '—')}${
-             METER.zone_src === 'postcode' ? ' <span class="pill p-mute">from the postcode</span>' : ''}</dd>
+             METER.zone_src === 'postcode' ? ` <span class="pill p-mute" title="${esc(METER.zone_src_text || '')}">from the postcode</span>` : ''}</dd>
          <!-- 29 Nov 2026 (round 6): the exit zone and the electricity region can be set here. A quarter of the gas
               book sits in postcode districts that span more than one exit zone and so holds no zone at all. -->
          <dt>Exit zone</dt><dd>
@@ -7232,7 +7254,7 @@ function paintMeterFacts() {
              ${GAS_REGIONS.map(([dc, dn]) => `<option value="${dc}"${dc === (METER.dno_id || '') ? ' selected' : ''}>${dc} ${esc(dn)}</option>`).join('')}
            </select></dd>`}
       ${METER.utility === 'gas' ? teGasRow() : ''}
-      <dt>Current supplier</dt><dd>${esc(METER.supplier || '—')} ${METER.contract_end_date ? 'to ' + uk(METER.contract_end_date) : ''}</dd>
+      <dt>Current supplier</dt><dd>${supplierLogo(QuoteExtras.keyOf(METER.supplier), 16)} ${esc(METER.supplier || '—')} ${METER.contract_end_date ? 'to ' + uk(METER.contract_end_date) : ''}</dd>
     </dl>
     ${idno ? `<div class="note bad" style="margin-top:12px">This meter is on an independent
        network (distributor ${esc(dno)}). No supplier pricebook carries a distributor id
@@ -7413,8 +7435,16 @@ async function priceMeter() {
     const rows = raw.filter(r => r.sale_type === 'any' || r.sale_type === wanted(r.supplier_key));
     const droppedWrongSale = raw.length - rows.length;
 
-    if (!rows.length) {
+    if (!rows.length && !QuoteExtras.hasManual()) {
       msg.textContent = '';
+      // 1 Dec 2026: nothing in a pricebook can still be quoted by hand (+ Quote), so the run is kept, empty.
+      QUOTE = { shortlist: [], terms: [], aq, kwh, uplift, start, daysAhead, incumbent, customer, manager, singleWins: null,
+                matched: 0, raw: raw.length, capped: false,
+                match: { missing: MATCH.missing || [], zone: MATCH.zone || {}, dropped: MATCH.dropped || [],
+                         ladders: MATCH.ladders || {}, segment: MATCH.segment || null, version: MATCH.version || null },
+                folded: 0, droppedWrongSale, hidden: 0, empty: true };
+      QUOTE_TERM = null;
+      $('pickBar').innerHTML = QuoteExtras.emptyBarHtml();
       $('quoteCard').classList.remove('hide');
       $('termTabs').innerHTML = ''; $('quoteTables').innerHTML = '';
       $('quoteAssumptions').innerHTML = pausedNote(METER.utility) + `<div class="note bad">Nothing matched. That means
@@ -7525,6 +7555,7 @@ async function priceMeter() {
               match: { missing: MATCH.missing || [], zone: MATCH.zone || {}, dropped: MATCH.dropped || [],
                        ladders: MATCH.ladders || {}, segment: MATCH.segment || null, version: MATCH.version || null },
               folded, droppedWrongSale, hidden: quotes.length - shortlist.length };
+    QuoteExtras.applyManual(QUOTE);      // 1 Dec 2026: this meter's "+ Quote" lines, priced on this run's figures
     QUOTE_TERM = QUOTE.terms[0];
     // Drop ticks whose quote is no longer in the results — a changed consumption or start
     // date can remove one, and carrying a stale tick into the PDF would present a price
@@ -7623,7 +7654,7 @@ function lineFacts(r, Q) {
     const m = Math.round((new Date(r.contract_end) - new Date(Q.start)) / 86400000 / 30.4375);
     small(`runs to <b>${uk(r.contract_end)}</b>, about ${m} months from this start: a fixed end date, not a term`, true);
   }
-  if (r.uplift_included) small(`their ${Number(r.ladder_step == null ? Q.uplift : r.ladder_step).toFixed(2)}p commission tariff, as published: nothing added on top`);
+  if (r.uplift_included && !r.manual) small(`their ${Number(r.ladder_step == null ? Q.uplift : r.ladder_step).toFixed(2)}p commission tariff, as published: nothing added on top`);
   if (r.zone_assumed) small(`exit zone not known: the dearest in ${esc(r.ldz || 'the LDZ')} is used`, true);
   if (r.segment_unknown) small('meter kind not known, so their AMR price is shown: a smart or traditional meter is cheaper (Check against portal settles it)', true);
   if (r.stale) small('from the last working day\'s book: they reprice daily, so check their portal before contracting', true);
@@ -7697,7 +7728,7 @@ function renderQuotes() {
       ${curAnnual != null ? `<tr style="background:var(--warn-bg)">
         <td></td><td></td>
         <td><div style="display:flex;align-items:center;gap:8px">
-              ${supplierLogo(supplierKeyOf(CURRENT.supplier || METER.supplier), 20)}
+              ${supplierLogo(QuoteExtras.currentKey(), 20)}
               <span><b>${esc(CURRENT.supplier || METER.supplier || 'Current supplier')}</b></span>
             </div></td>
         <td><span class="pill p-warn">CURRENT CONTRACT</span>
@@ -7722,7 +7753,7 @@ function renderQuotes() {
         <td>
           <div style="display:flex;align-items:center;gap:8px">
             ${supplierLogo(r.supplier_key, 20)}
-            <span>${esc(supplierName(r.supplier_key))}</span>
+            <span>${esc(r.supplier_name || supplierName(r.supplier_key))}</span>
           </div>
           </td>
         <td style="max-width:250px;overflow-wrap:anywhere">
@@ -7739,6 +7770,7 @@ function renderQuotes() {
           ${r.sc_type === 'low_sc' && Number(r.standing_charge_p_day) > 0
             ? '<span class="pill p-warn">low SC</span>' : ''}
           ${r.green ? '<span class="pill p-ok">green</span>' : ''}
+          ${r.manual ? QuoteExtras.manualCell(r) : ''}
           ${r.product_name && r.product_display
             && r.product_name.toLowerCase().replace(/[^a-z0-9]/g,'')
                !== r.product_display.toLowerCase().replace(/[^a-z0-9]/g,'')
@@ -7770,7 +7802,7 @@ function renderQuotes() {
           /column/.test(r.basis || '') ? `<div style="font-size:10px;color:var(--muted)"
             title="${esc(r.basis)}">single rate</div>` : ''}</td>
         <td class="num">${annualDiff(r.annual, curAnnual)}</td>
-        <td>${bandLabel(r)}</td>
+        <td>${r.manual ? '—' : bandLabel(r)}</td>
       </tr>`;
     }).join('')}</tbody></table></div>`;
 
@@ -7782,8 +7814,9 @@ function renderQuotes() {
       ? `, shown as <b>${list.length}</b> quotes because a no standing charge option is
          listed separately` : ''}, from ${Q.raw.toLocaleString()} matched pricebook rows.
     Uplift <b>${Q.uplift.toFixed(2)} p/kWh</b> on every unit rate${
-      Q.shortlist.some(x => x.win.uplift_included || (x.lowSc && x.lowSc.uplift_included))
+      Q.shortlist.some(x => (x.win.uplift_included && !x.win.manual) || (x.lowSc && x.lowSc.uplift_included))
         ? ` (a supplier who publishes one tariff per commission step is shown at their ${Q.uplift.toFixed(2)}p tariff as it stands)` : ''}.
+    ${Q.shortlist.some(x => x.manual) ? 'Lines added by hand (+ Quote) are priced at the rates entered for them, with the uplift each one says it carries.' : ''}
     Annual cost on <b>${Q.aq.toLocaleString()} kWh</b>${Q.kwh.regs.length > 1
       ? ` (${[Q.kwh.regs.includes('day') ? Q.kwh.day.toLocaleString() + ' day' : '',
               Q.kwh.regs.includes('night') ? Q.kwh.night.toLocaleString() + ' night' : '',
@@ -7884,6 +7917,8 @@ function paintPickBar() {
     <div class="pb-row">
       <button class="act" id="pbPdf" ${n ? '' : 'disabled'} onclick="downloadQuotePdf()">
         ${n ? `Customer PDF (${n})` : 'Tick the quotes to present'}</button>
+      <button class="act ghost" type="button" id="qxAddBtn" onclick="QuoteExtras.openAddQuote()"
+              title="Add a price from a supplier with no pricebook here, Drax or PE Solutions say">+ Quote</button>
       <div class="pb-menu">
         <button class="act ghost" id="pbMore" aria-haspopup="true" aria-expanded="false" onclick="togglePbMenu()">More exports &#9662;</button>
         <div class="pb-pop hide" id="pbPop" role="menu">
@@ -8037,7 +8072,10 @@ const r2 = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Math.r
 /** One priced line as a saved quote keeps it. Rates include the uplift; b* are the supplier's own. */
 function lineOf(r) {
   return {
-    k: pickKey(r), key: r.supplier_key, name: supplierName(r.supplier_key),
+    k: pickKey(r), key: r.supplier_key, name: r.supplier_name || supplierName(r.supplier_key),
+    // 1 Dec 2026: a "+ Quote" line says so (and whether its rates came with the uplift in), and every line carries
+    // the uplift actually in its rates, for the commission disclosure and the internal sheets.
+    manual: !!r.manual, inc: r.manual ? !!r.uplift_included : undefined, lu: r4(QuoteExtras.lineUplift(r, QUOTE)),
     // 29 Nov 2026 (round 6): a product that runs to a fixed end date says so wherever the line is printed
     product: (r.product_display || r.product_name || '') + (r.contract_end ? ` (to ${uk(r.contract_end)})` : ''),
     pname: r.product_name || '', code: r.product_code || null,
@@ -8073,7 +8111,7 @@ function meterSnapshot(m) {
 function currentSnapshot() {
   if (!CURRENT) return null;
   const C = CURRENT;
-  return { supplier: C.supplier || '', product: C.product || '', u: r4(C.u), d: r4(C.d), nt: r4(C.nt), ew: r4(C.ew),
+  return { supplier: C.supplier || '', supplier_key: C.supplier_key || null, product: C.product || '', u: r4(C.u), d: r4(C.d), nt: r4(C.nt), ew: r4(C.ew),
            sc: r4(C.sc), term_months: C.term_months || null, ends: C.ends || null, source: C.source || null, edited: !!C.edited };
 }
 
@@ -8158,7 +8196,8 @@ async function quotePdf(ctx, opt) {
     // Every logo the sheet needs, the current supplier's included. All same-origin: a
     // cross-origin image drawn through a canvas taints it, toDataURL throws, and the logo
     // silently comes back null — which is why the CES logo was missing from the sheet.
-    const curKey = CU ? supplierKeyOf(CU.supplier || MT.supplier) : null;
+    // 1 Dec 2026: the supplier picked in "What they pay now" brings its logo, pricebook or not.
+    const curKey = CU ? (CU.supplier_key || QuoteExtras.keyOf(CU.supplier || MT.supplier)) : null;
     const logos = {};
     for (const k of [...new Set([...rows.map(r => r.key), curKey].filter(Boolean))]) {
       const f = SUPPLIER_LOGO[k];
@@ -8382,8 +8421,9 @@ async function quotePdf(ctx, opt) {
     const annualCommission = up * Number(ctx.aq) / 100;
     const money = (v) => '£' + (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2));
     const paras = [
-      `The prices quoted include ${up.toFixed(2)} p/kwh or estimated annual value of `
-        + `${money(annualCommission)} commission for Commercial Energy Solutions Ltd (CES).`,
+      // 1 Dec 2026: from the lines on the sheet. CES's own sentence when they all carry one uplift; the range when a
+      // "+ Quote" line carries its own, so the disclosure is never lower than the truth.
+      QuoteExtras.disclosureSentence(rows, up, ctx.aq),
       ...COMMISSION_DISCLOSURE_TAIL,
     ];
     // The whole statement — title and paragraphs — sits in one ruled box, as it does on the
@@ -8426,9 +8466,10 @@ async function quotePdf(ctx, opt) {
       for (const r of rows) {
         if (yy > H - 22) { doc.addPage(); yy = M + 6; }
         const own = r.bu != null ? r.bu : r.bd;
+        const lu = r.lu != null ? Number(r.lu) : up, lac = lu * Number(ctx.aq) / 100;   // 1 Dec 2026: the line's own uplift
         const vals = [doc.splitTextToSize(r.name || '', 39)[0] || '', `${r.term} months`,
-                      doc.splitTextToSize(r.product || '', 61)[0] || '', own == null ? '-' : n2(own, 4), up.toFixed(2),
-                      '£' + Math.round(r.annual).toLocaleString(), money(annualCommission), money(annualCommission * r.term / 12)];
+                      doc.splitTextToSize(r.product || '', 61)[0] || '', own == null ? '-' : n2(own, 4), lu.toFixed(2),
+                      '£' + Math.round(r.annual).toLocaleString(), money(lac), money(lac * r.term / 12)];
         IC.forEach(([, x], i) => doc.text(String(vals[i]), x, yy));
         doc.setDrawColor(...RULE); doc.setLineWidth(0.15); doc.line(M, yy + 2.6, W - M, yy + 2.6);
         yy += 7;
@@ -8505,13 +8546,16 @@ function quoteXlsx(ctx, withCommission) {
     const pct = ca ? Math.round((l.annual - ca) / ca * 1000) / 10 : null;
     const row = [l.name, l.product + (Number(l.sc) === 0 ? ' (no standing charge)' : '') + (l.green ? ' (renewable)' : ''),
                  l.term, l.sale === 'any' ? null : l.sale, l.u, l.d, l.nt, l.ew, l.sc, l.cap, l.annual, diff, pct];
-    if (withCommission) row.push(l.bu != null ? l.bu : l.bd, up, per, r2(per * l.term / 12));
+    if (withCommission) {                // 1 Dec 2026: the line's own uplift
+      const lu = l.lu != null ? Number(l.lu) : up, lp = r2(lu * aq / 100);
+      row.push(l.bu != null ? l.bu : l.bd, lu, lp, r2(lp * l.term / 12));
+    }
     body.push(row);
   }
   const foot = [[], ['Annual cost is the consumption above over 365 days at the rates shown, plus the standing charge.']];
   if (!withCommission) {
     foot.push([QUOTE_DECLARATION]);
-    foot.push([`The prices quoted include ${up.toFixed(2)} p/kwh or estimated annual value of £${per >= 100 ? Math.round(per).toLocaleString() : (per || 0).toFixed(2)} commission for Commercial Energy Solutions Ltd (CES).`]);
+    foot.push([QuoteExtras.disclosureSentence(ctx.lines, up, aq)]);      // 1 Dec 2026: as the PDF
     for (const t of COMMISSION_DISCLOSURE_TAIL) foot.push([t]);
   }
   const ws = X.utils.aoa_to_sheet([...head, cols, ...body, ...foot]);
@@ -8669,6 +8713,7 @@ async function reopenSavedQuote(row) {
   }
   SAVED = { id: row.id, key: meterKeyOf(METER), pdf: !!row.pdf_at };
   PICKED = new Set(row.picked || []);
+  QuoteExtras.restoreManual(Array.isArray(row.lines) ? row.lines : []);    // 1 Dec 2026: its "+ Quote" lines
   await priceMeter();
   $('quoteCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
