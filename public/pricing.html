@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-01a" />
+  <meta name="build" content="pricing 2026-12-01b" />
   <title>CES Pricing Portal</title>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -8178,6 +8178,16 @@ function linesByPrice(lines) {
  * commission a year and over the term) and stamps every page INTERNAL. The customer copy is
  * exactly the sheet CES already sends. Returns the file name, or null when it failed.
  */
+/**
+ * 1 Dec 2026 (BG Lite Fixed Essentials Digital): a customer document describes the standing charge by its FIGURE,
+ * never by the book's label. "Fixed Essentials Digital (0 SC)" printed as "... (0 SC) (no standing charge)", and
+ * BG's 0SC grids charge a standing charge on their smallest band, where "(0 SC)" beside 25 p/day would be untrue.
+ */
+function docProduct(product, sc) {
+  const base = String(product || '').replace(/\s*\((?:0|zero|no)\s*-?\s*(?:sc|standing\s*charges?)\)/ig, '').trim();
+  return Number(sc) === 0 ? (base ? base + ' (no standing charge)' : '(no standing charge)') : base;
+}
+
 async function quotePdf(ctx, opt) {
   opt = opt || {};
   // 29 Nov 2026 (CES): "it should only sort by price in the final exported pdf". Cheapest first down the sheet,
@@ -8384,8 +8394,7 @@ async function quotePdf(ctx, opt) {
       if (y + ROW > bottom) y = newPage();
       y = line(y, { key: r.key, supplier: r.name,
                     term: `${r.term} months`,
-                    product: [r.product,
-                              Number(r.sc) === 0 ? '(no standing charge)' : '',
+                    product: [docProduct(r.product, r.sc),
                               r.green ? '(renewable)' : ''].filter(Boolean).join(' '),
                     day: r.u != null ? r.u : r.d, night: r.nt, ew: r.ew,
                     sc: r.sc, annual: r.annual });
@@ -8544,7 +8553,7 @@ function quoteXlsx(ctx, withCommission) {
   for (const l of ctx.lines) {
     const diff = ca != null ? r2(l.annual - ca) : null;
     const pct = ca ? Math.round((l.annual - ca) / ca * 1000) / 10 : null;
-    const row = [l.name, l.product + (Number(l.sc) === 0 ? ' (no standing charge)' : '') + (l.green ? ' (renewable)' : ''),
+    const row = [l.name, docProduct(l.product, l.sc) + (l.green ? ' (renewable)' : ''),
                  l.term, l.sale === 'any' ? null : l.sale, l.u, l.d, l.nt, l.ew, l.sc, l.cap, l.annual, diff, pct];
     if (withCommission) {                // 1 Dec 2026: the line's own uplift
       const lu = l.lu != null ? Number(l.lu) : up, lp = r2(lu * aq / 100);
