@@ -1898,6 +1898,12 @@ function cxPotentialCover(b, rows){
     sec  += +(r.secured_vol_total||0);
   }
   if(!fwd || !base) return null;
+  /* months, lifted and noRef are no longer PRINTED — round 53 replaced the caption that
+     quoted them with a fixed sentence — but they are not dead. They are how suite 28
+     proves the rule actually fires: an independent implementation of the same rule is run
+     on the same rows and these three counts are what the two are compared on. Drop them
+     and the only thing left to check is the percentage, which agrees with itself whatever
+     the lift does. Kept deliberately, which is the whole of this comment's job. */
   return { pct: sec / base, base: base, sec: sec,
            months: fwd, lifted: lifted, noRef: noRef };
 }
@@ -1953,12 +1959,11 @@ function basketCard(b){
         <div class="barrow" style="margin-top:7px">
           <div class="bar" style="flex:1"><i class="pot" style="width:${barW(pot.pct)}%"></i></div>
           <span class="pc">${pct(pot.pct)}</span></div>
-        <p class="potnote">If the months still to come run at the volumes of the last
-          ${CX_POT_LOOKBACK} months${pot.noRef ? ', where there is a month to compare against' : ''}.
-          ${pot.lifted
-            ? esc(pot.lifted + ' of ' + pot.months + ' forward month' + (pot.months===1?'':'s')
-                  + ' currently forecast below that level')
-            : 'No forward month is currently forecast below that level'}.</p>`}
+        <p class="potnote">Potential forward cover revalues each remaining month using the
+          volume consumed in the equivalent month over the last ${CX_POT_LOOKBACK} months, where
+          this exceeds the current forecast. It provides an estimate of the cover required if
+          every meter with a contract ending part-way through the basket were extended to the
+          basket end date.</p>`}
       </div>
       <div class="stats">
         <div class="stat"><div class="k">Secured</div><div class="v">${fig('sec')}</div>
