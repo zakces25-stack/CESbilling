@@ -25,8 +25,9 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-28.4';
+  var VERSION = '2026-12-02.1';   // 2 Dec 2026: TotalEnergies lookups switched off (CES); the results stay
   var TE_FN = 'te-lookup';
+  var TE_OFF = 'TotalEnergies lookups were switched off on 2 Dec 2026. The results already found are kept.';
   var MPAN_PRIMES = [3, 5, 7, 13, 17, 19, 23, 29, 31, 37, 41, 43];
   // The meter types in CES's words (the codes are meters.rate_structure's).
   var TYPE_LABEL = { single: 'Standard', day_night: 'Economy 7', eve_weekend: 'Evening / weekend',
@@ -445,23 +446,9 @@
       return { status: status, body: b || {} };
     });
   }
-  function invokeTe(sb, body) {
-    if (!sb || !sb.functions || typeof sb.functions.invoke !== 'function') {
-      return Promise.resolve({ ok: false, code: 'unavailable', status: 0, error: 'The TotalEnergies lookup is not available on this page.' });
-    }
-    var p;
-    try { p = Promise.resolve(sb.functions.invoke(TE_FN, { body: body })); } catch (e) { p = Promise.reject(e); }
-    return p.then(function (r) {
-      if (!r || !r.error) {
-        var d = r ? r.data : null;
-        if (d && d.error && !d.results) return { ok: false, code: d.code || 'error', status: 0, error: str(d.error) };
-        return { ok: true, data: d || {} };
-      }
-      return errorBody(r.error).then(function (x) {
-        var code = (x.body && x.body.code) || (x.status === 404 ? 'not_deployed' : x.status === 429 ? 'cap' : x.status === 401 ? 'auth' : 'error');
-        return { ok: false, code: code, status: x.status, error: str((x.body && (x.body.error || x.body.message)) || r.error.message) };
-      });
-    }, function (e) { return { ok: false, code: 'error', status: 0, error: str((e && e.message) || e) }; });
+  function invokeTe() {
+    // 2 Dec 2026 (CES: "disconnect the routing to the total portal"): nothing is sent to te-lookup any more.
+    return Promise.resolve({ ok: false, code: 'retired', status: 410, error: TE_OFF });
   }
   /**
    * te-lookup for one MPAN or MPRN (SPEC-PORTALS.md F). opts {fuel, auto}: auto reuses an answer TotalEnergies gave
@@ -498,6 +485,7 @@
     switch (o.code) {
       case 'not_found': return (o.error || ('TotalEnergies has no meter with this ' + what + '.')) + ' Check the number against a bill, or fill the boxes in by hand.';
       case 'invalid': return (o.error || ('That is not a valid ' + what + '.'));
+      case 'retired': return TE_OFF + byHand;
       case 'not_configured': return 'TotalEnergies lookups are not set up on the server yet.' + byHand;
       case 'disabled': return 'TotalEnergies lookups are switched off at the moment.' + byHand;
       case 'busy': return 'Someone else is looking up on TotalEnergies right now. Press Search again in a few seconds.';

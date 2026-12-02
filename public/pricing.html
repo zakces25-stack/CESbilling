@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-01b" />
+  <meta name="build" content="pricing 2026-12-02a" />
   <title>CES Pricing Portal</title>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -755,9 +755,7 @@
             Everything here is used exactly as typed and nothing is saved against a customer.
             The distributor is taken from the first two digits of the MPAN if you leave it
             blank.
-            <!-- 28 Nov 2026 (round 4) -->
-            Type the MPAN or MPRN and press <b>Search</b>: TotalEnergies fills in the rest. Only the
-            current supplier, and the contract start date on the next step, are left for you.
+            <!-- 2 Dec 2026: the TotalEnergies search is switched off; the details are typed in by hand. -->
           </div>
           <div class="row">
             <div><label for="xFuel">Fuel</label>
@@ -766,15 +764,9 @@
                 <option value="gas">Gas</option>
               </select></div>
             <div style="flex:1.5"><label for="xId">MPAN / MPRN</label>
-              <!-- 28 Nov 2026 (round 4): Search looks the number up on TotalEnergies (leaving the box does too) -->
-              <div style="display:flex;gap:6px">
-                <input id="xId" class="mono" placeholder="1900006321054" autocomplete="off"
-                       oninput="autofillDno();manualIdTyped()" onblur="manualIdLeft()"
-                       onkeydown="if(event.key==='Enter'){event.preventDefault();manualTeLookup(false)}" />
-                <button type="button" class="act" id="xTeBtn" onclick="manualTeLookup(false)"
-                        style="flex:0 0 auto;height:var(--field-h);padding:0 14px"
-                        title="Look this MPAN or MPRN up on TotalEnergies and fill in what it knows">Search</button>
-              </div></div>
+              <!-- 2 Dec 2026: no TotalEnergies search (CES: "disconnect total energies search feature") -->
+              <input id="xId" class="mono" placeholder="1900006321054" autocomplete="off"
+                     oninput="autofillDno();manualIdTyped()" /></div>
             <div><label for="xAq">Annual consumption (kWh)</label>
               <input id="xAq" class="mono" placeholder="40000" /></div>
           </div>
@@ -1320,9 +1312,9 @@
 <!-- 28 Nov 2026: Supplier notices (what the mailbox watcher read in supplier emails) and the top line check
      against a supplier portal (Drax, TotalEnergies). -->
 <script src="/pricing-supplier-notes.js?v=2026-11-28.1"></script>
-<script src="/pricing-topline.js?v=2026-11-28.5"></script>
+<script src="/pricing-topline.js?v=2026-12-02.1"></script>
 <!-- 28 Nov 2026 (round 4): the search drop-down, TotalEnergies filling a meter typed in, Meter details, Manual review -->
-<script src="/pricing-meter-tools.js?v=2026-11-28.4"></script>
+<script src="/pricing-meter-tools.js?v=2026-12-02.1"></script>
 <!-- 1 Dec 2026: the supplier picker with logos (current supplier, + Quote), "+ Quote" for a supplier with no pricebook here,
      and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
@@ -5173,40 +5165,13 @@ function manualTeReset(site) {
   put('xSite', s.site); put('xAddr', s.address); put('xPostcode', s.postcode); put('xSerial', '');
 }
 /**
- * Leaving the box with a whole, valid number in it looks it up, once. Only a number that fits the fuel picked: seven
- * digits of an MPAN typed so far look just like an MPRN. Search always goes by the number.
+ * 2 Dec 2026, CES: "immediately disconnect total energies search feature. Keep all the results, however, disconnect
+ * the routing to the total portal and remove the lookup feature". Nothing is asked of TotalEnergies any more: a meter
+ * typed in by hand is typed in by hand. (The te-lookup function answers 410 since v7, and MeterTools.lookupOne no
+ * longer calls it.) These two stay as names only, in case an old tab still calls them.
  */
-function manualIdLeft() {
-  if (typeof MeterTools === 'undefined') return;
-  const k = MeterTools.idKind($('xId').value);
-  if (!k.fuel || !k.ok || k.fuel !== $('xFuel').value) return;
-  if (XTE && XTE.id === k.id) return;
-  manualTeLookup(false);
-}
-async function manualTeLookup(fresh) {
-  if (typeof MeterTools === 'undefined' || !MeterTools.lookupOne) return;
-  const k = MeterTools.idKind($('xId').value);
-  if (!k.fuel) return manualTeNote('warn', 'Type the 13-digit MPAN or the MPRN (6 to 10 digits), then Search.');
-  if (!k.ok) return manualTeNote('warn', esc(`MPAN ${k.id} fails its check digit, so it was not looked up. Check the number against a bill.`));
-  if (XTE && XTE.id === k.id && XTE.state === 'busy') return;
-  if (!fresh && XTE && XTE.id === k.id && XTE.state === 'done' && XTE.result) { await manualTeFill(XTE.result); return; }
-  XTE = { id: k.id, fuel: k.fuel, state: 'busy', result: null };
-  manualTeNote('', esc(`Looking ${k.fuel === 'gas' ? 'MPRN' : 'MPAN'} ${k.id} up on TotalEnergies`) + '&hellip;');
-  const btn = $('xTeBtn');
-  if (btn) btn.disabled = true;
-  const out = await MeterTools.lookupOne(sb, k.id, { fuel: k.fuel, auto: !fresh });
-  if (btn) btn.disabled = false;
-  if (!XTE || XTE.id !== k.id) return;
-  if (MeterTools.idKind($('xId').value).id !== k.id) { XTE = null; manualTeNote(null); return; }   // the box changed meanwhile
-  if (!out.ok) {
-    XTE.state = out.code === 'not_found' ? 'not_found' : 'failed';
-    manualTeNote(out.code === 'not_found' || out.code === 'invalid' ? '' : 'warn', esc(MeterTools.lookupWords(out, k.fuel)));
-    return;
-  }
-  XTE.state = 'done';
-  XTE.result = out.result;
-  await manualTeFill(out.result);
-}
+function manualIdLeft() { /* switched off 2 Dec 2026 */ }
+async function manualTeLookup() { manualTeNote(null); }
 /** Put a TotalEnergies answer in the boxes, mark them, and say what was filled. */
 async function manualTeFill(res) {
   const f = MeterTools.manualFromTe(res, { recase: tradingName });
@@ -6094,25 +6059,10 @@ function teTypeChanged(before) {
  * blocks pricing and never alerts; if the person moves to another meter first, the answer is dropped.
  */
 async function autoTopLineCheck() {
+  // 2 Dec 2026 (CES): TotalEnergies lookups are switched off. A meter TotalEnergies answered for before still shows
+  // that answer (the results are kept); nothing is asked of TotalEnergies, for electricity or gas.
   const m = METER;
-  // 28 Nov 2026 (round 4), CES: "everytime we quote, have it search the total portal the first time, then once confirmed
-  // it doesnt need to search the total portal anymore". A meter TotalEnergies has answered for (te_checked_at) shows
-  // that answer and is not asked again; a gas meter is asked by its MPRN the first time.
-  if (m && teAnsweredBefore(m)) { teShowStored(m); return; }
-  if (m && m.utility === 'gas') { await teGasCheck(m); return; }
-  if (!m || m.utility !== 'electricity' || typeof ToplineDesk === 'undefined' || !ToplineDesk.autoLookup) return;
-  const key = meterKeyOf(m);
-  m.te_check = { state: 'checking' };
-  paintMeterFacts();
-  let out;
-  try { out = await ToplineDesk.autoLookup(m, { sb }); }
-  catch (e) { out = { ok: false, code: 'error', error: (e && e.message) || String(e) }; }
-  if (METER !== m || meterKeyOf(METER) !== key) return;
-  try { await teAutoApplied(m, out); }
-  catch (e) {
-    console.warn('TotalEnergies check:', e && e.message);
-    if (METER === m) { m.te_check = { state: 'failed', code: 'error', message: (e && e.message) || String(e) }; paintMeterFacts(); }
-  }
+  if (m && teAnsweredBefore(m)) teShowStored(m);
 }
 
 /** 28 Nov 2026 (round 3): show what the automatic TotalEnergies check did to meter m (still the one on screen). */
@@ -7215,7 +7165,7 @@ function paintMeterFacts() {
           ${topLineBadge()}
           <!-- 28 Nov 2026: check this top line against a supplier portal's MPAN search -->
           <button class="act ghost sm" type="button" onclick="checkTopLineAgainstPortal()" style="margin-left:6px"
-                  title="TotalEnergies checks this meter by itself. Use this to look it up on TotalEnergies again, or to paste what the Drax (or any other) MPAN search shows">Check against portal</button></dd>` : ''}
+                  title="Paste what the Drax (or any other) MPAN search shows, to check this top line">Check against portal</button></dd>` : ''}
       <dt>Site</dt><dd>${esc(METER.site_name || '—')} ${esc(METER.postcode || '')}</dd>
       ${teAddressRow()}
       ${METER.utility === 'electricity' ? `
@@ -7606,7 +7556,7 @@ function matchNotes(M, fuel, uplift) {
       above and the band follows from the LLFC, or use Check against portal, then price again.`);
     if (miss.has('profile_class')) note('warn', `<b>No profile class is held for this meter</b> (or it is 00), so
       only the books that do not price by profile class 1 to 4 can answer. Type the top line in the meter panel
-      above, or use Check against portal: TotalEnergies still return the profile class of a migrated meter.`);
+      above, or use Check against portal.`);
     if (miss.has('ssc')) note('warn', `<b>No SSC is held for this meter</b>, so TotalEnergies, who price by it, are
       left out.`);
     if (miss.has('rate_structure')) note('warn', `<b>No meter type is held for this meter</b>, so only prices that
@@ -7656,7 +7606,7 @@ function lineFacts(r, Q) {
   }
   if (r.uplift_included && !r.manual) small(`their ${Number(r.ladder_step == null ? Q.uplift : r.ladder_step).toFixed(2)}p commission tariff, as published: nothing added on top`);
   if (r.zone_assumed) small(`exit zone not known: the dearest in ${esc(r.ldz || 'the LDZ')} is used`, true);
-  if (r.segment_unknown) small('meter kind not known, so their AMR price is shown: a smart or traditional meter is cheaper (Check against portal settles it)', true);
+  if (r.segment_unknown) small('meter kind not known, so their AMR price is shown: a smart or traditional meter is cheaper', true);
   if (r.stale) small('from the last working day\'s book: they reprice daily, so check their portal before contracting', true);
   return out.join('');
 }

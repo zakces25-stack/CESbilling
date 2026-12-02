@@ -46,11 +46,12 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-28.5';   // .5: the TotalEnergies panel shows the real pace and whether the run is going now
+  var VERSION = '2026-12-02.1';   // 2 Dec 2026: TotalEnergies lookups switched off (CES); the results stay
   var FN = 'topline-read';                 // the Claude fallback for a paste nothing here could read
   var TE_FN = 'te-lookup';                 // the automatic TotalEnergies MPAN search (SPEC-PORTALS.md B and E)
   var TE_FILE = 'TotalEnergies lookups';   // S.file on the Top line check page while reviewing them
   var TE_SKIP_DAYS = 30;                   // a meter looked up this recently is not queued again
+  var TE_OFF = 'TotalEnergies lookups were switched off on 2 Dec 2026. The results already found are kept.';
 
   /**
    * How fast the TotalEnergies queue goes and whether it is going now, from topline_lookup_summary():
@@ -690,20 +691,9 @@
    * te-lookup for some MPANs: resolves to the response body {ok, results}, or throws with a sentence (and
    * .status, .code). extra goes in the body too ({auto: true} for Price a meter's automatic check).
    */
-  function invokeTe(sb, mpans, extra) {
-    if (!sb || !sb.functions || typeof sb.functions.invoke !== 'function') {
-      return Promise.reject(teError(0, { code: 'unavailable' }, 'The TotalEnergies lookup is not available on this page.'));
-    }
-    var body = { mpans: mpans };
-    if (extra) Object.keys(extra).forEach(function (k) { body[k] = extra[k]; });
-    return Promise.resolve(sb.functions.invoke(TE_FN, { body: body })).then(function (r) {
-      if (!r || !r.error) {
-        var d = r ? r.data : null;
-        if (d && d.error && !d.results) throw teError(0, d);
-        return d || {};
-      }
-      return errorBody(r.error).then(function (x) { throw teError(x.status, x.body, r.error.message); });
-    });
+  function invokeTe() {
+    // 2 Dec 2026 (CES: "disconnect the routing to the total portal"): nothing is sent to te-lookup any more.
+    return Promise.reject(teError(410, { code: 'retired', error: TE_OFF }));
   }
 
   /**
@@ -713,7 +703,8 @@
    * {ok:false, code, error} (with result when TotalEnergies answered). Never throws, never alerts.
    */
   function autoLookup(meter, deps) {
-    var sb = deps && deps.sb;
+    return Promise.resolve({ ok: false, code: 'retired', error: TE_OFF });   // 2 Dec 2026: switched off
+    var sb = deps && deps.sb;   // eslint-disable-line no-unreachable
     if (!meter || meter.utility !== 'electricity') {
       return Promise.resolve({ ok: false, code: 'not_electricity', error: 'Only electricity meters are looked up on TotalEnergies.' });
     }
@@ -947,14 +938,9 @@
       var changed = p && compareParts(stored, p).some(function (r) { return r.status === 'differs' || r.status === 'new'; });
       var h = '<div class="tl-card">'
         + '<h2 id="tlTitle">Check the top line against a portal</h2>'
-        + '<p>Look MPAN <b class="mono">' + esc(meter && meter.mpan) + '</b> up on TotalEnergies with the button: what TotalEnergies has '
-        + (meter && meter.id && !meter.manual ? 'is saved to the meter straight away.' : 'is used on this quote (this meter is not on file).')
-        + ' Or search it in the Drax portal (or any other) yourself, copy what it shows (selecting the whole result and copying is fine) '
-        + 'and paste it below: a paste is not saved until you press ' + (canSave ? 'Save' : 'Use') + '.</p>'
-        + '<div class="tl-btns" style="margin:0 0 12px"><button class="act' + (S.te ? ' ghost' : '') + '" data-tl="te"'
-        + (S.busy || !wantOk ? ' disabled' : '') + '>' + (S.te ? 'Look up on TotalEnergies again' : 'Look up on TotalEnergies') + '</button>'
-        + '<span class="tl-small">' + (wantOk ? 'TotalEnergies\' own MPAN search, done for you in a few seconds.'
-            : 'This MPAN fails its check digit, so there is nothing to look up.') + '</span></div>'
+        + '<p>Search MPAN <b class="mono">' + esc(meter && meter.mpan) + '</b> in the Drax portal (or any other) yourself, copy what it '
+        + 'shows (selecting the whole result and copying is fine) and paste it below: a paste is not saved until you press '
+        + (canSave ? 'Save' : 'Use') + '.</p>'
         + '<div class="tl-row"><div><label for="tlSource">Where it came from</label><select id="tlSource">' + sourceOptions(esc, S.source) + '</select></div>'
         + '<div><label>On file now</label><div class="mono" style="font-size:13px;padding:8px 0">'
         + esc([stored.pc || '··', stored.ssc || '····', stored.llfc || '···'].join(' ')) + (stored.mtc ? ' <span class="tl-small">MTC ' + esc(stored.mtc) + '</span>' : '')
@@ -1353,53 +1339,32 @@
     var OUT = { corrected: ['p-warn', 'will correct'], partial: ['p-warn', 'part read'], match: ['p-ok', 'matches'],
                 no_meter: ['p-mute', 'not on file'], invalid: ['p-fail', 'not valid'] };
 
-    /** The TotalEnergies queue: what it is doing, and the buttons that drive it. */
+    /**
+     * The TotalEnergies results (2 Dec 2026, CES: "Keep all the results"). Lookups are switched off: what TotalEnergies
+     * found is still on the meters, and any result not applied yet can be reviewed and applied as before. Nothing is
+     * queued or looked up from here any more.
+     */
     function teSection() {
-      var T = S.te, h = '<h3 style="font-size:13px;margin:18px 0 6px">TotalEnergies lookups (automatic)</h3>';
-      if (T.missing) return h + '<div class="note">The TotalEnergies lookup is not installed yet. Until it is, use the portal export or a paste below.</div>';
+      var T = S.te, h = '<h3 style="font-size:13px;margin:18px 0 6px">TotalEnergies results</h3>';
+      h += '<div class="sub keep" style="margin-bottom:8px">' + esc(TE_OFF) + ' What TotalEnergies found is still on the meters, '
+        + 'and any result not applied yet can be reviewed here.</div>';
+      if (T.missing) return h;
       if (T.err) h += '<div class="note bad" style="margin:0 0 10px">' + esc(T.err) + '</div>';
       if (T.msg) h += '<div class="note good" style="margin:0 0 10px">' + esc(T.msg) + '</div>';
-      if (!T.loaded) return h + '<div class="note">Reading the TotalEnergies queue&hellip;</div>';
+      if (!T.loaded) return h + '<div class="note">Reading the TotalEnergies results&hellip;</div>';
       var s = T.sum;
-      if (!s) {
-        return h + (T.err ? '' : '<div class="note">TotalEnergies lookups are run by the pricing team.</div>')
-          + '<div class="tl-btns"><button class="act ghost" data-te="refresh"' + (T.busy ? ' disabled' : '') + '>Refresh</button></div>';
-      }
-      var pace = tePace(s);
-      var queued = Number(s.queued) || 0, running = Number(s.running) || 0, waiting = Number(s.done_unapplied) || 0;
-      var n = (S.suspects || []).length;
-      h += '<div class="sub keep" style="margin-bottom:8px">The server signs in to TotalEnergies with CES\'s own login and runs the same MPAN search '
-        + 'you would, about ' + fmtN(pace.perHour) + ' an hour ' + pace.when + '. '
-        + (s.auto_apply ? 'Clean results go straight onto the meters (automatic apply is on); every change is recorded.'
-                        : 'Results wait here for you to review and apply (automatic apply is off).') + '</div>';
-      if (s.enabled === false) h += '<div class="note warn" style="margin:0 0 10px">TotalEnergies lookups are switched off at the moment (te_lookup_enabled).</div>';
-      if (s.last_login_error) {
-        h += '<div class="note bad" style="margin:0 0 10px">The last TotalEnergies sign-in failed: ' + esc(s.last_login_error)
-          + '. The queue waits until the login works.</div>';
-      }
+      if (!s) return h + '<div class="tl-btns"><button class="act ghost" data-te="refresh"' + (T.busy ? ' disabled' : '') + '>Refresh</button></div>';
+      var waiting = Number(s.done_unapplied) || 0;
       var pill = function (cls, label, v) { return '<span><span class="pill ' + cls + '">' + esc(label) + '</span> ' + fmtN(v) + '</span>'; };
       h += '<div class="tl-sum">'
-        + pill('p-mute', 'queued', queued)
-        + (running ? pill('p-mute', 'looking up now', running) : '')
+        + pill('p-ok', 'applied', s.applied)
         + pill(waiting ? 'p-warn' : 'p-mute', 'waiting for review', waiting)
         + (waiting ? '<span>(' + fmtN(s.differs_unapplied) + ' differ from what is on file)</span>' : '')
-        + pill('p-ok', 'applied', s.applied)
         + pill('p-mute', 'not found', s.not_found)
-        + pill(Number(s.failed) ? 'p-fail' : 'p-mute', 'failed', s.failed)
         + '</div>';
-      var bits = [];
-      if (pace.state) bits.push(pace.state);
-      if (s.last_finished_at) bits.push('Last lookup ' + whenUk(s.last_finished_at) + '.');
-      if (queued) {
-        var hrs = Math.ceil(queued / pace.rate);
-        bits.push('About ' + fmtN(hrs) + ' ' + pace.unit + (hrs === 1 ? '' : 's') + pace.tail);
-      }
-      if (s.last_error) bits.push('Last problem: ' + s.last_error + '.');
-      if (bits.length) h += '<div class="tl-small">' + esc(bits.join(' ')) + '</div>';
+      if (s.last_finished_at) h += '<div class="tl-small">Last lookup ' + esc(whenUk(s.last_finished_at)) + '.</div>';
       var off = T.busy || S.busy;
       h += '<div class="tl-btns">'
-        + '<button class="act" data-te="queue"' + (n && !off && s.enabled !== false ? '' : ' disabled') + '>Look all ' + fmtN(n) + ' up on TotalEnergies</button>'
-        + (queued ? '<button class="act ghost" data-te="stop"' + (off ? ' disabled' : '') + '>Stop the queue</button>' : '')
         + '<button class="act ghost" data-te="review"' + (waiting && !off ? '' : ' disabled') + '>Review ' + fmtN(waiting) + ' result' + (waiting === 1 ? '' : 's') + '</button>'
         + '<button class="act ghost" data-te="refresh"' + (T.busy ? ' disabled' : '') + '>Refresh</button>'
         + '</div>';
@@ -1409,8 +1374,8 @@
     function paint() {
       var h = '<div class="card" style="max-width:1200px">'
         + '<h2>Top line check</h2>'
-        + '<div class="sub keep">Meters whose top line the desk cannot trust yet. Let TotalEnergies look them up automatically, or export the '
-        + 'list, run it through the Drax or TotalEnergies multi-site search (or look them up one by one), then bring the results back here: a CSV '
+        + '<div class="sub keep">Meters whose top line the desk cannot trust yet. Export the '
+        + 'list, run it through the Drax multi-site search (or look them up one by one), then bring the results back here: a CSV '
         + 'or Excel export, or a paste. Nothing changes until you tick and apply. Every check is recorded, and the corrections can be exported for UtilityClick.</div>';
       if (S.err) h += '<div class="note bad" style="margin:0 0 12px">' + esc(S.err) + '</div>';
       if (S.msg) h += '<div class="note" style="margin:0 0 12px">' + esc(S.msg) + '</div>';
@@ -1527,9 +1492,7 @@
       host.querySelectorAll('[data-te]').forEach(function (b) {
         b.addEventListener('click', function () {
           var a = b.getAttribute('data-te');
-          if (a === 'queue') teQueue();
-          else if (a === 'stop') teStop();
-          else if (a === 'review') teReview();
+          if (a === 'review') teReview();   // 2 Dec 2026: no queue or stop any more
           else if (a === 'refresh') teLoad();
         });
       });
