@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto';
 
-export const VERSION = 'bg-portal-pull 2026-11-28.1';
+export const VERSION = 'bg-portal-pull 2026-12-10.1';
 export const WHO = 'Automatic (BG portal puller)';
 export const PORTAL = 'bg';
 export const BASE = 'https://bgbpartnerportal.my.site.com';

@@ -233,7 +233,7 @@ test('alerts: plain English, one a day per kind', () => {
 test('summary markdown', () => {
   const md = L.summaryMarkdown({ version: L.VERSION, dry: true, outcome: 'dry_run', note: 'would collect 1', filesSeen: 36, newFiles: 0,
     files: [{ name: 'Standard_Elec_V317.xlsx', lastModified: '2026-11-27', outcome: 'would collect', note: '21.9 MB | x' }] });
-  assert.match(md, /BG portal puller \(bg-portal-pull 2026-11-28\.1, dry run\)/);
+  assert.ok(md.includes(`BG portal puller (${L.VERSION}, dry run)`), md.split('\n')[0]);
   assert.match(md, /Documents in the folder: 36/);
   assert.match(md, /\| Standard_Elec_V317\.xlsx \| 2026-11-27 \| would collect \| 21\.9 MB \/ x \|/);
 });

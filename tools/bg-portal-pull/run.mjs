@@ -55,7 +55,8 @@ export async function runPull(d) {
 
   const finish = async (outcome, note) => {
     res.outcome = outcome;
-    res.note = L.mask(String(note || ''), secrets).slice(0, 500);
+    const full = L.mask(String(note || ''), secrets);
+    res.note = full.slice(0, 500);   // the database keeps 500 characters; the run log gets all of it
     if (L.ALERT_OUTCOMES.includes(outcome) && !dry) {
       const a = L.alertFor(outcome, res.note, runUrl(env));
       try {
@@ -67,7 +68,7 @@ export async function runPull(d) {
       portal: L.PORTAL, started_at: L.iso(started), finished_at: L.iso(d.now()), outcome,
       files_seen: res.filesSeen, files_new: res.newFiles, note: res.note || null, version: L.VERSION, dry_run: dry,
     });
-    say(`Outcome: ${outcome}${res.note ? `. ${res.note}` : ''}`);
+    say(`Outcome: ${outcome}${full ? `. ${full}` : ''}`);
     return res;
   };
 
@@ -195,7 +196,8 @@ async function main() {
   const sb = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const openPortal = async () => {
     const { chromium } = await import('playwright');
-    return openPlaywrightPortal({ chromium, base: env.BG_PORTAL_BASE || L.BASE });
+    return openPlaywrightPortal({ chromium, base: env.BG_PORTAL_BASE || L.BASE,
+      log: (s) => console.log(L.mask(s, [env.BG_PORTAL_PASSWORD, env.SUPABASE_SERVICE_ROLE_KEY])) });
   };
   console.log(`${L.VERSION}${L.truthy(env.DRY_RUN) ? ', DRY RUN' : ''}`);
   const res = await runPull({ env, store: createStore(sb), openPortal, now: () => Date.now(), log: (s) => console.log(s) });

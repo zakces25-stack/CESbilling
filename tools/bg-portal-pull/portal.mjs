@@ -105,11 +105,55 @@ export async function login(page, { username, password, base = BASE, timeoutMs =
   return { ok: true, url };
 }
 
+const firstLine = (e) => String((e && e.message) || e).split('\n')[0];
+
+/**
+ * The Go! button for the folder list. Prefer one in the folder list's own form, and a visible one: a
+ * page can hold more than one Go! (a header search, a hidden copy). null when there is none.
+ */
+export async function findGo(page, select) {
+  const sel = 'input[value="Go!"], input[value=" Go! "], button:has-text("Go!")';
+  for (const scope of [select.locator('xpath=ancestor::form[1]'), page]) {
+    const all = scope.locator(sel);
+    if (!(await all.count().catch(() => 0))) continue;
+    const visible = all.filter({ visible: true });
+    return (await visible.count().catch(() => 0)) ? visible.first() : all.first();
+  }
+  const byRole = page.getByRole('button', { name: 'Go!' });
+  return (await byRole.count().catch(() => 0)) ? byRole.first() : null;
+}
+
+/** One line on why a button might not be clickable: size, display, what is on top of it. */
+export async function describeGo(go) {
+  try {
+    return await go.evaluate((el) => {
+      const name = (n) => (n ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
+        + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : '') : 'nothing');
+      try { el.scrollIntoView({ block: 'center' }); } catch (_) { /* best effort */ }
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const out = [`${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}`,
+        `display ${cs.display}, visibility ${cs.visibility}${el.disabled ? ', disabled' : ''}`];
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (s.display === 'none' || s.visibility === 'hidden') { out.push(`hidden by ${name(n)}`); break; }
+      }
+      if (r.width && r.height) {
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        out.push(top === el || (top && el.contains(top)) ? 'nothing on top of it' : `covered by ${name(top)}`);
+      }
+      out.push(`${document.querySelectorAll('input[value="Go!"], input[value=" Go! "]').length} Go! button(s) on the page`);
+      return out.join(', ');
+    });
+  } catch (e) {
+    return `could not describe the button (${String((e && e.message) || e).split('\n')[0]})`;
+  }
+}
+
 /**
  * Open the folder and read every document in it. Throws LayoutError when the page is not as mapped.
  * Returns {rows (raw, for lib.normaliseRows), folderLabel, how, headers}.
  */
-export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 60000 }) {
+export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 60000, clickTimeoutMs = 15000, log = () => {} }) {
   await page.goto(base + DOCS_PATH, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
   if (await loginFormShown(page)) throw new LayoutError('the portal signed the session out when the Documents page opened');
   const select = page.locator('select[id$=":SelectFolder"]').first();
@@ -125,10 +169,20 @@ export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 6
   }, folderId);
   if (!opt) throw new LayoutError(`folder ${folderId} is not in the folder list`);
   await select.selectOption(opt.value);
-  let go = page.locator('input[value="Go!"]');
-  if (!(await go.count())) go = page.getByRole('button', { name: 'Go!' });
-  if (!(await go.count())) throw new LayoutError('the Go! button is not on the Documents page');
-  await go.first().click();
+  // The folder list may post the page back by itself (an A4J onchange): let that settle before Go!.
+  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+  const go = await findGo(page, select);
+  if (!go) throw new LayoutError('the Go! button is not on the Documents page');
+  try {
+    await go.click({ timeout: clickTimeoutMs });
+  } catch (e) {
+    // 30 Nov - 9 Dec 2026, every run: this click waited 60 s and never happened, because Playwright
+    // never judged the button clickable, and the error named the button but not why. What matters is
+    // the button's onclick (an A4J AJAX submit that ends in loadpages()), so fire that directly, and
+    // put in the run log what was wrong with the button.
+    log(`The Go! button could not be clicked normally (${firstLine(e)}): ${await describeGo(go)}. Pressing it through the page instead.`);
+    await go.evaluate((el) => el.click());
+  }
 
   // The click posts the page back; read until this folder's rows are there (or time runs out).
   const deadline = Date.now() + Math.min(timeoutMs, 45000);
@@ -138,7 +192,7 @@ export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 6
     if (res && res.rows.length && res.rows.every((r) => !r.folder || r.folder === opt.label)) break;
     await page.waitForTimeout(750);
   }
-  if (!res || !res.rows.length) throw new LayoutError(`no documents appeared after choosing the ${opt.label} folder`);
+  if (!res || !res.rows.length) throw new LayoutError(`no documents appeared after choosing the ${opt.label} folder and pressing Go! (${await describeGo(go)})`);
   if (res.rows.some((r) => r.folder && r.folder !== opt.label)) throw new LayoutError(`the list shows another folder, not ${opt.label}`);
   return { rows: res.rows, folderLabel: opt.label, how: res.how, headers: res.headers };
 }
@@ -151,7 +205,7 @@ export async function download(context, url, { timeoutMs = 180000 } = {}) {
 }
 
 /** The portal object run.mjs uses: {login, listDocuments, download, close}. */
-export async function openPlaywrightPortal({ chromium, base = BASE, timeoutMs = 60000, headless = true }) {
+export async function openPlaywrightPortal({ chromium, base = BASE, timeoutMs = 60000, headless = true, log = () => {} }) {
   const browser = await chromium.launch({ headless });
   try {
     const context = await browser.newContext({ locale: 'en-GB', timezoneId: 'Europe/London', viewport: { width: 1280, height: 900 } });
@@ -159,7 +213,7 @@ export async function openPlaywrightPortal({ chromium, base = BASE, timeoutMs = 
     const page = await context.newPage();
     return {
       login: (creds) => login(page, { ...creds, base, timeoutMs }),
-      listDocuments: (o) => listDocuments(page, { ...o, base, timeoutMs }),
+      listDocuments: (o) => listDocuments(page, { ...o, base, timeoutMs, log }),
       download: (url) => download(context, url),
       close: () => browser.close(),
     };
