@@ -26,12 +26,18 @@ export function extractRows(doc, win) {
   const w = win || window;
   const out = { rows: [], headers: [], how: '' };
   const tables = Array.prototype.slice.call(d.querySelectorAll('table'));
-  const tbl = tables.find((t) => /Document Name/i.test(t.textContent || '') && t.querySelector('a[href*="servlet.FileDownload"]'))
-    || tables.find((t) => t.querySelector('a[href*="servlet.FileDownload"]'));
+  const links = (t) => !!t.querySelector('a[href*="servlet.FileDownload"]');
+  // 10 Dec 2026: the portal nests the documents list inside Visualforce layout tables, and the first
+  // table holding a download link was the OUTER one (13 rows: 10 documents + 3 layout rows, and no
+  // DataTable API). Take the innermost table that holds the links.
+  const innermost = (t) => !Array.prototype.some.call(t.querySelectorAll('table') || [], links);
+  const lists = tables.filter((t) => links(t) && innermost(t));
+  const tbl = lists.find((t) => /Document Name/i.test(t.textContent || '')) || lists[0]
+    || tables.find((t) => /Document Name/i.test(t.textContent || '') && links(t)) || tables.find(links);
   if (!tbl) return out;
   out.headers = Array.prototype.slice.call(tbl.querySelectorAll('thead th')).map((th) => String(th.textContent || '').trim());
   let trs = null;
-  const $ = w && (w.jQuery || w.$j || w.$);
+  const $ = w && (w.jQuery || w.j$ || w.$j || w.$);
   try {
     if ($ && $.fn && $.fn.dataTable && $.fn.dataTable.isDataTable(tbl)) {
       trs = $(tbl).DataTable().rows().nodes().toArray();
@@ -39,7 +45,11 @@ export function extractRows(doc, win) {
     }
   } catch (e) { trs = null; }
   if (!trs) {
-    trs = Array.prototype.slice.call(tbl.querySelectorAll('tbody tr'));
+    // Its own body rows. Not querySelectorAll('tbody tr'): inside a layout table that also matches this
+    // table's HEADER row (the outer table's tbody is an ancestor), and any table nested in a cell.
+    trs = tbl.tBodies
+      ? Array.prototype.concat.apply([], Array.prototype.map.call(tbl.tBodies, (b) => Array.prototype.slice.call(b.rows)))
+      : Array.prototype.slice.call(tbl.querySelectorAll('tbody tr'));
     out.how = 'dom';
   }
   const find = (re) => out.headers.findIndex((h) => re.test(h));
@@ -47,6 +57,7 @@ export function extractRows(doc, win) {
     iFolder = find(/folder/i), iMod = find(/last modified/i);
   for (const tr of trs) {
     const tds = Array.prototype.slice.call(tr.querySelectorAll('td'));
+    if (!tds.length) continue;   // a heading row, not a document
     if (iName < 0 && tds.length >= 7) { iName = 1; iDesc = 2; iSize = 3; iType = 4; iFolder = 5; iMod = 6; out.how += '+positions'; }
     const a = tr.querySelector('a[href*="servlet.FileDownload"]');
     const cell = (i) => (i >= 0 && tds[i] ? String(tds[i].textContent || '').trim() : '');
@@ -210,6 +221,36 @@ async function readFolder(page, label, ms) {
   }
 }
 
+/**
+ * When the list could only be read off the screen (no DataTable API), it shows 10 rows a page: press
+ * the pager's Next until it stops, keeping every new document. Returns the rows of every page.
+ */
+async function readAllPages(page, label, first, log) {
+  if (!first || String(first.how || '').indexOf('dom') !== 0) return first;
+  const rows = new Map(first.rows.map((r) => [r.href || r.name, r]));
+  let pages = 1;
+  for (; pages < 30; pages++) {
+    const moved = await page.evaluate(() => {
+      const next = document.querySelector('.dataTables_paginate .next, .dataTables_paginate .paginate_button.next, a.paginate_button.next');
+      if (!next || /\bdisabled\b/.test(next.className || '') || next.getAttribute('aria-disabled') === 'true') return false;
+      next.click();
+      return true;
+    }).catch(() => false);
+    if (!moved) break;
+    await page.waitForTimeout(400);
+    const r = await readOnce(page, label);
+    if (!r.res) break;
+    let added = 0;
+    for (const row of r.res.rows) {
+      const k = row.href || row.name;
+      if (!rows.has(k)) { rows.set(k, row); added++; }
+    }
+    if (!added) break;
+  }
+  if (pages > 1) log(`Read ${pages} pages of the list: ${rows.size} documents`);
+  return { ...first, rows: [...rows.values()], how: pages > 1 ? `${first.how}+${pages} pages` : first.how };
+}
+
 /** After choosing the folder: {res} when it is already listed, else {go} when there is a Go!, else {raw}. */
 async function documentsOrGo(page, select, label, ms) {
   const deadline = Date.now() + ms;
@@ -269,6 +310,7 @@ export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 6
     throw new LayoutError(`no documents appeared after choosing the ${opt.label} folder${found.go ? ' and pressing Go!' : ''} (${await describePage(page)})`);
   }
   if (res.others) log(`${res.others} document(s) of other folders in the list were left out (${tableSummary(raw)})`);
+  res = await readAllPages(page, opt.label, res, log);
   return { rows: res.rows, folderLabel: opt.label, how: res.how, headers: res.headers };
 }
 

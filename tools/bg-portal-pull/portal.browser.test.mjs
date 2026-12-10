@@ -84,19 +84,63 @@ function postBack(withDocs){
 </script></body></html>`;
 }
 
+// The real list (10 Dec): a DataTable of 36 documents, 10 a page, nested inside Visualforce layout
+// tables. Standard_Elec_V318 is on page 2 here, so reading page 1 alone would miss it.
+// api: 'jQuery' | 'j$' | null (no DataTable API reachable, only the pager).
+const BOOKS = ['Natural REGO_Elec', 'Gas Carbon Neutral_Gas_Ren', 'Gas Carbon Neutral_Gas_Ren_DSC', 'Gas Carbon Neutral_Gas_Acq',
+  'Gas Carbon Neutral_Gas_Acq_DSC', 'BGB_Gas_Broker_Tool', 'Standard_Gas_Ren', 'Standard_Gas_Ren_DSC', 'Standard_Gas_Acq',
+  'Standard_Gas_Acq_DSC', 'BGB_Elec_Broker_Tool', 'Standard_Elec'];
+const LIST36 = [318, 317, 316].flatMap((v, i) => BOOKS.map((b, j) => ({
+  name: `${b}_V${v}.${b === 'BGB_Elec_Broker_Tool' ? 'xlsb' : 'xlsx'}`, id: `015R5000${v}${String(j).padStart(2, '0')}AAA`,
+  modified: ['04/12/2026', '27/11/2026', '20/11/2026'][i] })));
+function paged({ api }) {
+  const rows = LIST36.map((d) => `<tr><td><a href="/servlet/servlet.FileDownload?file=${d.id}">View</a></td><td>${d.name}</td><td></td><td>1 MB</td><td>xlsx</td><td>Energy Quote Tools &amp; Flatfiles</td><td>${d.modified}</td></tr>`);
+  return `<!doctype html><html><head><title>Documents</title></head><body>
+<form id="pageId:headBlock"><span id="pageId:headBlock:j_id37">
+  <select id="pageId:headBlock:j_id37:SelectFolder" onchange="postBack()"><option value="">Broker Docs</option><option value="${FOLDER}">Energy Quote Tools &amp; Flatfiles</option></select>
+  <input class="btn" value="Go!" type="button" id="pageId:headBlock:j_id37:j_id43">
+</span></form>
+<table class="outer"><tbody><tr><td>Documents</td></tr><tr><td><div id="docsArea"></div></td></tr><tr><td>Footer</td></tr></tbody></table>
+<script>
+var ROWS = ${JSON.stringify(rows)}, pageNo = 0, TRS = [], inner = null, next = null;
+function render(){
+  var body = inner.tBodies[0]; body.innerHTML = '';
+  TRS.slice(pageNo * 10, pageNo * 10 + 10).forEach(function (tr) { body.appendChild(tr); });
+  next.className = 'paginate_button next' + ((pageNo + 1) * 10 >= TRS.length ? ' disabled' : '');
+}
+function postBack(){
+  setTimeout(function(){
+    var s = document.getElementById('pageId:headBlock:j_id37:SelectFolder'), v = s.value;
+    document.getElementById('pageId:headBlock:j_id37').innerHTML = s.outerHTML;
+    document.getElementById('pageId:headBlock:j_id37:SelectFolder').value = v;
+    document.getElementById('docsArea').innerHTML = '<div class="dataTables_wrapper"><table id="docTable"><thead><tr><th>Action</th><th>Document Name</th><th>Description</th><th>Size</th><th>Type</th><th>Folder Name</th><th>Last Modified</th></tr></thead><tbody></tbody></table>'
+      + '<div class="dataTables_paginate"><a class="paginate_button previous">Previous</a><a class="paginate_button next">Next</a></div></div>';
+    inner = document.getElementById('docTable'); next = document.querySelector('.dataTables_paginate .next');
+    var holder = document.createElement('tbody'); holder.innerHTML = ROWS.join(''); TRS = Array.prototype.slice.call(holder.rows);
+    next.onclick = function(){ if (/disabled/.test(next.className)) return; pageNo++; render(); };
+    render();
+    ${api ? `var jq = function (t) { return { DataTable: function () { return { rows: function () { return { nodes: function () { return { toArray: function () { return t === inner ? TRS.slice() : []; } }; } }; } }; } }; };
+    jq.fn = { dataTable: { isDataTable: function (t) { return t === inner; } } };
+    window[${JSON.stringify(api)}] = jq;` : ''}
+  }, 200);
+}
+</script></body></html>`;
+}
+
 let browser;
 test.before(async () => { browser = await chromium.launch(); });
 test.after(async () => { if (browser) await browser.close(); });
 
 async function run(variant, extra = {}) {
   const ctx = await browser.newContext();
+  const build = variant.paged ? () => paged(variant) : null;
   const p = await ctx.newPage();
   p.setDefaultTimeout(30000);
   await p.route('**/*', (route) => {
     const u = new URL(route.request().url());
     if (u.host !== 'bgportal.test') return route.abort();
     const selected = u.searchParams.get('f') === FOLDER;
-    return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: page({ ...variant, selected }) });
+    return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: build ? build() : page({ ...variant, selected }) });
   });
   const lines = [];
   const started = Date.now();
@@ -218,4 +262,30 @@ test('the folder is not in the list: layout_changed, nothing pressed', async () 
   assert.ok(r.err && r.err.name === 'LayoutError');
   assert.match(r.err.message, /folder 00l0g000009Zzzz is not in the folder list/);
   assert.equal(r.state.loads, 0);
+});
+
+test('the real list: nested in layout tables, 36 documents 10 a page, read whole through the DataTable', async () => {
+  const r = await run({ paged: true, api: 'jQuery' });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.equal(r.res.how, 'datatable');
+  assert.equal(r.res.rows.length, 36);
+  assert.ok(names(r).includes('Standard_Elec_V318.xlsx'), 'the page-2 book is there');
+  assert.ok(r.res.rows.every((x) => x.folder === LABEL && /FileDownload\?file=015R5000/.test(x.href)), 'no layout rows');
+  assert.ok(!r.lines.some((l) => /other folders/.test(l)), JSON.stringify(r.lines));
+});
+
+test('the same list with jQuery only under j$ (noConflict): still the DataTable', async () => {
+  const r = await run({ paged: true, api: 'j$' });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.equal(r.res.how, 'datatable');
+  assert.equal(r.res.rows.length, 36);
+});
+
+test('no DataTable API to reach: pages through with Next and still gets all 36', async () => {
+  const r = await run({ paged: true, api: null });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.equal(r.res.rows.length, 36);
+  assert.equal(r.res.how, 'dom+4 pages');
+  assert.ok(names(r).includes('Standard_Elec_V318.xlsx'));
+  assert.ok(r.lines.includes('Read 4 pages of the list: 36 documents'), JSON.stringify(r.lines));
 });
