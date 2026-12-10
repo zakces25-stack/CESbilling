@@ -108,19 +108,37 @@ export async function login(page, { username, password, base = BASE, timeoutMs =
 const firstLine = (e) => String((e && e.message) || e).split('\n')[0];
 
 /**
- * The Go! button for the folder list. Prefer one in the folder list's own form, and a visible one: a
- * page can hold more than one Go! (a header search, a hidden copy). null when there is none.
+ * The Go! button for the folder list, or null. An input button's accessible name is its value, so this
+ * matches "Go!", "Go" or " Go! ". Prefers the folder list's own form, then a visible one: a page can
+ * hold more than one Go! (a header search, a hidden copy).
  */
 export async function findGo(page, select) {
-  const sel = 'input[value="Go!"], input[value=" Go! "], button:has-text("Go!")';
+  const name = /^\s*go!?\s*$/i;
   for (const scope of [select.locator('xpath=ancestor::form[1]'), page]) {
-    const all = scope.locator(sel);
-    if (!(await all.count().catch(() => 0))) continue;
+    const all = scope.getByRole('button', { name, includeHidden: true });
+    if (!(await all.count())) continue;
     const visible = all.filter({ visible: true });
-    return (await visible.count().catch(() => 0)) ? visible.first() : all.first();
+    return (await visible.count()) ? visible.first() : all.first();
   }
-  const byRole = page.getByRole('button', { name: 'Go!' });
-  return (await byRole.count().catch(() => 0)) ? byRole.first() : null;
+  return null;
+}
+
+/** One line on what the Documents page holds right now: the folder shown, the buttons, the documents. */
+export async function describePage(page) {
+  try {
+    return await page.evaluate(() => {
+      const sel = document.querySelector('select[id$=":SelectFolder"]');
+      const opt = sel && sel.options[sel.selectedIndex];
+      const labels = Array.prototype.slice.call(document.querySelectorAll('input[type="button"], input[type="submit"], button'))
+        .map((b) => String(b.value || b.textContent || '').trim()).filter(Boolean);
+      const go = labels.filter((t) => /^go!?$/i.test(t)).length;
+      return `folder list ${sel ? 'shows "' + (opt ? String(opt.text || '').trim() : '?') + '"' : 'missing'}, ${go} Go button(s), `
+        + `${labels.length} button(s) in all [${labels.slice(0, 10).join(' | ')}], ${document.querySelectorAll('table').length} table(s), `
+        + `${document.querySelectorAll('a[href*="servlet.FileDownload"]').length} document link(s)`;
+    });
+  } catch (e) {
+    return `could not read the page (${firstLine(e)})`;
+  }
 }
 
 /** One line on why a button might not be clickable: size, display, what is on top of it. */
@@ -149,6 +167,45 @@ export async function describeGo(go) {
   }
 }
 
+/** Wait for a post-back or reload to finish (each wait is capped; a quiet page passes at once). */
+async function settle(page, ms = 10000) {
+  await page.waitForLoadState('domcontentloaded', { timeout: ms }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: ms }).catch(() => {});
+  await page.waitForTimeout(300);
+}
+
+/** The documents table, read once; null while it is missing, empty or showing another folder. */
+async function readOnce(page, label) {
+  const res = await page.evaluate(extractRows).catch(() => null);   // null while the page is navigating
+  return res && res.rows.length && res.rows.every((r) => !r.folder || r.folder === label) ? res : null;
+}
+
+/** Poll until this folder's documents are listed (or time runs out). */
+async function readFolder(page, label, ms) {
+  const deadline = Date.now() + ms;
+  let last = null;
+  for (;;) {
+    const res = await readOnce(page, label);
+    if (res) return res;
+    last = await page.evaluate(extractRows).catch(() => last);
+    if (Date.now() >= deadline) return last;     // rows of another folder, or nothing
+    await page.waitForTimeout(750);
+  }
+}
+
+/** After choosing the folder: {rows, how, headers} when it is already listed, else {go} when there is a Go!, else {}. */
+async function documentsOrGo(page, select, label, ms) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const res = await readOnce(page, label);
+    if (res) return res;
+    const go = await findGo(page, select).catch(() => null);   // a page mid-reload throws: just look again
+    if (go) return { go };
+    if (Date.now() >= deadline) return {};
+    await page.waitForTimeout(500);
+  }
+}
+
 /**
  * Open the folder and read every document in it. Throws LayoutError when the page is not as mapped.
  * Returns {rows (raw, for lib.normaliseRows), folderLabel, how, headers}.
@@ -168,31 +225,30 @@ export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 6
     return o ? { value: o.value, label: String(o.text || '').trim() } : null;
   }, folderId);
   if (!opt) throw new LayoutError(`folder ${folderId} is not in the folder list`);
+  log(`Documents page: ${await describePage(page)}`);
   await select.selectOption(opt.value);
-  // The folder list may post the page back by itself (an A4J onchange): let that settle before Go!.
-  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-  const go = await findGo(page, select);
-  if (!go) throw new LayoutError('the Go! button is not on the Documents page');
-  try {
-    await go.click({ timeout: clickTimeoutMs });
-  } catch (e) {
-    // 30 Nov - 9 Dec 2026, every run: this click waited 60 s and never happened, because Playwright
-    // never judged the button clickable, and the error named the button but not why. What matters is
-    // the button's onclick (an A4J AJAX submit that ends in loadpages()), so fire that directly, and
-    // put in the run log what was wrong with the button.
-    log(`The Go! button could not be clicked normally (${firstLine(e)}): ${await describeGo(go)}. Pressing it through the page instead.`);
-    await go.evaluate((el) => el.click());
+  // 10 Dec 2026, first test run on the real portal: choosing the folder posts the page back (A4J) and
+  // the re-drawn page has NO Go! button at all. The old code found the Go! that was there before the
+  // post-back and waited 60 s to click a button that no longer existed: every run from 30 Nov to 9 Dec.
+  // So: let the page settle, read the folder's documents if they are already there, and press Go! only
+  // if the page still has one.
+  await settle(page);
+  const found = await documentsOrGo(page, select, opt.label, Math.min(timeoutMs, 15000));
+  log(`After choosing ${opt.label}: ${await describePage(page)}`);
+  if (!found.rows && found.go) {
+    try {
+      await found.go.click({ timeout: clickTimeoutMs });
+    } catch (e) {
+      // If Playwright will not judge it clickable (covered, hidden), fire its own onclick and say why.
+      log(`The Go! button could not be clicked normally (${firstLine(e)}): ${await describeGo(found.go)}. Pressing it through the page instead.`);
+      await found.go.evaluate((el) => el.click());
+    }
+    await settle(page);
   }
-
-  // The click posts the page back; read until this folder's rows are there (or time runs out).
-  const deadline = Date.now() + Math.min(timeoutMs, 45000);
-  let res = null;
-  while (Date.now() < deadline) {
-    res = await page.evaluate(extractRows).catch(() => null);
-    if (res && res.rows.length && res.rows.every((r) => !r.folder || r.folder === opt.label)) break;
-    await page.waitForTimeout(750);
+  const res = found.rows ? found : await readFolder(page, opt.label, Math.min(timeoutMs, 45000));
+  if (!res || !res.rows || !res.rows.length) {
+    throw new LayoutError(`no documents appeared after choosing the ${opt.label} folder${found.go ? ' and pressing Go!' : ''} (${await describePage(page)})`);
   }
-  if (!res || !res.rows.length) throw new LayoutError(`no documents appeared after choosing the ${opt.label} folder and pressing Go! (${await describeGo(go)})`);
   if (res.rows.some((r) => r.folder && r.folder !== opt.label)) throw new LayoutError(`the list shows another folder, not ${opt.label}`);
   return { rows: res.rows, folderLabel: opt.label, how: res.how, headers: res.headers };
 }

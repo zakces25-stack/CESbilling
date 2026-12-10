@@ -2,9 +2,11 @@
 // (CES, 10 Dec 2026).
 //
 // Every scheduled run from 30 Nov to 9 Dec 2026 failed at the same step: the click on the folder
-// list's Go! button waited 60 s and never happened. These pages reproduce the ways a Visualforce page
-// can make a button unclickable (covered by a loading layer, hidden, a second hidden Go! earlier in
-// the page) and check that the documents are still read, and that the run log says what was wrong.
+// list's Go! button waited 60 s and never happened. The first test run of the fix on the real portal
+// (10 Dec) showed why: choosing the folder posts the page back and the re-drawn page has no Go! button,
+// so the old code waited to click a button that was gone. These pages rebuild that post-back, a full
+// reload, and the ways a button can be unclickable (covered, hidden, a second hidden Go! earlier in
+// the page), and check the documents are read and the run log says what the page looked like.
 // No network: every request is answered by page.route.
 //
 // Needs Playwright with Chromium: `npm ci` here then `npx playwright install chromium`, then
@@ -28,25 +30,50 @@ const TABLE = `<table id="docTable"><thead><tr><th>Action</th><th>Document Name<
 <tr><td><a href="/servlet/servlet.FileDownload?file=015000000000002AAA">View</a></td><td>Standard_Gas_Acq_V318.xlsx</td><td></td><td>1.2 MB</td><td>xlsx</td><td>Energy Quote Tools &amp; Flatfiles</td><td>04/12/2026</td></tr>
 </tbody></table>`;
 
-// One page, with switches: header (a hidden Go! in another form first), cover (a loading layer over
-// the page), hide (the real Go! hidden), dead (Go! does nothing), flash (a layer that clears in 300 ms).
+// One page, with switches:
+//   header  a hidden Go! in another form, earlier in the page
+//   cover   a loading layer over the page that never clears
+//   hide    the real Go! hidden
+//   dead    Go! does nothing
+//   flash   choosing a folder shows a loading layer for 300 ms
+//   postback  choosing a folder posts back (A4J): a loading layer, then the form is re-drawn WITHOUT
+//             a Go! button and the folder's documents are listed (what the real portal did on 10 Dec)
+//   postbackEmpty  the same, but no documents are listed
+//   reload  choosing a folder reloads the page with that folder chosen; Go! then lists it
+//   selected  (set from the URL) the folder already chosen
 function page(o = {}) {
+  const sel = o.selected ? FOLDER : '';
+  const opt = (v, t) => `<option value="${v}"${v === sel ? ' selected' : ''}>${t}</option>`;
+  const onchange = o.flash ? 'onchange="flashLayer()"'
+    : (o.postback || o.postbackEmpty) ? `onchange="postBack(${o.postbackEmpty ? 'false' : 'true'})"`
+      : o.reload ? 'onchange="location.href = location.pathname + location.search + \'&f=\' + this.value"' : '';
   return `<!doctype html><html><head><title>Documents</title><style>
 #loadingOverlay{position:fixed;inset:0;background:rgba(255,255,255,.6);z-index:9999}
 </style></head><body>
 ${o.header ? '<form id="pageId:searchForm"><div style="display:none"><input class="btn" value="Go!" type="button" id="headerGo" onclick="window.__wrongGo=(window.__wrongGo||0)+1"></div></form>' : ''}
-<form id="pageId:headBlock">
-  <select id="pageId:headBlock:j_id37:SelectFolder" ${o.flash ? 'onchange="flashLayer()"' : ''}>
-    <option value="">--None--</option><option value="00l0g000001Aaaa">Other folder</option><option value="${FOLDER}">${LABEL.replace('&', '&amp;')}</option>
+<form id="pageId:headBlock"><span id="pageId:headBlock:j_id37">
+  <select id="pageId:headBlock:j_id37:SelectFolder" ${onchange}>
+    ${opt('', '--None--')}${opt('00l0g000001Aaaa', 'Other folder')}${opt(FOLDER, LABEL.replace('&', '&amp;'))}
   </select>
   <span id="goWrap" ${o.hide ? 'style="display:none"' : ''}><input class="btn" value="Go!" type="button" id="pageId:headBlock:j_id37:j_id43" onclick="${o.dead ? 'window.__dead=1' : 'loadpages()'}"></span>
-</form>
+</span></form>
 ${o.cover ? '<div id="loadingOverlay"></div>' : ''}
 <div id="docs"></div>
 <script>
-window.__loads = 0;
+window.__loads = 0; window.__goClicks = 0;
+document.addEventListener('click', function (e) { if (e.target && e.target.value === 'Go!') window.__goClicks++; }, true);
 function loadpages(){ window.__loads++; setTimeout(function(){ document.getElementById('docs').innerHTML = ${JSON.stringify(TABLE)}; }, 150); }
 function flashLayer(){ var d = document.createElement('div'); d.id = 'loadingOverlay'; document.body.appendChild(d); setTimeout(function(){ d.remove(); }, 300); }
+function postBack(withDocs){
+  var d = document.createElement('div'); d.id = 'loadingOverlay'; document.body.appendChild(d);
+  setTimeout(function(){
+    var s = document.getElementById('pageId:headBlock:j_id37:SelectFolder'), v = s.value;
+    document.getElementById('pageId:headBlock:j_id37').innerHTML = s.outerHTML;   // re-drawn without Go!
+    document.getElementById('pageId:headBlock:j_id37:SelectFolder').value = v;
+    d.remove();
+    if (withDocs) loadpages();
+  }, 300);
+}
 </script></body></html>`;
 }
 
@@ -57,10 +84,12 @@ test.after(async () => { if (browser) await browser.close(); });
 async function run(variant, extra = {}) {
   const ctx = await browser.newContext();
   const p = await ctx.newPage();
+  p.setDefaultTimeout(30000);
   await p.route('**/*', (route) => {
     const u = new URL(route.request().url());
     if (u.host !== 'bgportal.test') return route.abort();
-    return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: page(variant) });
+    const selected = u.searchParams.get('f') === FOLDER;
+    return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: page({ ...variant, selected }) });
   });
   const lines = [];
   const started = Date.now();
@@ -68,28 +97,57 @@ async function run(variant, extra = {}) {
   try {
     res = await listDocuments(p, { folderId: FOLDER, base: BASE, timeoutMs: 4000, clickTimeoutMs: 1500, log: (s) => lines.push(s), ...extra });
   } catch (e) { err = e; }
-  const state = await p.evaluate(() => ({ loads: window.__loads, wrongGo: window.__wrongGo || 0, url: location.pathname + location.search }));
+  const state = await p.evaluate(() => ({ loads: window.__loads, goClicks: window.__goClicks, wrongGo: window.__wrongGo || 0,
+    url: location.pathname + location.search }));
   await ctx.close();
-  return { res, err, lines, state, ms: Date.now() - started };
+  const fallback = lines.filter((l) => /could not be clicked normally/.test(l));
+  const after = lines.find((l) => l.startsWith('After choosing ')) || '';
+  return { res, err, lines, fallback, after, state, ms: Date.now() - started };
 }
+const names = (r) => r.res.rows.map((x) => x.name);
 
 test('a plain page: the folder is chosen, Go! is clicked normally, both documents are read', async () => {
   const r = await run({});
   assert.equal(r.err, null, r.err && r.err.message);
   assert.equal(r.state.url, DOCS_PATH);
   assert.equal(r.res.folderLabel, LABEL);
-  assert.deepEqual(r.res.rows.map((x) => x.name), ['Standard_Elec_V318.xlsx', 'Standard_Gas_Acq_V318.xlsx']);
+  assert.deepEqual(names(r), ['Standard_Elec_V318.xlsx', 'Standard_Gas_Acq_V318.xlsx']);
   assert.ok(r.res.rows.every((x) => /servlet\.FileDownload\?file=015/.test(x.href) && x.modified === '04/12/2026'));
   assert.equal(r.state.loads, 1);
-  assert.deepEqual(r.lines, [], 'no fallback needed, nothing logged');
+  assert.deepEqual(r.fallback, [], 'no fallback needed');
+  assert.match(r.lines[0], /^Documents page: folder list shows "--None--", 1 Go button\(s\), 1 button\(s\) in all \[Go!\], 0 table\(s\), 0 document link\(s\)$/);
 });
 
-test('a hidden Go! earlier in the page (what .first() used to pick): the folder form\'s own Go! is used', async () => {
+test('the real portal (10 Dec): choosing the folder posts back, the Go! button disappears, the documents are read without it', async () => {
+  const r = await run({ postback: true });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.deepEqual(names(r), ['Standard_Elec_V318.xlsx', 'Standard_Gas_Acq_V318.xlsx']);
+  assert.equal(r.state.goClicks, 0, 'no Go! pressed: there was none to press');
+  assert.equal(r.state.loads, 1);
+  assert.match(r.after, /^After choosing Energy Quote Tools & Flatfiles: folder list shows "Energy Quote Tools & Flatfiles", 0 Go button\(s\)/);
+});
+
+test('post-back with no documents: layout_changed that describes the page, inside the time limit', async () => {
+  const r = await run({ postbackEmpty: true });
+  assert.ok(r.err && r.err.name === 'LayoutError', r.err && r.err.message);
+  assert.match(r.err.message, /^no documents appeared after choosing the Energy Quote Tools & Flatfiles folder \(folder list shows "Energy Quote Tools & Flatfiles", 0 Go button\(s\)/);
+  assert.ok(r.ms < 25000, `took ${r.ms} ms`);
+});
+
+test('choosing the folder reloads the page with it chosen: Go! on the new page lists it', async () => {
+  const r = await run({ reload: true });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.match(r.state.url, /&f=00l0g000001UxTlAAK$/, 'the page really reloaded');
+  assert.equal(r.state.goClicks, 1);
+  assert.deepEqual(names(r), ['Standard_Elec_V318.xlsx', 'Standard_Gas_Acq_V318.xlsx']);
+});
+
+test('a hidden Go! earlier in the page: the folder form\'s own Go! is used', async () => {
   const r = await run({ header: true });
   assert.equal(r.err, null, r.err && r.err.message);
   assert.equal(r.state.wrongGo, 0, 'the header Go! was never pressed');
   assert.equal(r.state.loads, 1);
-  assert.deepEqual(r.lines, []);
+  assert.deepEqual(r.fallback, []);
   assert.equal(r.res.rows.length, 2);
 });
 
@@ -98,10 +156,10 @@ test('Go! covered by a loading layer that never clears: pressed through the page
   assert.equal(r.err, null, r.err && r.err.message);
   assert.equal(r.state.loads, 1, 'the button\'s own onclick ran once');
   assert.equal(r.res.rows.length, 2);
-  assert.equal(r.lines.length, 1, JSON.stringify(r.lines));
-  assert.match(r.lines[0], /^The Go! button could not be clicked normally \(.*Timeout 1500ms exceeded/);
-  assert.match(r.lines[0], /covered by div#loadingOverlay/);
-  assert.match(r.lines[0], /Pressing it through the page instead\.$/);
+  assert.equal(r.fallback.length, 1, JSON.stringify(r.lines));
+  assert.match(r.fallback[0], /^The Go! button could not be clicked normally \(.*Timeout 1500ms exceeded/);
+  assert.match(r.fallback[0], /covered by div#loadingOverlay/);
+  assert.match(r.fallback[0], /Pressing it through the page instead\.$/);
 });
 
 test('Go! hidden (no visible copy): pressed through the page, the log says what hides it', async () => {
@@ -109,28 +167,26 @@ test('Go! hidden (no visible copy): pressed through the page, the log says what 
   assert.equal(r.err, null, r.err && r.err.message);
   assert.equal(r.state.loads, 1);
   assert.equal(r.res.rows.length, 2);
-  assert.equal(r.lines.length, 1, JSON.stringify(r.lines));
-  assert.match(r.lines[0], /hidden by span#goWrap/);
+  assert.equal(r.fallback.length, 1, JSON.stringify(r.lines));
+  assert.match(r.fallback[0], /hidden by span#goWrap/);
 });
 
-test('a loading layer that clears by itself (A4J status after the folder change): a normal click, no fallback', async () => {
+test('a loading layer that clears by itself: a normal click, no fallback', async () => {
   const r = await run({ flash: true });
   assert.equal(r.err, null, r.err && r.err.message);
   assert.equal(r.state.loads, 1);
-  assert.deepEqual(r.lines, []);
+  assert.deepEqual(r.fallback, []);
   assert.equal(r.res.rows.length, 2);
 });
 
-test('Go! does nothing: a layout_changed error that describes the button, inside the time limit', async () => {
+test('Go! does nothing: layout_changed that says Go! was pressed and what the page shows', async () => {
   const r = await run({ dead: true });
-  assert.ok(r.err, 'it must fail');
-  assert.equal(r.err.name, 'LayoutError');
-  assert.match(r.err.message, /^no documents appeared after choosing the Energy Quote Tools & Flatfiles folder and pressing Go! \(/);
-  assert.match(r.err.message, /nothing on top of it/);
-  assert.ok(r.ms < 15000, `took ${r.ms} ms`);
+  assert.ok(r.err && r.err.name === 'LayoutError', r.err && r.err.message);
+  assert.match(r.err.message, /^no documents appeared after choosing the Energy Quote Tools & Flatfiles folder and pressing Go! \(folder list shows "Energy Quote Tools & Flatfiles", 1 Go button\(s\).*0 document link\(s\)\)$/);
+  assert.ok(r.ms < 25000, `took ${r.ms} ms`);
 });
 
-test('the folder is not in the list: layout_changed, Go! never pressed', async () => {
+test('the folder is not in the list: layout_changed, nothing pressed', async () => {
   const r = await run({}, { folderId: '00l0g000009Zzzz' });
   assert.ok(r.err && r.err.name === 'LayoutError');
   assert.match(r.err.message, /folder 00l0g000009Zzzz is not in the folder list/);
