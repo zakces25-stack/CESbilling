@@ -898,6 +898,30 @@
       .edit-report-modal__body { padding: 14px 16px; }
     }
 
+    /* ───── REPORT EMAIL (10 Dec 2026): "Email the customer now" on upload, and the
+       Email / Email not sent button + dialog in Reports Admin ───── */
+    .up-email { margin: 6px 0 18px; padding: 16px 18px 14px; border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+    .up-email .check-row { margin-bottom: 0; }
+    .up-email .check-row label { font-size: 14px; font-weight: 700; color: var(--text); }
+    .up-email__body { margin-top: 14px; }
+    .up-email__body .form-group { margin-bottom: 10px; max-width: 280px; }
+    .up-email__line, .up-email__off { font-size: 13px; color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; }
+    .up-email__line + .up-email__line { margin-top: 4px; }
+    .up-email__off { margin-top: 10px; }
+    .up-email__line b, .up-email__off b, .rem-to b, .rem-subject b { color: var(--text); font-weight: 700; }
+    .up-email__warn { color: var(--warn); font-weight: 600; font-size: inherit; }
+    .email-result { margin-top: 12px; font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+    .email-result--ok { color: var(--ok); }
+    .email-result--info { color: var(--text-2); }
+    .email-result--bad { color: #c0392b; }
+    .btn-secondary.btn-email { padding: 6px 10px; font-size: 12px; margin-right: 6px; }
+    .btn-secondary.btn-email--pending { border-color: #c9922f; color: #8a6414; background: #fffaf0; }
+    .btn-secondary.btn-email--pending:hover { border-color: #8a6414; background: #8a6414; color: #fff; }
+    .rem-state { margin-bottom: 14px; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 600; }
+    .rem-to, .rem-subject { font-size: 13px; color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; }
+    .rem-subject { margin-top: 4px; }
+    .rem-err { margin-top: 12px; font-size: 13px; font-weight: 600; color: #c0392b; }
+
     /* ───── INVOICE VIEWER ───── */
     #invFilters .filter-side { flex-direction: row; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
     #invFilters select {
@@ -2371,7 +2395,25 @@
                 <input type="number" id="upWarns" placeholder="auto" />
               </div>
             </div>
-            <button class="btn-primary" onclick="doUpload()" id="uploadBtn">Add report to portal</button>
+            <!-- REPORT EMAIL (10 Dec 2026). The "report ready" email goes only when this is ticked,
+                 naming the month picked here. Unticked, the report is still published straight away
+                 and Reports Admin shows "Email not sent" on it, with the send button. -->
+            <div class="up-email" id="upEmailBox">
+              <div class="check-row">
+                <label for="upEmailNow"><input type="checkbox" id="upEmailNow" checked /> Email the customer now</label>
+              </div>
+              <div class="up-email__body" id="upEmailOn">
+                <div class="form-group">
+                  <label for="upEmailPeriod">Month named in the email</label>
+                  <input type="month" id="upEmailPeriod" />
+                </div>
+                <div class="up-email__line" id="upEmailTo">Pick a customer to see who is emailed.</div>
+                <div class="up-email__line" id="upEmailSubject">Pick the Period above; the month in the email follows it.</div>
+              </div>
+              <div class="up-email__off" id="upEmailOff" hidden>No email goes out. The report still appears in their portal as soon as it is added. When you are ready, go to Reports Admin and press <b>Email not sent</b> on this report.</div>
+            </div>
+            <button class="btn-primary" onclick="doUpload()" id="uploadBtn">Add report and email the customer</button>
+            <div class="email-result" id="upEmailResult" role="status" hidden></div>
           </div>
         </div>
         <!-- UPLOAD OCCUPANCY TAB -->
@@ -5669,6 +5711,7 @@
       if (pane) pane.classList.add('active');
       var chip = document.getElementById('adminSectionChip'); if (chip) chip.textContent = ADMIN_SECTIONS[sec].label;
       var h = document.getElementById('adminTitle'); if (h) h.textContent = ADMIN_TAB_TITLES[name] || 'Admin Dashboard';
+      if (name === 'upload') upEmailLoadRecipients();
       if (name === 'carbon') loadCarbonConfig();
       if (name === 'customers') refreshDangerZone();
       if (name === 'sales' || name === 'sk-figures' || name === 'sk-board' || name === 'sk-report') loadSalesAdmin();
@@ -9705,11 +9748,284 @@
     : ix
       ? `<button class="btn-secondary" data-action="index-invoices" data-id="${escapeHtml(r.id)}" title="${ix.total} document(s) indexed — click to rebuild the index" style="margin-right:6px;padding:6px 10px;font-size:12px;">Re-index (${ix.total})</button>`
       : `<button class="btn-secondary" data-action="index-invoices" data-id="${escapeHtml(r.id)}" title="Read each PDF in the archive and match it to a meter" style="margin-right:6px;padding:6px 10px;font-size:12px;">Index invoices</button>`
-) : ''}<button class="btn-secondary" data-action="edit-report" data-id="${escapeHtml(r.id)}" style="margin-right:6px;padding:6px 10px;font-size:12px;">Edit</button><button class="btn-danger" data-action="delete-report" data-id="${escapeHtml(r.id)}" style="padding:6px 10px;font-size:12px;">Delete</button></td>
+) : ''}${isOcc ? '' : reportEmailButtonHtml(r)}<button class="btn-secondary" data-action="edit-report" data-id="${escapeHtml(r.id)}" style="margin-right:6px;padding:6px 10px;font-size:12px;">Edit</button><button class="btn-danger" data-action="delete-report" data-id="${escapeHtml(r.id)}" style="padding:6px 10px;font-size:12px;">Delete</button></td>
           </tr>
         `;
       }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:32px;">No reports uploaded yet.</td></tr>';
     }
+    // ───── REPORT EMAIL (10 Dec 2026) ─────
+    // Zak: "when we attach a report before we click submit provide an option to 'send email now' and
+    // select the month. I want to add ccch report, but dont want the email to be sent to them yet."
+    // Until now send-report-notification ran on EVERY validation upload, with no way to stop it. Now:
+    //  - Upload Validation has "Email the customer now" (ticked by default, so everyone else's routine
+    //    is unchanged) and "Month named in the email", which follows the report's Period until someone
+    //    changes it. The button says which will happen.
+    //  - Unticked, the report is still published at once; reports.email_pending (migration
+    //    20261210_01) marks it and Reports Admin shows "Email not sent" on the row, which opens the
+    //    send dialog. A failed send is marked the same way, so a failure is never silent again (it
+    //    used to go to the console only).
+    //  - The tick is NOT reset after an upload, on purpose: an email held by mistake can be sent later,
+    //    an email sent by mistake cannot be taken back. The month IS re-synced to the Period after an
+    //    upload, so a one-off month never carries over to the next customer.
+
+    // Mirrors parseRecipients() in send-report-notification (v37): valid, not a login handle, no repeats.
+    function reportEmailRecipients(raw) {
+      var seen = {}, out = [];
+      String(raw || '').split(/[,;\s]+/).forEach(function (part) {
+        var a = part.trim();
+        if (!a || !isValidEmail(a) || /@portal\.cesgb\.com$/i.test(a)) return;
+        var k = a.toLowerCase();
+        if (seen[k]) return;
+        seen[k] = true;
+        out.push(a);
+      });
+      return out;
+    }
+    // '2026-10' -> { month: 'October', year: 2026, label: 'October 2026' }; null for anything else.
+    function reportEmailPeriod(ym) {
+      var m = /^(\d{4})-(\d{2})$/.exec(String(ym || '').trim());
+      if (!m) return null;
+      var mi = parseInt(m[2], 10);
+      if (mi < 1 || mi > 12) return null;
+      return { month: monthNames[mi - 1], year: parseInt(m[1], 10), label: monthNames[mi - 1] + ' ' + m[1] };
+    }
+    // The subject send-report-notification (v37) writes, shown so the month can be checked first.
+    function reportEmailSubject(p) { return p.label + ' Bill Validation Report & Invoices now available'; }
+
+    // Sends one customer's "report ready" email for one month. Never throws; says what happened:
+    // { outcome:'sent', count } | { outcome:'skipped' } (no deliverable address) | { outcome:'failed', reason }
+    async function reportEmailSend(customerId, p) {
+      try {
+        var r = await sb.functions.invoke('send-report-notification', {
+          body: { customer_id: customerId, month: p.month, year: p.year }
+        });
+        if (r.error) return { outcome: 'failed', reason: await reportEmailErrorText(r.error) };
+        var d = r.data || {};
+        if (d.error) return { outcome: 'failed', reason: String(d.error) };
+        if (d.skipped) return { outcome: 'skipped' };
+        if (d.success) {
+          console.log('[Email] Report email sent (Resend id: ' + (d.resend_id || '?') + ')');
+          return { outcome: 'sent', count: typeof d.recipients === 'number' ? d.recipients : (Array.isArray(d.sent_to) ? d.sent_to.length : 0) };
+        }
+        return { outcome: 'failed', reason: 'the email service did not confirm the send' };
+      } catch (e) {
+        return { outcome: 'failed', reason: (e && e.message) || String(e) };
+      }
+    }
+    // supabase-js puts a non-2xx answer in error.context (the Response) and its message is always the
+    // same useless sentence. The function's own { error } is the reason.
+    async function reportEmailErrorText(err) {
+      var res = err && err.context, status = res && res.status, said = '';
+      try {
+        if (res && typeof res.text === 'function') {
+          var t = await res.text();
+          try { said = (JSON.parse(t) || {}).error || t; } catch (_) { said = t; }
+        }
+      } catch (_) { /* body already read or unreadable */ }
+      if (status === 401) return 'your sign-in has expired. Sign out, sign back in and try again';
+      if (status === 403) return 'only an admin login can send this email';
+      return String(said || (err && err.message) || 'unknown error').slice(0, 300) + (status ? ' (HTTP ' + status + ')' : '');
+    }
+    // reports.email_pending: true while the customer has not been emailed about this report. Written
+    // after the email decision, so a failed send is marked too. Tolerant: if this write fails the
+    // report itself still stands; only the Reports Admin marker is missing, and the console says so.
+    async function reportEmailMark(reportId, pending) {
+      try {
+        var r = await sb.from('reports').update({ email_pending: !!pending }).eq('id', reportId).select('id');
+        if (r.error) throw r.error;
+        if (!r.data || !r.data.length) throw new Error('no report row was updated');
+        return true;
+      } catch (e) {
+        console.warn('[Email] Could not record the email state of ' + reportId + ':', e);
+        return false;
+      }
+    }
+    function reportEmailButtonHtml(r) {
+      var id = escapeHtml(r.id);
+      return r.email_pending
+        ? '<button class="btn-secondary btn-email btn-email--pending" data-action="email-report" data-id="' + id + '" title="This report was added without emailing the customer. Click to send the email now.">Email not sent</button>'
+        : '<button class="btn-secondary btn-email" data-action="email-report" data-id="' + id + '" title="Email the customer that this report is in their portal">Email</button>';
+    }
+
+    // ── Upload Validation form ──
+    // recipients: null = loading or no customer, 'error' = lookup failed, [] = none set, [..] = the list
+    var _upEmail = { cid: null, company: '', recipients: null, touched: false, seq: 0 };
+    function upEmailButtonLabel() {
+      var box = document.getElementById('upEmailNow');
+      if (_upEmail.cid && Array.isArray(_upEmail.recipients) && !_upEmail.recipients.length) return 'Add report to portal';
+      return (box && !box.checked) ? 'Add report without emailing' : 'Add report and email the customer';
+    }
+    function upEmailRender(src) {
+      var sel = document.getElementById('upCustomer'), per = document.getElementById('upPeriod');
+      var em = document.getElementById('upEmailPeriod'), box = document.getElementById('upEmailNow');
+      if (!sel || !per || !em || !box) return;
+      // The month follows the Period until someone picks one of their own. Never rewrite the box in
+      // answer to its own input event: a half-typed month reads as '' and would be clobbered.
+      if (src === 'upEmailPeriod') _upEmail.touched = em.value !== per.value;
+      if ((sel.value || null) !== _upEmail.cid) { upEmailLoadRecipients(); return; }
+      if (src !== 'upEmailPeriod' && !_upEmail.touched && em.value !== per.value) em.value = per.value;
+      var on = box.checked;
+      document.getElementById('upEmailOn').hidden = !on;
+      document.getElementById('upEmailOff').hidden = on;
+      var to = document.getElementById('upEmailTo'), list = _upEmail.recipients;
+      if (!_upEmail.cid) to.textContent = 'Pick a customer to see who is emailed.';
+      else if (list === null) to.textContent = 'Checking who is emailed…';
+      else if (list === 'error') to.innerHTML = '<span class="up-email__warn">Could not load the recipient list.</span> The email goes to the customer’s notification emails.';
+      else if (!list.length) to.innerHTML = '<span class="up-email__warn">No notification email is set for ' + escapeHtml(_upEmail.company) + ', so nothing will be sent.</span> Add one in Customers.';
+      else to.innerHTML = '<b>To:</b> ' + escapeHtml(list.join(', '));
+      var p = reportEmailPeriod(em.value) || reportEmailPeriod(per.value), subj = document.getElementById('upEmailSubject');
+      if (!p) subj.textContent = 'Pick the Period above; the month in the email follows it.';
+      else subj.innerHTML = '<b>Subject:</b> ' + escapeHtml(reportEmailSubject(p))
+        + (per.value && em.value && em.value !== per.value ? ' <span class="up-email__warn">(not the report’s Period)</span>' : '');
+      var btn = document.getElementById('uploadBtn');
+      if (btn && !btn.disabled) btn.textContent = upEmailButtonLabel();
+    }
+    async function upEmailLoadRecipients() {
+      var sel = document.getElementById('upCustomer');
+      var cid = (sel && sel.value) || null, seq = ++_upEmail.seq;
+      _upEmail.cid = cid; _upEmail.company = ''; _upEmail.recipients = null;
+      upEmailRender();
+      if (!cid) return;
+      var list, company = cid;
+      try {
+        var r = await sb.from('customers').select('company_name, notification_email').eq('customer_id', cid).maybeSingle();
+        if (r.error) throw r.error;
+        company = (r.data && r.data.company_name) || cid;
+        list = reportEmailRecipients(r.data && r.data.notification_email);
+      } catch (e) {
+        console.warn('[Email] Recipient lookup failed:', e);
+        list = 'error';
+      }
+      if (seq !== _upEmail.seq) return;                  // a later pick has taken over
+      _upEmail.company = company; _upEmail.recipients = list;
+      upEmailRender();
+    }
+    function upEmailResultHide() {
+      var el = document.getElementById('upEmailResult');
+      if (el) { el.hidden = true; el.textContent = ''; }
+    }
+    function upEmailShowResult(mail, p, nobody) {
+      var el = document.getElementById('upEmailResult');
+      if (!el) return;
+      var kind = 'info', t, forMonth = p ? ' for ' + p.label : '';
+      if (mail.outcome === 'sent') { kind = 'ok'; t = 'Report added and emailed to ' + mail.count + ' recipient' + (mail.count === 1 ? '' : 's') + forMonth + '.'; }
+      else if (mail.outcome === 'skipped' || nobody) t = 'Report added. No email was sent: this customer has no notification email set.';
+      else if (mail.outcome === 'held') t = 'Report added. No email was sent. When you are ready, press Email not sent on this report in Reports Admin.';
+      else if (mail.outcome === 'not_sent') { kind = 'bad'; t = 'No email was sent, because ' + mail.reason + '.'; }
+      else { kind = 'bad'; t = 'Report added, but the email did not send: ' + mail.reason + '. Send it from Reports Admin (Email not sent on this report) once that is fixed.'; }
+      el.className = 'email-result email-result--' + kind;
+      el.textContent = t;
+      el.hidden = false;
+    }
+    document.addEventListener('change', function (e) {
+      var id = e.target && e.target.id;
+      if (id === 'upCustomer') upEmailLoadRecipients();
+      else if (id === 'upPeriod' || id === 'upEmailPeriod' || id === 'upEmailNow') upEmailRender(id);
+      else if (id === 'remPeriod') remRender();
+    });
+    document.addEventListener('input', function (e) {
+      var id = e.target && e.target.id;
+      if (id === 'upPeriod' || id === 'upEmailPeriod') upEmailRender(id);
+      else if (id === 'remPeriod') remRender();
+    });
+
+    // ── Reports Admin: "Email" / "Email not sent" on a validation report opens this dialog ──
+    var _rem = { report: null, opener: null, recipients: null, seq: 0, sending: false, sent: false };
+    function openReportEmail(r, opener) {
+      var m = document.getElementById('reportEmailModal');
+      if (!m || _rem.sending) return;
+      _rem = { report: r, opener: opener || null, recipients: null, seq: _rem.seq + 1, sending: false, sent: false };
+      var seq = _rem.seq;
+      document.getElementById('remSub').textContent = ((r.customers && r.customers.company_name) || r.customer_id) + ' · ' + (r.period || '');
+      document.getElementById('remState').hidden = !r.email_pending;
+      document.getElementById('remPeriod').value = (r.year && r.month_num) ? (r.year + '-' + String(r.month_num).padStart(2, '0')) : '';
+      document.getElementById('remErr').hidden = true;
+      var ok = document.getElementById('remOk');
+      ok.classList.remove('show'); ok.textContent = '';
+      document.getElementById('remSendBtn').textContent = 'Send email now';
+      document.getElementById('remCancelBtn').textContent = 'Cancel';
+      remRender();
+      m.style.display = 'flex';
+      var f = document.getElementById('remPeriod');
+      if (f) f.focus();
+      (async function () {
+        var list;
+        try {
+          var res = await sb.from('customers').select('notification_email').eq('customer_id', r.customer_id).maybeSingle();
+          if (res.error) throw res.error;
+          list = reportEmailRecipients(res.data && res.data.notification_email);
+        } catch (e) {
+          console.warn('[Email] Recipient lookup failed:', e);
+          list = 'error';
+        }
+        if (seq !== _rem.seq) return;                    // closed or reopened meanwhile
+        _rem.recipients = list;
+        remRender();
+      })();
+    }
+    function remRender() {
+      var to = document.getElementById('remTo'), subj = document.getElementById('remSubject');
+      var send = document.getElementById('remSendBtn'), per = document.getElementById('remPeriod');
+      if (!to || !subj || !send || !per) return;
+      var list = _rem.recipients, p = reportEmailPeriod(per.value);
+      if (list === null) to.textContent = 'Checking who is emailed…';
+      else if (list === 'error') to.innerHTML = '<span class="up-email__warn">Could not load the recipient list.</span> It goes to the customer’s notification emails.';
+      else if (!list.length) to.innerHTML = '<span class="up-email__warn">No notification email is set for this customer, so there is no one to send it to.</span> Add one in Customers, then come back.';
+      else to.innerHTML = '<b>To:</b> ' + escapeHtml(list.join(', '));
+      subj.innerHTML = p ? '<b>Subject:</b> ' + escapeHtml(reportEmailSubject(p)) : '<span class="up-email__warn">Pick the month to name in the email.</span>';
+      per.disabled = _rem.sending;
+      send.disabled = _rem.sending || _rem.sent || !p || list === null || (Array.isArray(list) && !list.length);
+    }
+    async function sendReportEmailNow() {
+      var r = _rem.report;
+      if (!r || _rem.sending || _rem.sent) return;
+      var p = reportEmailPeriod(document.getElementById('remPeriod').value);
+      if (!p) return;
+      var send = document.getElementById('remSendBtn'), err = document.getElementById('remErr'), ok = document.getElementById('remOk');
+      _rem.sending = true;
+      err.hidden = true;
+      send.textContent = 'Sending…';
+      remRender();
+      var mail = await reportEmailSend(r.customer_id, p);
+      _rem.sending = false;
+      if (mail.outcome === 'sent') {
+        _rem.sent = true;
+        ok.textContent = 'Sent to ' + mail.count + ' recipient' + (mail.count === 1 ? '' : 's') + ' for ' + p.label + '.';
+        ok.classList.add('show');
+        send.textContent = '✓ Sent';
+        document.getElementById('remCancelBtn').textContent = 'Close';
+        document.getElementById('remState').hidden = true;
+        if (await reportEmailMark(r.id, false)) r.email_pending = false;
+        logAction('report_email', r.id, { outcome: 'sent', period: p.label, recipients: mail.count, via: 'reports_admin' });
+        refreshAdminReportTable();
+      } else {
+        err.textContent = mail.outcome === 'skipped'
+          ? 'Nothing was sent: this customer has no deliverable notification email.'
+          : 'The email did not send: ' + mail.reason + '.';
+        err.hidden = false;
+        send.textContent = 'Send email now';
+        logAction('report_email', r.id, { outcome: mail.outcome, period: p.label, via: 'reports_admin', reason: mail.reason || null });
+      }
+      remRender();
+    }
+    function closeReportEmail() {
+      if (_rem.sending) return;                          // never walk away from an email in flight
+      var m = document.getElementById('reportEmailModal');
+      if (m) m.style.display = 'none';
+      var r = _rem.report, o = _rem.opener;
+      _rem.report = null; _rem.opener = null; _rem.seq++;
+      if (o && !document.body.contains(o) && r) {        // the table was redrawn: find this report's button again
+        o = Array.prototype.find.call(document.querySelectorAll('#adminReportTable button[data-action="email-report"]'),
+          function (b) { return b.dataset.id === r.id; }) || null;
+      }
+      if (o && typeof o.focus === 'function') o.focus();
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      var m = document.getElementById('reportEmailModal');
+      if (m && m.style.display === 'flex') closeReportEmail();
+    });
+
     // ───── UPLOAD BILL VALIDATION ─────
     async function doUpload() {
       const customerId   = document.getElementById('upCustomer').value;
@@ -9719,6 +10035,10 @@
       const invoicesFile = document.getElementById('upInvoicesFile').files[0];
       const ok           = document.getElementById('uploadOk');
       ok.classList.remove('show');
+      // The email choice, read now: what was on screen when the button was pressed decides.
+      const emailNow     = !!(document.getElementById('upEmailNow') || {}).checked;
+      const emailPicked  = reportEmailPeriod((document.getElementById('upEmailPeriod') || {}).value);
+      upEmailResultHide();
       if (!customerId) { alert('Pick a customer.'); return; }
       if (!period)     { alert('Pick a period.'); return; }
       if (!htmlFile && !xlsxFile && !invoicesFile) { alert('Provide at least one file.'); return; }
@@ -9793,7 +10113,7 @@
       }
       // The one place a degraded publish is allowed, and only with eyes open.
       if (htmlFile && !metaOk) {
-        btn.disabled = false; btn.textContent = 'Upload report';
+        btn.disabled = false; btn.textContent = upEmailButtonLabel();
         if (!confirm('This report\u2019s data could not be read.\n\n' + metaReason
           + '\n\nYou can still publish the report file itself, but the customer would see:\n'
           + '  \u2022 no sites in their Site List\n'
@@ -9875,24 +10195,21 @@
           safeAlert('Report file published, but WITHOUT dashboard data — the customer\u2019s site list, league, usage and error badge will be empty. No notification email has been sent. Re-generate the report and upload it again to fix this.', null);
         }
 
-        // ── Trigger email notification (best-effort, never blocks the upload) ──
-        //    Skipped on a degraded publish: do not invite the customer to look at
-        //    a dashboard we already know is empty.
-        try {
-          if (!metaOk) throw { message: 'skipped — report published without dashboard data' };
-          const { data: notifResp, error: notifErr } = await sb.functions.invoke('send-report-notification', {
-            body: { customer_id: customerId, month: month, year: parseInt(year) }
-          });
-          if (notifErr) {
-            console.warn('[Email] Notification function failed:', notifErr.message || notifErr);
-          } else if (notifResp?.skipped) {
-            console.log('[Email] Skipped — no notification email set for this customer.');
-          } else if (notifResp?.success) {
-            console.log('[Email] Notification sent to customer (Resend id: ' + (notifResp.resend_id || '?') + ')');
-          }
-        } catch (e) {
-          console.warn('[Email] Could not invoke function:', e);
-        }
+        // ── The "report ready" email (10 Dec 2026): only when "Email the customer now" was ticked,
+        //    naming the month picked beside it. Never on a degraded publish: do not invite the
+        //    customer to look at a dashboard we already know is empty. Best-effort: a failed email
+        //    never undoes the upload; it leaves the report marked "Email not sent" in Reports Admin.
+        const emailP = emailPicked || reportEmailPeriod(period);
+        let mail;
+        if (!emailNow)    mail = { outcome: 'held' };
+        else if (!metaOk) mail = { outcome: 'not_sent', reason: 'the report was published without its dashboard data' };
+        else              mail = await reportEmailSend(customerId, emailP);
+        const mailNobody  = _upEmail.cid === customerId && Array.isArray(_upEmail.recipients) && !_upEmail.recipients.length;
+        const mailPending = !mailNobody && mail.outcome !== 'sent' && mail.outcome !== 'skipped';
+        await reportEmailMark(reportId, mailPending);
+        logAction('report_email', reportId, { outcome: mail.outcome, period: emailP ? emailP.label : null,
+          recipients: mail.count || 0, via: 'upload', reason: mail.reason || null });
+        upEmailShowResult(mail, emailP, mailNobody);
 
         // ── Index the invoice archive so customers can open bills one at a time ──
         if (invoicesPath) {
@@ -9907,12 +10224,14 @@
         document.getElementById('upXlsxFile').value     = '';
         document.getElementById('upInvoicesFile').value = '';
         ['upSites','upTotal','upFails','upWarns'].forEach(id => document.getElementById(id).value = '');
+        _upEmail.touched = false;
+        upEmailRender('upPeriod');
         await refreshAdminStats();
         await refreshAdminReportTable();
       } catch (err) {
         safeAlert('Upload failed. Please retry, then contact CES support if it continues.', err);
       } finally {
-        btn.disabled = false; btn.textContent = 'Add report to portal';
+        btn.disabled = false; btn.textContent = upEmailButtonLabel();
       }
     }
     // ───── UPLOAD OCCUPANCY ─────
@@ -10322,6 +10641,11 @@
       if (btn.dataset.action === 'edit-report') {
         const r = (window._adminReports || []).find(x => x.id === id);
         if (r) openEditReport(r);
+        return;
+      }
+      if (btn.dataset.action === 'email-report') {
+        const r = (window._adminReports || []).find(x => x.id === id);
+        if (r) openReportEmail(r, btn);
         return;
       }
       if (btn.dataset.action === 'errors') {
@@ -13991,6 +14315,32 @@
       </div>
     </div>
   </div>
+  <!-- REPORT EMAIL MODAL (10 Dec 2026): send one report's "report ready" email now, naming the month -->
+  <div class="edit-report-modal" id="reportEmailModal" style="display:none;">
+    <div class="edit-report-modal__overlay" onclick="closeReportEmail()"></div>
+    <div class="edit-report-modal__card" role="dialog" aria-modal="true" aria-labelledby="remTitle">
+      <div class="edit-report-modal__head">
+        <h3 id="remTitle">Email the customer</h3>
+        <button class="btn-close" onclick="closeReportEmail()" aria-label="Close">×</button>
+      </div>
+      <div class="edit-report-modal__body">
+        <p id="remSub" style="font-size:13px;color:var(--muted);margin-bottom:14px;"></p>
+        <div class="rem-state" id="remState" hidden>This report was added without emailing the customer.</div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="remPeriod">Month named in the email</label>
+          <input type="month" id="remPeriod" />
+        </div>
+        <div class="rem-to" id="remTo"></div>
+        <div class="rem-subject" id="remSubject"></div>
+        <div class="rem-err" id="remErr" role="alert" hidden></div>
+        <div class="success-box" id="remOk" role="status" style="margin:14px 0 0;"></div>
+        <div style="display:flex;gap:10px;margin-top:18px;">
+          <button class="btn-primary" id="remSendBtn" onclick="sendReportEmailNow()" style="flex:1;">Send email now</button>
+          <button class="btn-secondary" id="remCancelBtn" onclick="closeReportEmail()" style="flex:1;">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <!-- UNMATCHED INVOICES MODAL — name each document and assign it to a supply point -->
   <div class="edit-report-modal" id="unmatchedModal" style="display:none;">
     <div class="edit-report-modal__overlay" onclick="closeUnmatchedModal()"></div>
@@ -14017,7 +14367,7 @@
         <button class="btn-close" onclick="closeEmailsModal()" aria-label="Close">×</button>
       </div>
       <div class="edit-report-modal__body">
-        <p style="font-size:13px;color:var(--muted);margin-bottom:16px;">Everyone listed here is emailed when a bill validation report is added to this customer's portal. Add as many people at the company as you need.</p>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:16px;">Everyone listed here is emailed when a bill validation report is added to this customer's portal with "Email the customer now" ticked, or sent later from Reports Admin. Add as many people at the company as you need.</p>
         <div class="success-box" id="emailsModalOk">Saved.</div>
         <div id="emailsList"></div>
         <button type="button" class="btn-secondary" onclick="addEmailRow('')" style="width:auto;padding:8px 14px;font-size:13px;margin-top:2px;">＋ Add another email</button>
