@@ -25,10 +25,17 @@ const BASE = 'https://bgportal.test';
 const FOLDER = '00l0g000001UxTlAAK';
 const LABEL = 'Energy Quote Tools & Flatfiles';
 
-const TABLE = `<table id="docTable"><thead><tr><th>Action</th><th>Document Name</th><th>Description</th><th>Size</th><th>Type</th><th>Folder Name</th><th>Last Modified</th></tr></thead><tbody>
-<tr><td><a href="/servlet/servlet.FileDownload?file=015000000000001AAA">View</a></td><td>Standard_Elec_V318.xlsx</td><td></td><td>21.9 MB</td><td>xlsx</td><td>Energy Quote Tools &amp; Flatfiles</td><td>04/12/2026</td></tr>
-<tr><td><a href="/servlet/servlet.FileDownload?file=015000000000002AAA">View</a></td><td>Standard_Gas_Acq_V318.xlsx</td><td></td><td>1.2 MB</td><td>xlsx</td><td>Energy Quote Tools &amp; Flatfiles</td><td>04/12/2026</td></tr>
+// folderCell: what the Folder Name column says; mixed: one row of another folder as well;
+// otherOnly: every row is another folder's.
+const table = (o = {}) => {
+  const cell = o.otherOnly ? 'Broker Docs' : (o.folderCell || 'Energy Quote Tools &amp; Flatfiles');
+  const row = (id, name, size, folder) => `<tr><td><a href="/servlet/servlet.FileDownload?file=${id}">View</a></td><td>${name}</td><td></td><td>${size}</td><td>xlsx</td><td>${folder}</td><td>04/12/2026</td></tr>`;
+  return `<table id="docTable"><thead><tr><th>Action</th><th>Document Name</th><th>Description</th><th>Size</th><th>Type</th><th>Folder Name</th><th>Last Modified</th></tr></thead><tbody>
+${row('015000000000001AAA', 'Standard_Elec_V318.xlsx', '21.9 MB', cell)}
+${row('015000000000002AAA', 'Standard_Gas_Acq_V318.xlsx', '1.2 MB', cell)}
+${o.mixed ? row('015000000000003AAA', 'Broker_Guide.pdf', '0.3 MB', 'Broker Docs') : ''}
 </tbody></table>`;
+};
 
 // One page, with switches:
 //   header  a hidden Go! in another form, earlier in the page
@@ -62,7 +69,7 @@ ${o.cover ? '<div id="loadingOverlay"></div>' : ''}
 <script>
 window.__loads = 0; window.__goClicks = 0;
 document.addEventListener('click', function (e) { if (e.target && e.target.value === 'Go!') window.__goClicks++; }, true);
-function loadpages(){ window.__loads++; setTimeout(function(){ document.getElementById('docs').innerHTML = ${JSON.stringify(TABLE)}; }, 150); }
+function loadpages(){ window.__loads++; setTimeout(function(){ document.getElementById('docs').innerHTML = ${JSON.stringify(table(o))}; }, 150); }
 function flashLayer(){ var d = document.createElement('div'); d.id = 'loadingOverlay'; document.body.appendChild(d); setTimeout(function(){ d.remove(); }, 300); }
 function postBack(withDocs){
   var d = document.createElement('div'); d.id = 'loadingOverlay'; document.body.appendChild(d);
@@ -125,6 +132,26 @@ test('the real portal (10 Dec): choosing the folder posts back, the Go! button d
   assert.equal(r.state.goClicks, 0, 'no Go! pressed: there was none to press');
   assert.equal(r.state.loads, 1);
   assert.match(r.after, /^After choosing Energy Quote Tools & Flatfiles: folder list shows "Energy Quote Tools & Flatfiles", 0 Go button\(s\)/);
+  assert.match(r.after, /; 2 row\(s\), folder column "Energy Quote Tools & Flatfiles" x2; columns \[Action \| Document Name \| Description \| Size \| Type \| Folder Name \| Last Modified\] read via dom$/);
+});
+
+test('the folder column spelled a little differently (case, spaces, &amp;): still this folder', async () => {
+  const r = await run({ postback: true, folderCell: '  energy quote tools &amp;amp;  FLATFILES ' });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.deepEqual(names(r), ['Standard_Elec_V318.xlsx', 'Standard_Gas_Acq_V318.xlsx']);
+});
+
+test('the list mixes in another folder\'s documents: only this folder\'s are kept, and the log says so', async () => {
+  const r = await run({ postback: true, mixed: true });
+  assert.equal(r.err, null, r.err && r.err.message);
+  assert.deepEqual(names(r), ['Standard_Elec_V318.xlsx', 'Standard_Gas_Acq_V318.xlsx']);
+  assert.ok(r.lines.some((l) => /^1 document\(s\) of other folders in the list were left out \(3 row\(s\), folder column "Energy Quote Tools & Flatfiles" x2, "Broker Docs" x1;/.test(l)), JSON.stringify(r.lines));
+});
+
+test('the list only shows another folder: layout_changed that names the folders it saw', async () => {
+  const r = await run({ postback: true, otherOnly: true });
+  assert.ok(r.err && r.err.name === 'LayoutError', r.err && r.err.message);
+  assert.match(r.err.message, /^the list shows other folders, not Energy Quote Tools & Flatfiles: 2 row\(s\), folder column "Broker Docs" x2; columns \[/);
 });
 
 test('post-back with no documents: layout_changed that describes the page, inside the time limit', async () => {

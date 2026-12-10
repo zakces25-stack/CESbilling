@@ -174,34 +174,51 @@ async function settle(page, ms = 10000) {
   await page.waitForTimeout(300);
 }
 
-/** The documents table, read once; null while it is missing, empty or showing another folder. */
-async function readOnce(page, label) {
-  const res = await page.evaluate(extractRows).catch(() => null);   // null while the page is navigating
-  return res && res.rows.length && res.rows.every((r) => !r.folder || r.folder === label) ? res : null;
+/** Folder names compared loosely: case, runs of spaces and a stray &amp; never make a different folder. */
+export const sameFolder = (a, b) => {
+  const n = (s) => String(s || '').replace(/&amp;/gi, '&').replace(/\s+/g, ' ').trim().toLowerCase();
+  return n(a) === n(b);
+};
+
+/** What the documents table holds, for the run log: row count, folder names seen, columns, how read. */
+export function tableSummary(raw) {
+  if (!raw || !raw.rows || !raw.rows.length) return 'no documents table';
+  const counts = new Map();
+  for (const r of raw.rows) counts.set(r.folder || '(blank)', (counts.get(r.folder || '(blank)') || 0) + 1);
+  const folders = [...counts].slice(0, 5).map(([f, n]) => `"${f}" x${n}`).join(', ');
+  return `${raw.rows.length} row(s), folder column ${folders}; columns [${(raw.headers || []).join(' | ')}] read via ${raw.how || '?'}`;
 }
 
-/** Poll until this folder's documents are listed (or time runs out). */
+/**
+ * This folder's rows from the documents table, others left out; null while it shows none of them.
+ * Keeps the raw read in .raw for the run log.
+ */
+async function readOnce(page, label) {
+  const raw = await page.evaluate(extractRows).catch(() => null);   // null while the page is navigating
+  if (!raw || !raw.rows.length) return { res: null, raw };
+  const mine = raw.rows.filter((r) => !r.folder || sameFolder(r.folder, label));
+  return { res: mine.length ? { ...raw, rows: mine, others: raw.rows.length - mine.length } : null, raw };
+}
+
+/** Poll until this folder's documents are listed, or time runs out. {res, raw}: raw is the last read. */
 async function readFolder(page, label, ms) {
   const deadline = Date.now() + ms;
-  let last = null;
   for (;;) {
-    const res = await readOnce(page, label);
-    if (res) return res;
-    last = await page.evaluate(extractRows).catch(() => last);
-    if (Date.now() >= deadline) return last;     // rows of another folder, or nothing
+    const r = await readOnce(page, label);
+    if (r.res || Date.now() >= deadline) return r;
     await page.waitForTimeout(750);
   }
 }
 
-/** After choosing the folder: {rows, how, headers} when it is already listed, else {go} when there is a Go!, else {}. */
+/** After choosing the folder: {res} when it is already listed, else {go} when there is a Go!, else {raw}. */
 async function documentsOrGo(page, select, label, ms) {
   const deadline = Date.now() + ms;
   for (;;) {
-    const res = await readOnce(page, label);
-    if (res) return res;
+    const r = await readOnce(page, label);
+    if (r.res) return { res: r.res, raw: r.raw };
     const go = await findGo(page, select).catch(() => null);   // a page mid-reload throws: just look again
-    if (go) return { go };
-    if (Date.now() >= deadline) return {};
+    if (go) return { go, raw: r.raw };
+    if (Date.now() >= deadline) return { raw: r.raw };
     await page.waitForTimeout(500);
   }
 }
@@ -234,8 +251,8 @@ export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 6
   // if the page still has one.
   await settle(page);
   const found = await documentsOrGo(page, select, opt.label, Math.min(timeoutMs, 15000));
-  log(`After choosing ${opt.label}: ${await describePage(page)}`);
-  if (!found.rows && found.go) {
+  log(`After choosing ${opt.label}: ${await describePage(page)}; ${tableSummary(found.raw)}`);
+  if (!found.res && found.go) {
     try {
       await found.go.click({ timeout: clickTimeoutMs });
     } catch (e) {
@@ -245,11 +262,13 @@ export async function listDocuments(page, { folderId, base = BASE, timeoutMs = 6
     }
     await settle(page);
   }
-  const res = found.rows ? found : await readFolder(page, opt.label, Math.min(timeoutMs, 45000));
-  if (!res || !res.rows || !res.rows.length) {
+  let res = found.res || null, raw = found.raw || null;
+  if (!res) ({ res, raw } = await readFolder(page, opt.label, Math.min(timeoutMs, 45000)));
+  if (!res) {
+    if (raw && raw.rows && raw.rows.length) throw new LayoutError(`the list shows other folders, not ${opt.label}: ${tableSummary(raw)}`);
     throw new LayoutError(`no documents appeared after choosing the ${opt.label} folder${found.go ? ' and pressing Go!' : ''} (${await describePage(page)})`);
   }
-  if (res.rows.some((r) => r.folder && r.folder !== opt.label)) throw new LayoutError(`the list shows another folder, not ${opt.label}`);
+  if (res.others) log(`${res.others} document(s) of other folders in the list were left out (${tableSummary(raw)})`);
   return { rows: res.rows, folderLabel: opt.label, how: res.how, headers: res.headers };
 }
 
