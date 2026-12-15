@@ -958,10 +958,14 @@
         if (!mterm) throw new Refuse(`cannot read a term from "${product}" / "${pname}"`);
         r.term_months = parseInt(mterm[1], 10) * 12;
 
-        // The gas sheet has a Tariff column carrying Acquisition / Renewal. The electricity
-        // sheet does not name a sale type anywhere, and the file is titled "Acquisition &
-        // Renewal", so it applies to both rather than to a guess.
-        r.sale_type = A.has('tariff') ? saleType(g('tariff')) : 'any';
+        // The gas sheet has a Tariff column carrying Acquisition / Renewal. The electricity sheet
+        // carries it in the PRODUCT (15 Dec 2026): "SmartFix - 1 Year Renewal Level1" and
+        // "... Renewal_Saver Level2" are the renewal prices, every other product the acquisition
+        // price. "Renewable" is the green option, not a renewal, and /renewal/i does not match
+        // it. Reading them all as 'any' quoted a customer already with SmartestEnergy the
+        // acquisition price, which SmartestEnergy do not offer to their own customers.
+        r.sale_type = A.has('tariff') ? saleType(g('tariff'))
+          : /renewal/i.test(product + ' ' + pname) ? 'renewal' : 'acquisition';
 
         if (rowFuel === 'electricity') {
           r.dno_id = dnoId(g('distid'));
@@ -1073,6 +1077,10 @@
           r.unit_rate_p_kwh = u; r.rate_structure = 'single';
         }
         r.set_uplift_p_kwh = toNum(g('uplift'));
+        // 15 Dec 2026: Utilita's matrix electricity stops at 50,000 kWh a year (their email of 11 Dec 2026, "EAC for
+        // electricity is capped to 50,000 for Matrix"). The file has no consumption column, so the cap is set here;
+        // above it Utilita price by tender. Gas carries no cap.
+        if (fuel === 'electricity') r.aq_max = 50000;
         if (['unit_rate_p_kwh', 'day_rate_p_kwh'].every((k) => r[k] == null || r[k] === 0)) {
           throw new Refuse('no unit rate on the row');
         }
@@ -2709,7 +2717,7 @@
      * re-upload wrote 8,916 rows with no selling days and the wrong rate kept winning.
      * Caching headers are the first line of defence and this is the second.
      */
-    VERSION: '2026-12-15.1',
+    VERSION: '2026-12-15.2',
     parse, normHeader, readZip, headerRowIndex, csvRows, CANON_FIELDS, P_KVA_DAY_TO_MONTH,
     // exported for the test suite
     _internals: { saleType, rateStructure, tcrBand, toNum, toDate, toBool, dnoId, rate, sc,
