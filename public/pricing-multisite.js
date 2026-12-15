@@ -1,0 +1,1557 @@
+/**
+ * NHH & Gas Multisite generator (pricing desk, 15 Dec 2026).
+ *
+ * CES: "Sometimes we get asked to build something called a NHH multisite, for this we currently have to search up
+ * multiple meters one by one in UC and meticulously copy and paste into the multisite excel file. I would like you to
+ * use the exact same formatting we currently have ... select with a little tickbox the MPANs / MPRNs we would like to
+ * quote, then we select term and all that etc, and it uses the pricebooks only to generate a multisite separated by
+ * supplier and term as they are currently. With the NHH simply hide the kva row ... It may also be nice to add a little
+ * supplier logo next to the name ... We should also have a vertical search feature where we search MPAN / MPRN,
+ * select start date (this should also work with different start dates for each meter), and AQ - however, this should
+ * be autofilled anyway from our data." And: "If a supplier can price above 60% of meters, keep the supplier in. Also
+ * give us the option to select/deselect suppliers we want quoted in the first place."
+ *
+ * Two halves:
+ *
+ *   fillMultisite(templateBytes, spec)  fills CES's OWN templates (public/quote-templates/nhh-multisite.xlsx is
+ *        "HH Multi site Price sheet v3", gas-multisite.xlsx is "Price Sheet Gas Multisite v3", byte for byte as CES
+ *        sent them). The rule learned on the single-site price sheets (supplier-quotes.js) holds here: nothing that is
+ *        not being changed is re-serialised. The zip is opened, sheet1.xml / workbook.xml / sharedStrings.xml /
+ *        [Content_Types].xml / the rels / the drawing are edited AS TEXT, and every other part (styles.xml, the theme,
+ *        printer settings, customXml) is copied with its original compressed bytes. Every style number is READ from the
+ *        template's own rows: the first, middle and last site row of each term block, the header, the totals and the
+ *        Vs Current rows, the first nine (NHH) or seven (gas) supplier blocks. A term or a supplier beyond what the
+ *        template holds repeats the template's last one.
+ *
+ *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
+ *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
+ *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
+ *        (normRegs / energyCost are passed in from pricing.html, not copied).
+ *
+ * Only Zak's login sees the page (isOwner). It reads nothing a pricing login cannot already read.
+ */
+(function (root) {
+  'use strict';
+  var VERSION = '2026-12-15.1';
+  // 15 Dec 2026 (CES): "only add this to my account 'zak'". zak@portal.cesgb.com.
+  var OWNER_IDS = ['37182b3c-aff6-480a-991d-f6f2b0a6d8be'];
+  var OWNER_EMAILS = ['zak@portal.cesgb.com'];
+  var NO_PRICE = 'No price';
+
+  function isOwner(me) {
+    if (!me) return false;
+    return OWNER_IDS.indexOf(String(me.user_id || '')) >= 0
+        || OWNER_EMAILS.indexOf(String(me.email || '').trim().toLowerCase()) >= 0;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  // The zip, opened and closed without disturbing what is inside (as supplier-quotes.js does).
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  var CRC = (function () {
+    var t = new Int32Array(256);
+    for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+    return t;
+  })();
+  function crc32(buf) {
+    var c = -1;
+    for (var i = 0; i < buf.length; i++) c = (c >>> 8) ^ CRC[(c ^ buf[i]) & 0xFF];
+    return (c ^ -1) >>> 0;
+  }
+  function inflateRaw(bytes) {
+    if (typeof DecompressionStream === 'undefined') {
+      return Promise.reject(new Error('this browser cannot open the multisite template (no DecompressionStream); use Chrome, Edge or a current Firefox'));
+    }
+    var ds = new DecompressionStream('deflate-raw');
+    var w = ds.writable.getWriter(); w.write(bytes); w.close();
+    return new Response(ds.readable).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  }
+  function unzip(buf) {
+    var dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), dec = new TextDecoder();
+    var eocd = -1;
+    for (var i = buf.length - 22; i >= 0 && i > buf.length - 66000; i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+    if (eocd < 0) throw new Error('the multisite template is not a readable .xlsx');
+    var n = dv.getUint16(eocd + 10, true), at = dv.getUint32(eocd + 16, true);
+    var entries = [], byName = {};
+    for (var k = 0; k < n; k++) {
+      if (dv.getUint32(at, true) !== 0x02014b50) throw new Error('the multisite template zip index is damaged');
+      var method = dv.getUint16(at + 10, true), crc = dv.getUint32(at + 16, true);
+      var csize = dv.getUint32(at + 20, true), usize = dv.getUint32(at + 24, true);
+      var nlen = dv.getUint16(at + 28, true), elen = dv.getUint16(at + 30, true), clen = dv.getUint16(at + 32, true);
+      var lho = dv.getUint32(at + 42, true);
+      var name = dec.decode(buf.subarray(at + 46, at + 46 + nlen));
+      // The LOCAL header's extra field can differ in length from the central one: the payload is found from the local.
+      var lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true);
+      var start = lho + 30 + lnlen + lelen;
+      var e = { name: name, method: method, crc: crc, csize: csize, usize: usize, raw: buf.subarray(start, start + csize) };
+      entries.push(e); byName[name] = e;
+      at += 46 + nlen + elen + clen;
+    }
+    return { entries: entries, byName: byName };
+  }
+  function readPart(zip, name) {
+    var e = zip.byName[name];
+    if (!e) return Promise.resolve(null);
+    if (e.method === 0) return Promise.resolve(new TextDecoder().decode(e.raw));
+    return inflateRaw(e.raw).then(function (b) { return new TextDecoder().decode(b); });
+  }
+  /**
+   * Write the archive back: untouched entries keep their exact compressed bytes, CRC and method; edited text parts and
+   * new parts (the logos, a drawing the gas template never had) go in STORED. Pinned timestamp: same input, same bytes.
+   */
+  function rezip(zip, edits, drop, added) {
+    var enc = new TextEncoder(), locals = [], central = [], offset = 0, count = 0;
+    var DOS_TIME = 0, DOS_DATE = ((2026 - 1980) << 9) | (1 << 5) | 1;
+    var list = zip.entries.map(function (e) { return e; });
+    (added || []).forEach(function (a) { list.push({ name: a.name, added: a.data }); });
+    list.forEach(function (e) {
+      if (drop && drop.indexOf(e.name) >= 0) return;
+      var data, method, crc, usize;
+      if (e.added) {
+        data = typeof e.added === 'string' ? enc.encode(e.added) : e.added;
+        method = 0; crc = crc32(data); usize = data.length;
+      } else if (Object.prototype.hasOwnProperty.call(edits, e.name)) {
+        data = enc.encode(edits[e.name]); method = 0; crc = crc32(data); usize = data.length;
+      } else { data = e.raw; method = e.method; crc = e.crc; usize = e.usize; }
+      var name = enc.encode(e.name);
+      var lh = new Uint8Array(30), dv = new DataView(lh.buffer);
+      dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, 0, true);
+      dv.setUint16(8, method, true); dv.setUint16(10, DOS_TIME, true); dv.setUint16(12, DOS_DATE, true);
+      dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true); dv.setUint32(22, usize, true);
+      dv.setUint16(26, name.length, true); dv.setUint16(28, 0, true);
+      locals.push(lh, name, data);
+      var ch = new Uint8Array(46), cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0, true); cv.setUint16(10, method, true); cv.setUint16(12, DOS_TIME, true); cv.setUint16(14, DOS_DATE, true);
+      cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, usize, true);
+      cv.setUint16(28, name.length, true); cv.setUint32(42, offset, true);
+      central.push(ch, name);
+      offset += 30 + name.length + data.length; count++;
+    });
+    var cdSize = central.reduce(function (n, b) { return n + b.length; }, 0);
+    var eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, count, true); ev.setUint16(10, count, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+    var parts = locals.concat(central, [eocd]), total = 0;
+    parts.forEach(function (b) { total += b.length; });
+    var out = new Uint8Array(total), p = 0;
+    parts.forEach(function (b) { out.set(b, p); p += b.length; });
+    return out;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  // CES's two multisite templates, measured (15 Dec 2026).
+  //
+  // A term block is: title row ("12 Months"), the header row (customer name, "Current Contract", one merged supplier
+  // name per block), the column headings, the site rows, Total Cost, Vs Current, then (between blocks) one spacer row.
+  // Columns are given 1-based (A = 1).
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  var LAYOUTS = {
+    electricity: {
+      key: 'electricity', label: 'NHH', file: 'nhh-multisite.xlsx',
+      titles: [2, 12, 22],         // the 12, 24 and 36 month blocks
+      siteRows: 4,                 // rows 5-8 in the first block
+      footer: 31,                  // PLEASE NOTE and the commission paragraph
+      supStart: 16, supWidth: 6, supBlocks: 9,       // P..BQ: nine suppliers of six columns
+      // NHH has no capacity charge: CES's own Cedarmore multisite hid H (KVA), L and every supplier's capacity
+      // column (the FITs columns are hidden in the template already). "simply hide the kva row".
+      hideCols: [8, 12], hideSupOffsets: [2],
+      col: { mpan: 2, top: 3, start: 4, site: 5, day: 6, night: 7, kva: 8,
+             curSupplier: 9, curDay: 10, curNight: 11, curCap: 12, curFits: 13, curSc: 14, curTotal: 15 },
+      cust: 2, curLabel: 9, curTotValue: 14,
+      sup: { day: 0, night: 1, cap: 2, fits: 3, sc: 4, total: 5, totValue: 4, vsValue: 5 },
+    },
+    gas: {
+      key: 'gas', label: 'Gas', file: 'gas-multisite.xlsx',
+      titles: [2, 11, 20], siteRows: 3, footer: 28,
+      supStart: 10, supWidth: 3, supBlocks: 7,       // J..AD: seven suppliers of three columns
+      hideCols: [], hideSupOffsets: [],
+      col: { site: 2, mprn: 3, aq: 4, start: 5, curSupplier: 6, curUnit: 7, curSc: 8, curTotal: 9 },
+      cust: 2, curLabel: 6, curTotValue: 8,
+      sup: { unit: 0, sc: 1, total: 2, totValue: 1, vsValue: 2 },
+    },
+  };
+
+  function colName(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+  function colNum(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
+  var xesc = function (v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c];
+    }).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  };
+  /** A number as Excel stores it: no float noise (21.363000000000003), no exponent for small rates. */
+  function num(v) {
+    var x = Number(v);
+    if (!isFinite(x)) return null;
+    var s = String(Number(x.toFixed(6)));
+    return /e/i.test(s) ? x.toFixed(6) : s;
+  }
+  /** Excel's serial for a yyyy-mm-dd date (1900 system, the 1899-12-30 epoch). */
+  function serial(iso) {
+    var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return null;
+    return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000);
+  }
+
+  // ── the sheet, read into rows and cells ────────────────────────────────────────────────────
+  function splitSheet(xml) {
+    var a = xml.indexOf('<sheetData>'), b = xml.indexOf('</sheetData>');
+    if (a < 0 || b < 0) throw new Error('the multisite template has no sheetData');
+    return { head: xml.slice(0, a + 11), body: xml.slice(a + 11, b), tail: xml.slice(b) };
+  }
+  /** Every row, by number: { attrs, cells: { colNumber: { s, t, other, inner } } }. Scanned, not regex-matched. */
+  function readRows(body) {
+    var out = {}, i = 0;
+    while (i < body.length) {
+      var s = body.indexOf('<row ', i); if (s < 0) break;
+      var te = body.indexOf('>', s);
+      var selfClose = body[te - 1] === '/';
+      var end = selfClose ? te + 1 : body.indexOf('</row>', te) + 6;
+      var tag = body.slice(s, te + 1);
+      var r = Number((tag.match(/\br="(\d+)"/) || [])[1]);
+      var attrs = tag.replace(/^<row\b/, '').replace(/\/?>$/, '').replace(/\s*\br="\d+"/, '').replace(/\s*\bspans="[^"]*"/, '');
+      var cells = {};
+      if (!selfClose) {
+        var inner = body.slice(te + 1, end - 6), j = 0;
+        while (j < inner.length) {
+          var cs = inner.indexOf('<c ', j); if (cs < 0) break;
+          var ce = inner.indexOf('>', cs);
+          var ctag = inner.slice(cs, ce + 1);
+          var cself = inner[ce - 1] === '/';
+          var cend = cself ? ce + 1 : inner.indexOf('</c>', ce) + 4;
+          var ref = (ctag.match(/\br="([A-Z]+)\d+"/) || [])[1];
+          if (ref) {
+            var other = ctag.replace(/^<c\b/, '').replace(/\/?>$/, '')
+              .replace(/\s*\br="[^"]*"/, '').replace(/\s*\bs="[^"]*"/, '').replace(/\s*\bt="[^"]*"/, '');
+            cells[colNum(ref)] = { s: (ctag.match(/\bs="(\d+)"/) || [])[1] || null,
+                                   t: (ctag.match(/\bt="(\w+)"/) || [])[1] || null,
+                                   other: other.trim(), inner: cself ? '' : inner.slice(ce + 1, cend - 4) };
+          }
+          j = cend;
+        }
+      }
+      if (r) out[r] = { attrs: attrs, cells: cells };
+      i = end;
+    }
+    return out;
+  }
+  function cellOut(col, row, c) {
+    var s = c.s == null ? '' : ' s="' + c.s + '"';
+    var o = c.other ? ' ' + c.other : '';
+    if (c.kind === 'str') return '<c r="' + colName(col) + row + '"' + s + o + ' t="inlineStr"><is><t xml:space="preserve">' + xesc(c.value) + '</t></is></c>';
+    if (c.kind === 'f') return '<c r="' + colName(col) + row + '"' + s + o + '><f>' + xesc(c.value) + '</f></c>';
+    if (c.kind === 'n') return '<c r="' + colName(col) + row + '"' + s + o + '><v>' + c.value + '</v></c>';
+    if (c.kind === 'label') return '<c r="' + colName(col) + row + '"' + s + o + (c.t ? ' t="' + c.t + '"' : '') + '>' + c.inner + '</c>';
+    return '<c r="' + colName(col) + row + '"' + s + o + '/>';
+  }
+  /** A template cell as it goes into the output: a label (shared string) keeps its words, anything else only its style. */
+  function carry(tc) {
+    if (!tc) return null;
+    if (tc.t === 's' && tc.inner) return { s: tc.s, other: tc.other, kind: 'label', t: 's', inner: tc.inner };
+    return { s: tc.s, other: tc.other, kind: 'blank' };
+  }
+
+  /**
+   * Fill a CES multisite template.
+   *
+   * spec = { fuel: 'electricity'|'gas', customer, uplift (p/kWh), totalKwh,
+   *          meters: [ { mpan, top, start (yyyy-mm-dd), site, day, night  (NHH)   |  site, mpan, aq, start (gas),
+   *                      current: { supplier, day, night, sc } (NHH) | { supplier, unit, sc } (gas) } ],
+   *          terms: [ { months, suppliers: [ { name, partial, logo: { name, bytes, w, h } | null,
+   *                                             rows: [ { day, night, sc } | { unit, sc } | null, one per meter ] } ] } ] }
+   *
+   * Resolves { bytes, notes }.
+   */
+  function fillMultisite(templateBytes, spec) {
+    var L = LAYOUTS[spec.fuel === 'gas' ? 'gas' : 'electricity'];
+    var zip = unzip(templateBytes);
+    var names = ['xl/worksheets/sheet1.xml', 'xl/workbook.xml', 'xl/sharedStrings.xml', '[Content_Types].xml',
+                 'xl/_rels/workbook.xml.rels', 'xl/worksheets/_rels/sheet1.xml.rels', 'xl/drawings/drawing1.xml',
+                 'xl/drawings/_rels/drawing1.xml.rels'];
+    return Promise.all(names.map(function (n) { return readPart(zip, n); })).then(function (P) {
+      var sheet = P[0], book = P[1], strings = P[2], types = P[3], bookRels = P[4], sheetRels = P[5];
+      var drawing = P[6], drawingRels = P[7];
+      if (!sheet || !book) throw new Error('the multisite template is missing its worksheet');
+      var notes = [];
+      var S3 = splitSheet(sheet), T = readRows(S3.body);
+      var meters = spec.meters || [], terms = spec.terms || [];
+      if (!meters.length) throw new Error('there are no meters to put on the sheet');
+      if (!terms.length) throw new Error('there are no terms to put on the sheet');
+      var N = meters.length, NS = L.siteRows, NB = L.titles.length;
+      var lastTitle = L.titles[NB - 1];
+      L.titles.forEach(function (t) {
+        for (var r = t; r <= t + 4 + NS; r++) if (!T[r]) throw new Error('the multisite template does not have the expected rows (row ' + r + ' is missing)');
+      });
+
+      // ── how many supplier blocks the sheet needs: the most any term has ──────────────────────
+      var S = 0;
+      terms.forEach(function (t) { S = Math.max(S, (t.suppliers || []).length); });
+      var supCol = function (j, off) { return L.supStart + j * L.supWidth + off; };
+      var tplCol = function (j, off) { return L.supStart + Math.min(j, L.supBlocks - 1) * L.supWidth + off; };
+      var lastCol = Math.max(L.supStart - 1, supCol(S - 1, L.supWidth - 1));
+
+      // ── the merges, read per block and per role so they can be laid down again at any size ─────
+      var merges = [];
+      var mergeRe = /<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g, mm;
+      var roleOf = function (b, r) {
+        var t = L.titles[b], off = r - t;
+        if (off === 0) return 'title'; if (off === 1) return 'head'; if (off === 2) return 'cols';
+        if (off >= 3 && off < 3 + NS) return 'site';
+        if (off === 3 + NS) return 'tot'; if (off === 4 + NS) return 'vs';
+        return null;
+      };
+      var byBlock = L.titles.map(function () { return []; }), preMerges = [], footMerges = [];
+      while ((mm = mergeRe.exec(S3.tail))) {
+        var c1 = colNum(mm[1]), r1 = Number(mm[2]), c2 = colNum(mm[3]), r2 = Number(mm[4]);
+        if (r1 < L.titles[0]) { preMerges.push([c1, r1, c2, r2]); continue; }
+        if (r1 >= L.footer) { footMerges.push([c1, r1, c2, r2]); continue; }
+        var b = -1;
+        for (var k = 0; k < NB; k++) if (r1 >= L.titles[k] && r1 <= L.titles[k] + 4 + NS) b = k;
+        var role = b >= 0 ? roleOf(b, r1) : null;
+        if (!role || role === 'site') { notes.push('A merged cell in the template at ' + mm[1] + mm[2] + ' was not carried over.'); continue; }
+        if (c1 < L.supStart) byBlock[b].push({ role: role, dr: r2 - r1, left: [c1, c2] });
+        else {
+          var j0 = Math.floor((c1 - L.supStart) / L.supWidth), off0 = (c1 - L.supStart) % L.supWidth;
+          byBlock[b].push({ role: role, dr: r2 - r1, j: j0, off: off0, span: c2 - c1 });
+        }
+      }
+
+      // ── the rows ───────────────────────────────────────────────────────────────────────────
+      var out = [];          // { r, attrs, cells: { col: cellSpec } }
+      var R = 0;
+      var emit = function (tplRow, fill) {
+        R += 1;
+        var t = T[tplRow] || { attrs: '', cells: {} };
+        var row = { r: R, attrs: t.attrs, cells: {} };
+        if (fill) fill(row, t);
+        out.push(row);
+        return R;
+      };
+      // left of the supplier area: copied as labels / styles
+      var copyLeft = function (row, t) {
+        Object.keys(t.cells).forEach(function (c) { c = Number(c); if (c < L.supStart) row.cells[c] = carry(t.cells[c]); });
+      };
+      // the supplier area for `count` suppliers, each from its template block
+      var copySup = function (row, t, count) {
+        for (var j = 0; j < count; j++) for (var off = 0; off < L.supWidth; off++) {
+          var tc = t.cells[tplCol(j, off)];
+          if (tc) row.cells[supCol(j, off)] = carry(tc);
+        }
+      };
+      var setCell = function (row, col, kind, value, tplRowCells) {
+        var base = row.cells[col] || carry(tplRowCells && tplRowCells[col]) || { s: null, other: '' };
+        row.cells[col] = { s: base.s, other: base.other, kind: value == null || value === '' ? 'blank' : kind, value: value };
+      };
+      // the template's rows before the first block (row 1)
+      for (var r0 = 1; r0 < L.titles[0]; r0++) emit(r0, copyLeft);
+
+      var blocks = [];       // per output term: { title, head, s0, s1, tot, vs }
+      var firstTot = null;
+      terms.forEach(function (term, k) {
+        var b = Math.min(k, NB - 1), t0 = L.titles[b];
+        var sups = term.suppliers || [];
+        var B = { sups: sups };
+        B.title = emit(t0, function (row, t) {
+          copyLeft(row, t); copySup(row, t, sups.length);
+          setCell(row, 2, 'str', term.months + ' Months', t.cells);
+        });
+        B.head = emit(t0 + 1, function (row, t) {
+          copyLeft(row, t); copySup(row, t, sups.length);
+          setCell(row, L.cust, 'str', spec.customer || '', t.cells);
+          sups.forEach(function (s, j) {
+            // the template's sample names (gas: Ecotricity, EDF ...) never survive: every name cell is written
+            for (var off = 0; off < L.supWidth; off++) {
+              var c = supCol(j, off);
+              if (row.cells[c] && row.cells[c].kind === 'label') row.cells[c] = { s: row.cells[c].s, other: row.cells[c].other, kind: 'blank' };
+            }
+            setCell(row, supCol(j, 0), 'str', s.name);
+          });
+        });
+        B.cols = emit(t0 + 2, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length); });
+        B.s0 = R + 1;
+        meters.forEach(function (m, i) {
+          var shapeRow = N === 1 ? t0 + 2 + NS : (i === 0 ? t0 + 3 : (i === N - 1 ? t0 + 2 + NS : t0 + 4));
+          emit(shapeRow, function (row, t) {
+            // style only: the template's sample formulas and values never survive
+            Object.keys(t.cells).forEach(function (c) {
+              c = Number(c);
+              if (c < L.supStart) row.cells[c] = { s: t.cells[c].s, other: t.cells[c].other, kind: 'blank' };
+            });
+            for (var j = 0; j < sups.length; j++) for (var off = 0; off < L.supWidth; off++) {
+              var tc = t.cells[tplCol(j, off)];
+              if (tc) row.cells[supCol(j, off)] = { s: tc.s, other: tc.other, kind: 'blank' };
+            }
+            fillSiteRow(L, row, m, sups, i, supCol);
+          });
+        });
+        B.s1 = R;
+        B.tot = emit(t0 + 3 + NS, function (row, t) {
+          copyLeft(row, t); copySup(row, t, sups.length);
+          var ct = colName(L.col.curTotal);
+          setCell(row, L.curTotValue, 'f', 'SUM(' + ct + B.s0 + ':' + ct + B.s1 + ')', t.cells);
+          sups.forEach(function (s, j) {
+            var tc = colName(supCol(j, L.sup.total));
+            setCell(row, supCol(j, L.sup.totValue), 'f', 'SUM(' + tc + B.s0 + ':' + tc + B.s1 + ')');
+          });
+        });
+        if (firstTot == null) firstTot = B.tot;
+        B.vs = emit(t0 + 4 + NS, function (row, t) {
+          copyLeft(row, t); copySup(row, t, sups.length);
+          sups.forEach(function (s, j) {
+            var sum = colName(supCol(j, L.sup.totValue)) + B.tot;
+            var base = '$' + colName(L.curTotValue) + '$' + firstTot;
+            // A supplier that cannot price every meter is compared on the meters it CAN price: the current contract's
+            // cost of those meters only, so a missing site never reads as a saving.
+            if (s.partial) {
+              var tc = colName(supCol(j, L.sup.total)), cc = colName(L.col.curTotal);
+              base = 'SUMIF(' + tc + B.s0 + ':' + tc + B.s1 + ',"<>' + NO_PRICE + '",' + cc + B.s0 + ':' + cc + B.s1 + ')';
+            }
+            var f = L.key === 'gas' ? 'SUM(' + sum + '-' + base + ')' : '(' + sum + '-' + base + ')';
+            setCell(row, supCol(j, L.sup.vsValue), 'f', f);
+          });
+        });
+        if (k < terms.length - 1) {
+          // the spacer after this block: the template's own (the one after its first or second block)
+          var gap = L.titles[Math.min(b, NB - 2)] + 5 + NS;
+          if (gap < L.titles[Math.min(b, NB - 2) + 1]) emit(gap, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length); });
+        }
+        blocks.push(B);
+      });
+      // the footer: the note, the commission paragraph and everything below, as the template has them
+      var delta = (R + 1) - L.footer;
+      Object.keys(T).map(Number).filter(function (r) { return r >= L.footer; }).sort(function (a, b) { return a - b; })
+        .forEach(function (r) {
+          var t = T[r];
+          var row = { r: r + delta, attrs: t.attrs, cells: {} };
+          Object.keys(t.cells).forEach(function (c) { row.cells[c] = t.cells[c].inner ? { s: t.cells[c].s, other: t.cells[c].other, kind: 'label', t: t.cells[c].t, inner: t.cells[c].inner } : carry(t.cells[c]); });
+          out.push(row);
+          if (r + delta > R) R = r + delta;
+        });
+
+      out.forEach(function (row) { Object.keys(row.cells).forEach(function (c) { if (row.cells[c] && Number(c) > lastCol) lastCol = Number(c); }); });
+      var body = out.map(function (row) {
+        var cols = Object.keys(row.cells).map(Number).sort(function (a, b) { return a - b; });
+        var cells = cols.map(function (c) { return row.cells[c] ? cellOut(c, row.r, row.cells[c]) : ''; }).join('');
+        // A height the template stores is kept as a fixed height. Excel shows it the same either way; LibreOffice
+        // re-measured the unfixed ones after placing the logos, and each block's logo slid onto its supplier's name.
+        var attrs = (row.attrs || '').trim();
+        if (/\bht="/.test(attrs) && !/\bcustomHeight=/.test(attrs)) attrs += ' customHeight="1"';
+        return '<row r="' + row.r + '"' + (attrs ? ' ' + attrs : '') + (cells ? '>' + cells + '</row>' : '/>');
+      }).join('');
+
+      // ── merges, laid down again ───────────────────────────────────────────────────────────
+      var mref = function (c1, r1, c2, r2) { return '<mergeCell ref="' + colName(c1) + r1 + ':' + colName(c2) + r2 + '"/>'; };
+      var mOut = [];
+      preMerges.forEach(function (m) { mOut.push(mref(m[0], m[1], m[2], m[3])); });
+      blocks.forEach(function (B, k) {
+        var b = Math.min(k, NB - 1);
+        var rowOf = { title: B.title, head: B.head, cols: B.cols, tot: B.tot, vs: B.vs };
+        byBlock[b].forEach(function (m) {
+          var r = rowOf[m.role];
+          if (m.left) { mOut.push(mref(m.left[0], r, m.left[1], r + m.dr)); return; }
+          for (var j = 0; j < B.sups.length; j++) {
+            if (Math.min(j, L.supBlocks - 1) !== m.j) continue;
+            var c = supCol(j, m.off);
+            mOut.push(mref(c, r, c + m.span, r + m.dr));
+          }
+        });
+      });
+      footMerges.forEach(function (m) { mOut.push(mref(m[0], m[1] + delta, m[2], m[3] + delta)); });
+
+      // ── columns: the template's widths, the extra suppliers' from its last block, NHH's capacity hidden ──────
+      var tplCols = {};
+      var colsXml = (S3.head.match(/<cols>([\s\S]*?)<\/cols>/) || [])[1] || '';
+      colsXml.replace(/<col\b([^>]*?)\/>/g, function (_, a) {
+        var mn = Number((a.match(/\bmin="(\d+)"/) || [])[1]), mx = Number((a.match(/\bmax="(\d+)"/) || [])[1]);
+        var rest = a.replace(/\s*\bmin="\d+"/, '').replace(/\s*\bmax="\d+"/, '').trim();
+        for (var c = mn; c <= mx; c++) tplCols[c] = rest;
+        return '';
+      });
+      var outCols = {};
+      for (var c = 1; c < L.supStart; c++) if (tplCols[c] != null) outCols[c] = tplCols[c];
+      for (var j = 0; j < S; j++) for (var off = 0; off < L.supWidth; off++) {
+        var tcd = tplCols[tplCol(j, off)];
+        if (tcd != null) outCols[supCol(j, off)] = tcd;
+      }
+      var defW = Number((S3.head.match(/<sheetFormatPr[^>]*\bdefaultColWidth="([\d.]+)"/) || [])[1]) || 8.7109375;
+      var hide = function (c) {
+        var a = outCols[c];
+        if (a == null) a = 'width="' + defW + '" customWidth="1"';
+        if (!/\bhidden="1"/.test(a)) a = a.replace(/\s*\bhidden="[^"]*"/, '') + ' hidden="1"';
+        outCols[c] = a.trim();
+      };
+      L.hideCols.forEach(hide);
+      for (var j2 = 0; j2 < S; j2++) L.hideSupOffsets.forEach(function (o) { hide(supCol(j2, o)); });
+      var colsOut = Object.keys(outCols).map(Number).sort(function (a, b) { return a - b; })
+        .map(function (c) { return '<col min="' + c + '" max="' + c + '" ' + outCols[c] + '/>'; }).join('');
+
+      var head = S3.head.replace(/<cols>[\s\S]*?<\/cols>/, colsOut ? '<cols>' + colsOut + '</cols>' : '')
+        .replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:' + colName(lastCol) + R + '"/>')
+        // the templates were saved scrolled across (NHH opened at column E) with a cell selected: open at the top
+        .replace(/\s*topLeftCell="[^"]*"/, '')
+        .replace(/<selection\b[^>]*\/>/, '<selection activeCell="A1" sqref="A1"/>');
+      var tail = S3.tail.replace(/<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/, mOut.length ? '<mergeCells count="' + mOut.length + '">' + mOut.join('') + '</mergeCells>' : '');
+
+      // ── the logos ─────────────────────────────────────────────────────────────────────────
+      var edits = {}, added = [], drop = [];
+      var pics = [], media = {}, mediaN = 0;
+      var colPx = function (c) {
+        var a = outCols[c];
+        if (a && /\bhidden="1"/.test(a)) return 0;
+        var w = a ? Number((a.match(/\bwidth="([\d.]+)"/) || [])[1]) : defW;
+        if (!isFinite(w)) w = defW;
+        return Math.floor(((256 * w + Math.floor(128 / 7)) / 256) * 7);
+      };
+      blocks.forEach(function (B) {
+        B.sups.forEach(function (s, j) {
+          var lg = s.logo;
+          if (!lg || !lg.bytes || !(lg.w > 0) || !(lg.h > 0)) return;
+          if (!media[lg.name]) { mediaN += 1; media[lg.name] = { n: mediaN, bytes: lg.bytes }; }
+          var width = 0;
+          for (var off = 0; off < L.supWidth; off++) width += colPx(supCol(j, off));
+          var h = 20, w = Math.round(lg.w * h / lg.h);
+          var maxW = Math.max(24, Math.min(110, width - 16));
+          if (w > maxW) { h = Math.max(8, Math.round(h * maxW / w)); w = maxW; }
+          // centred over the block, near the top of the header cell, clear of the centred name below it
+          var x = Math.max(0, Math.round((width - w) / 2)), c0 = supCol(j, 0);
+          while (c0 < supCol(j, L.supWidth - 1) && x >= colPx(c0)) { x -= colPx(c0); c0 += 1; }
+          pics.push({ col: c0 - 1, colOff: x * 9525, row: B.head - 1, rowOff: 5 * 9525, cx: w * 9525, cy: h * 9525,
+                      media: media[lg.name].n, name: s.name });
+        });
+      });
+      var picXml = pics.map(function (p, i) {
+        return '<xdr:oneCellAnchor><xdr:from><xdr:col>' + p.col + '</xdr:col><xdr:colOff>' + p.colOff + '</xdr:colOff>'
+          + '<xdr:row>' + p.row + '</xdr:row><xdr:rowOff>' + p.rowOff + '</xdr:rowOff></xdr:from>'
+          + '<xdr:ext cx="' + p.cx + '" cy="' + p.cy + '"/>'
+          + '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="' + (5001 + i) + '" name="Supplier logo ' + (i + 1) + '" descr="' + xesc(p.name) + '"/>'
+          + '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
+          + '<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rIdMsLogo' + p.media + '"/>'
+          + '<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+          + '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + p.cx + '" cy="' + p.cy + '"/></a:xfrm>'
+          + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>';
+      }).join('');
+      var mediaRels = Object.keys(media).map(function (k) {
+        var m = media[k];
+        return '<Relationship Id="rIdMsLogo' + m.n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/ms-logo' + m.n + '.png"/>';
+      }).join('');
+      Object.keys(media).forEach(function (k) { added.push({ name: 'xl/media/ms-logo' + media[k].n + '.png', data: media[k].bytes }); });
+
+      if (drawing) {
+        // The NHH template's drawing holds 41 invisible "AutoShape" leftovers (old web-image placeholders) under the
+        // commission paragraph. They move down with it, so they never sit over a cell someone has to click.
+        var shifted = drawing.replace(/<xdr:(from|to)>([\s\S]*?)<\/xdr:\1>/g, function (whole, tag, inner) {
+          return '<xdr:' + tag + '>' + inner.replace(/<xdr:row>(\d+)<\/xdr:row>/, function (w, n) {
+            var r1 = Number(n) + 1;
+            return '<xdr:row>' + (r1 >= L.footer ? r1 + delta - 1 : r1 - 1) + '</xdr:row>';
+          }) + '</xdr:' + tag + '>';
+        });
+        if (pics.length) shifted = shifted.replace('</xdr:wsDr>', picXml + '</xdr:wsDr>');
+        edits['xl/drawings/drawing1.xml'] = shifted;
+        if (pics.length) {
+          if (drawingRels) edits['xl/drawings/_rels/drawing1.xml.rels'] = drawingRels.replace('</Relationships>', mediaRels + '</Relationships>');
+          else added.push({ name: 'xl/drawings/_rels/drawing1.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + mediaRels + '</Relationships>' });
+        }
+      } else if (pics.length) {
+        // The gas template has no drawing: one is added, with its relationship and content type.
+        added.push({ name: 'xl/drawings/drawing1.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+          + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+          + picXml + '</xdr:wsDr>' });
+        added.push({ name: 'xl/drawings/_rels/drawing1.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+          + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + mediaRels + '</Relationships>' });
+        var relXml = '<Relationship Id="rIdMsDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>';
+        if (sheetRels) edits['xl/worksheets/_rels/sheet1.xml.rels'] = sheetRels.replace('</Relationships>', relXml + '</Relationships>');
+        else added.push({ name: 'xl/worksheets/_rels/sheet1.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+          + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + relXml + '</Relationships>' });
+        // <drawing> goes after pageSetup / headerFooter and before legacyDrawing, tableParts and extLst (schema order)
+        var at = -1;
+        ['<legacyDrawing', '<legacyDrawingHF', '<drawingHF', '<picture', '<oleObjects', '<controls', '<webPublishItems', '<tableParts', '<extLst', '</worksheet>']
+          .some(function (tag) { var i = tail.indexOf(tag); if (i >= 0) { at = i; return true; } return false; });
+        tail = tail.slice(0, at) + '<drawing r:id="rIdMsDrawing"/>' + tail.slice(at);
+        if (types && types.indexOf('/xl/drawings/drawing1.xml') < 0) {
+          types = types.replace('</Types>', '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>');
+        }
+      }
+      if (pics.length && types && !/<Default Extension="png"/i.test(types)) {
+        types = types.replace(/(<Types\b[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>');
+      }
+
+      edits['xl/worksheets/sheet1.xml'] = head + body + tail;
+
+      // Every formula is written without a cached value: Excel and LibreOffice must calculate on opening.
+      var calc = book.match(/<calcPr\b[^>]*\/>/);
+      if (calc) {
+        var c2 = calc[0].indexOf('fullCalcOnLoad') >= 0 ? calc[0].replace(/fullCalcOnLoad="[^"]*"/, 'fullCalcOnLoad="1"')
+                                                        : calc[0].replace(/\/>$/, ' fullCalcOnLoad="1"/>');
+        book = book.replace(calc[0], c2);
+      } else book = book.replace('</workbook>', '<calcPr fullCalcOnLoad="1"/></workbook>');
+      edits['xl/workbook.xml'] = book;
+
+      // The commission sentence, as CES fill it by hand ("0.8p/kwh or estimated annual value of £813.70").
+      if (strings) {
+        var filled = fillCommission(strings, spec.uplift, spec.totalKwh);
+        if (!filled.done) notes.push('The commission sentence was not found in the template, so it is as CES left it.');
+        edits['xl/sharedStrings.xml'] = filled.xml;
+      }
+      if (zip.byName['xl/calcChain.xml']) {
+        drop.push('xl/calcChain.xml');
+        if (types) types = types.replace(/<Override PartName="\/xl\/calcChain\.xml"[^>]*\/>/, '');
+        if (bookRels) edits['xl/_rels/workbook.xml.rels'] = bookRels.replace(/<Relationship[^>]*calcChain\.xml"[^>]*\/>/, '');
+      }
+      if (types) edits['[Content_Types].xml'] = types;
+      return { bytes: rezip(zip, edits, drop, added), notes: notes, layout: { rows: R, lastCol: colName(lastCol), blocks: blocks } };
+    });
+  }
+
+  /** One site row: the meter's facts, the current contract, and each supplier's rates (or "No price"). */
+  function fillSiteRow(L, row, m, sups, i, supCol) {
+    var r = row.r, C = L.col;
+    var put = function (col, kind, v) {
+      var base = row.cells[col] || { s: null, other: '' };
+      row.cells[col] = { s: base.s, other: base.other, kind: v == null || v === '' ? 'blank' : kind, value: v };
+    };
+    var n = function (v) { return v == null || v === '' ? null : num(v); };
+    var cur = m.current || {};
+    if (L.key === 'gas') {
+      put(C.site, 'str', m.site || '');
+      // The MPR column is General (the MPAN column on the NHH sheet is Text): a plain number, as CES type it, so Excel
+      // shows no "number stored as text" flag. Anything with a leading zero or a letter stays text.
+      var mprn = String(m.mpan || '');
+      put(C.mprn, /^[1-9]\d{0,14}$/.test(mprn) ? 'n' : 'str', mprn);
+      put(C.aq, 'n', n(m.aq));
+      put(C.start, 'n', serial(m.start));
+      put(C.curSupplier, 'str', cur.supplier || '');
+      put(C.curUnit, 'n', n(cur.unit));
+      put(C.curSc, 'n', n(cur.sc));
+      put(C.curTotal, 'f', gasTotal(colName(C.curUnit), colName(C.curSc), r));
+      sups.forEach(function (s, j) {
+        var q = (s.rows || [])[i];
+        var tc = supCol(j, L.sup.total);
+        if (!q) { put(tc, 'str', NO_PRICE); return; }
+        put(supCol(j, L.sup.unit), 'n', n(q.unit));
+        put(supCol(j, L.sup.sc), 'n', n(q.sc));
+        put(tc, 'f', gasTotal(colName(supCol(j, L.sup.unit)), colName(supCol(j, L.sup.sc)), r));
+      });
+      return;
+    }
+    put(C.mpan, 'str', m.mpan || '');
+    put(C.top, 'str', m.top || '');
+    put(C.start, 'n', serial(m.start));
+    put(C.site, 'str', m.site || '');
+    put(C.day, 'n', n(m.day == null ? 0 : m.day));
+    put(C.night, 'n', n(m.night == null ? 0 : m.night));
+    put(C.curSupplier, 'str', cur.supplier || '');
+    put(C.curDay, 'n', n(cur.day));
+    put(C.curNight, 'n', n(cur.night));
+    put(C.curSc, 'n', n(cur.sc));
+    put(C.curTotal, 'f', nhhTotal(colName(C.curDay), colName(C.curNight), colName(C.curCap), colName(C.curFits), colName(C.curSc), r));
+    sups.forEach(function (s, j) {
+      var q = (s.rows || [])[i];
+      var tc = supCol(j, L.sup.total);
+      if (!q) { put(tc, 'str', NO_PRICE); return; }
+      put(supCol(j, L.sup.day), 'n', n(q.day));
+      put(supCol(j, L.sup.night), 'n', n(q.night));
+      put(supCol(j, L.sup.sc), 'n', n(q.sc));
+      put(tc, 'f', nhhTotal(colName(supCol(j, L.sup.day)), colName(supCol(j, L.sup.night)), colName(supCol(j, L.sup.cap)),
+                            colName(supCol(j, L.sup.fits)), colName(supCol(j, L.sup.sc)), r));
+    });
+  }
+  // CES's own row formulas, exactly as the templates carry them.
+  function nhhTotal(D, Nt, Cp, F, S, r) {
+    return '(' + D + r + '*$F' + r + ')/100+(' + Nt + r + '*$G' + r + ')/100+(' + Cp + r + '*$H' + r + '*12)/100+('
+      + S + r + '*365)/100+(' + F + r + '*$F' + r + '+' + F + r + '*$G' + r + ')/100';
+  }
+  function gasTotal(U, S, r) { return '(' + U + r + '*$D' + r + ')/100+(' + S + r + '*365)/100'; }
+
+  /** The commission placeholders in CES's disclaimer (NHH: "include p/kwh or estimated annual value of £ commission"). */
+  function fillCommission(xml, uplift, totalKwh) {
+    var u = Number(uplift) || 0;
+    var pen = String(Number(u.toFixed(4)));
+    var ann = '£' + (u * (Number(totalKwh) || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    var done = 0;
+    var out = xml
+      .replace(/include [\d.]*p\/kwh or estimated annual value of £[\d,.]* commission/g, function () { done++; return 'include ' + pen + 'p/kwh or estimated annual value of ' + ann + ' commission'; })
+      .replace(/include [\d.]*p\/kwh commission or estimated annual value of £[\d,.]* for/g, function () { done++; return 'include ' + pen + 'p/kwh commission or estimated annual value of ' + ann + ' for'; });
+    return { xml: out, done: done };
+  }
+
+  /** A PNG's own width and height, from its IHDR (no image decoding, so it runs in the tests too). */
+  function pngSize(bytes) {
+    if (!bytes || bytes.length < 24) return null;
+    var sig = [137, 80, 78, 71, 13, 10, 26, 10];
+    for (var i = 0; i < 8; i++) if (bytes[i] !== sig[i]) return null;
+    var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return { w: dv.getUint32(16), h: dv.getUint32(20) };
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  // Pricing, the desk's way. normRegs / energyCost / supplierKeyOf come from pricing.html (passed in), so a meter costs
+  // here exactly what it costs on Price a meter.
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  var REGS = { single: ['total'], day_night: ['day', 'night'], eve_weekend: ['day', 'ew'], day_night_ew: ['day', 'night', 'ew'], off_peak: ['night'] };
+  // The meter types the sheet can carry: it has a Day and a Night column and nothing else.
+  var SHEET_TYPES = { single: 'Standard', day_night: 'Economy 7', off_peak: 'Off peak' };
+  var TYPE_WORDS = { single: 'Standard', day_night: 'Economy 7', eve_weekend: 'Evening / weekend',
+                     day_night_ew: 'Evening / weekend / night', off_peak: 'Off peak' };
+
+  /** The kWh object energyCost reads, from a basket entry. */
+  function kwhOf(e) {
+    var regs = e.fuel === 'gas' ? ['total'] : (REGS[e.rs] || ['total']);
+    var k = { regs: regs, day: 0, night: 0, ew: 0, total: 0 };
+    var v = function (x) { var n = Number(String(x == null ? '' : x).replace(/[^0-9.]/g, '')); return isFinite(n) ? n : 0; };
+    if (regs.length === 1 && regs[0] === 'total') k.total = v(e.kwh.total);
+    else {
+      if (regs.indexOf('day') >= 0) k.day = v(e.kwh.day);
+      if (regs.indexOf('night') >= 0) k.night = v(e.kwh.night);
+      k.total = k.day + k.night + k.ew;
+    }
+    return k;
+  }
+  /** What the sheet's Day EAC and Night EAC columns hold for this consumption (gas: the AQ is the "day"). */
+  function sheetKwh(k) {
+    if (k.regs.length === 1 && k.regs[0] === 'total') return { day: k.total, night: 0 };
+    if (k.regs.length === 1 && k.regs[0] === 'night') return { day: 0, night: k.night || k.total };
+    return { day: k.day, night: k.night };
+  }
+  /**
+   * The rates for the sheet's Day and Night columns, so that CES's row formula (Day rate x Day EAC + Night rate x
+   * Night EAC) comes to exactly what energyCost charged. Same branches, in the same order, as energyCost.
+   * null when the sheet cannot carry it (a three-register price).
+   */
+  function sheetRates(normRegs, rates, k, rs) {
+    var x = normRegs(rates, rs), u = x.u, d = x.d, nt = x.nt, ew = x.ew;
+    var multi = k.regs.length > 1, sk = sheetKwh(k);
+    var both = function (v) { return { day: sk.day ? v : null, night: sk.night ? v : null }; };
+    if (u != null) return both(u);
+    if (d != null && nt != null) {
+      if (!multi) return both(d);
+      if (k.regs.indexOf('ew') >= 0) return null;
+      return { day: d, night: nt };
+    }
+    if (d != null && ew != null && nt == null) {
+      if (!multi) return both(d);
+      if (k.ew) return null;
+      return both(d);
+    }
+    var oneIsWhole = rs == null || rs === 'single' || rs === 'any';
+    var single = d != null ? d : (nt != null ? nt : null);
+    if (single != null && oneIsWhole) return both(single);
+    if (nt != null && d == null && k.regs.length === 1 && k.regs[0] === 'night') return { day: null, night: nt };
+    return null;
+  }
+  /** £ a year of energy the sheet's own formula will show for these column rates. */
+  function sheetEnergy(cols, k) {
+    var sk = sheetKwh(k);
+    return ((cols.day || 0) * sk.day + (cols.night || 0) * sk.night) / 100;
+  }
+
+  /**
+   * One meter's answer from pricing_match_rates, as Price a meter reads it: the sale-type gate (the supplier the meter is
+   * with at the start date quotes a renewal, everyone else an acquisition), the uplift on every register that exists
+   * (none on a commission-ladder row, which already carries it), each register at its own rate, then the cheapest row
+   * per supplier per term. Returns { best: { 'supplier|term': quote }, k }.
+   */
+  function priceEntry(e, raw, ctx) {
+    var inc = ctx.supplierKeyOf(e.incumbent);
+    var k = kwhOf(e), best = {}, misfit = 0;
+    (raw || []).forEach(function (r) {
+      if (!(r.sale_type === 'any' || r.sale_type === (r.supplier_key === inc ? 'renewal' : 'acquisition'))) return;
+      var add = r.uplift_included ? 0 : ctx.uplift;
+      var up = function (v) { return v == null ? null : Number(v) + add; };
+      var rates = { u: up(r.unit_rate_p_kwh), d: up(r.day_rate_p_kwh), nt: up(r.night_rate_p_kwh), ew: up(r.eve_weekend_p_kwh) };
+      var x = ctx.normRegs(rates, r.rate_structure);
+      var en = ctx.energyCost(x, k, r.rate_structure);
+      if (!en) return;
+      var sc = Number(r.standing_charge_p_day) || 0;
+      var cols = sheetRates(ctx.normRegs, x, k, r.rate_structure);
+      // The sheet must show what the desk charged. A price whose columns would not add up is left out, and counted.
+      if (!cols || Math.abs(sheetEnergy(cols, k) - en.energy) > 0.005) { misfit++; return; }
+      var annual = en.energy + sc * 365 / 100;
+      var key = r.supplier_key + '|' + r.term_months;
+      if (!best[key] || annual < best[key].annual) {
+        best[key] = { supplier_key: r.supplier_key, term: Number(r.term_months), annual: annual, cols: cols, sc: sc,
+                      product: r.product_display || r.product_name || '', stale: !!r.stale, basis: en.basis, sale: r.sale_type };
+      }
+    });
+    return { best: best, k: k, misfit: misfit };
+  }
+  /** The current contract's sheet columns and annual cost, measured the desk's way (contractAnnual: energyCost, rs null). */
+  function currentOf(e, ctx) {
+    var c = e.current || {};
+    var k = kwhOf(e);
+    var n = function (v) { if (v == null || String(v).trim() === '') return null; var x = Number(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
+    var rates = { u: n(c.u), d: n(c.d), nt: n(c.nt), ew: null };
+    var sc = n(c.sc);
+    if (rates.u == null && rates.d == null && rates.nt == null && sc == null) return { cols: null, sc: null, annual: null, known: false };
+    var en = ctx.energyCost(rates, k, null);
+    var cols = en ? sheetRates(ctx.normRegs, rates, k, null) : null;
+    if (cols && Math.abs(sheetEnergy(cols, k) - en.energy) > 0.005) cols = null;
+    var annual = en ? en.energy + (sc || 0) * 365 / 100 : null;
+    return { cols: cols, sc: sc, annual: isFinite(annual) ? annual : null, known: !!en };
+  }
+
+  /**
+   * Put a fuel's priced meters together, term by term: every supplier the person left ticked, the meters each one
+   * prices, and (CES, 15 Dec 2026) only the suppliers that price MORE than `threshold` per cent of the meters. A full
+   * supplier sorts above a partial one; within each, cheapest first.
+   */
+  function assemble(entries, terms, opt) {
+    var N = entries.length, out = [];
+    terms.forEach(function (t) {
+      var keys = {};
+      entries.forEach(function (e) {
+        Object.keys(e.result.best).forEach(function (bk) { var q = e.result.best[bk]; if (q.term === t) keys[q.supplier_key] = 1; });
+      });
+      var sups = Object.keys(keys).map(function (key) {
+        var rows = entries.map(function (e) { return e.result.best[key + '|' + t] || null; });
+        var covered = rows.filter(Boolean).length;
+        var total = 0, curSame = 0, curKnown = true, products = {};
+        rows.forEach(function (q, i) {
+          if (!q) return;
+          total += q.annual;
+          products[q.product || '—'] = (products[q.product || '—'] || 0) + 1;
+          var c = entries[i].cur;
+          if (c && c.annual != null) curSame += c.annual; else curKnown = false;
+        });
+        var pct = N ? covered / N * 100 : 0;
+        var state = opt.off && opt.off[key] ? 'off' : (pct > opt.threshold ? 'in' : 'low');
+        return { key: key, rows: rows, covered: covered, pct: pct, total: total, vsCurrent: curKnown ? total - curSame : null,
+                 partial: covered < N, state: state, products: products,
+                 stale: rows.some(function (q) { return q && q.stale; }),
+                 missing: entries.filter(function (e, i) { return !rows[i]; }).map(function (e) { return e.mpan; }) };
+      });
+      var inc = sups.filter(function (s) { return s.state === 'in'; }).sort(function (a, b) {
+        if (a.partial !== b.partial) return a.partial ? 1 : -1;
+        if (a.partial && a.covered !== b.covered) return b.covered - a.covered;
+        return a.total - b.total;
+      });
+      var left = sups.filter(function (s) { return s.state !== 'in'; }).sort(function (a, b) { return b.covered - a.covered || a.total - b.total; });
+      out.push({ months: t, included: inc, left: left });
+    });
+    return out;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  // The page
+  // ═════════════════════════════════════════════════════════════════════════════════════════
+  var CSS = [
+    '.ms-root .ms-h3{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-2);margin:0 0 10px}',
+    '.ms-root .ms-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
+    '.ms-root .ms-bar input[type=text],.ms-root .ms-bar input[type=search]{flex:1;min-width:240px}',
+    '.ms-root .ms-bar .act{white-space:nowrap}',
+    '.ms-root .ms-chk,.ms-root .ms-opt{display:inline-flex;align-items:center;gap:7px;text-transform:none;letter-spacing:0;',
+    '  font-size:12.5px;font-weight:500;color:var(--text);margin:0;cursor:pointer}',
+    '.ms-root input[type=checkbox]{width:16px;height:16px;flex:none;padding:0;margin:0;accent-color:var(--cyan);cursor:pointer}',
+    '.ms-root td input:not([type=checkbox]),.ms-root td select{height:30px;padding:4px 7px;font-size:12.5px}',
+    '.ms-root td input.ms-n{width:84px;text-align:right;font-family:"JetBrains Mono",monospace}',
+    '.ms-root td input.ms-r{width:70px;text-align:right;font-family:"JetBrains Mono",monospace}',
+    '.ms-root td input.ms-d{width:138px}',
+    '.ms-root td input.ms-s{width:130px}',
+    '.ms-root td select{width:118px}',
+    '.ms-root .ms-stack{display:flex;flex-direction:column;gap:4px}',
+    '.ms-root .ms-stack span{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;width:40px;flex:none}',
+    '.ms-root .ms-inl{display:flex;gap:5px;align-items:center;flex-wrap:nowrap}',
+    '.ms-root .ms-small{font-size:11.5px;color:var(--muted);line-height:1.45}',
+    '.ms-root .ms-site{min-width:210px;max-width:300px;line-height:1.4}',
+    '.ms-root .ms-site b{font-weight:600}',
+    '.ms-root tr.ms-off td{opacity:.5}',
+    '.ms-root tr.ms-blocked td{background:var(--fail-bg)}',
+    '.ms-root .ms-flags{display:flex;flex-wrap:wrap;gap:4px;max-width:240px}',
+    '.ms-root .ms-flags .pill{white-space:normal;text-align:left;line-height:1.35}',
+    '.ms-root .ms-blocktext{color:var(--fail);font-size:12.5px;font-weight:600;line-height:1.45;padding-top:3px}',
+    '.ms-root .ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:14px}',
+    '.ms-root .ms-grid label{margin-bottom:6px}',
+    '.ms-root .ms-terms{display:flex;flex-wrap:wrap;gap:6px}',
+    '.ms-root .ms-terms .ms-chk{border:1px solid var(--line-2);border-radius:999px;padding:6px 11px;background:var(--panel-2)}',
+    '.ms-root .ms-sups{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px}',
+    '.ms-root .ms-sups .ms-chk{border:1px solid var(--line-2);border-radius:8px;padding:6px 10px;background:#fff}',
+    '.ms-root .ms-sups img,.ms-root .ms-res img{height:16px;max-width:70px;object-fit:contain;vertical-align:middle}',
+    '.ms-root .ms-fuel{margin-top:6px}',
+    '.ms-root .ms-fuel + .ms-fuel{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}',
+    '.ms-root .ms-res table{margin:6px 0 14px}',
+    '.ms-root .ms-res td.ms-sup{white-space:nowrap}',
+    '.ms-root .ms-res tr.ms-left td{color:var(--muted)}',
+    '.ms-root .ms-cust-add{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}',
+    '.ms-root details summary{cursor:pointer;font-size:12.5px;color:var(--cyan);margin:10px 0 6px}',
+    '.ms-root textarea{min-height:76px;font-family:"JetBrains Mono",monospace;font-size:12px}',
+    '.ms-root .ms-sep{height:1px;background:var(--line);margin:14px 0}',
+    '.ms-root .ms-dl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 12px}',
+  ].join('\n');
+
+  function mount(host, deps) {
+    var D = deps, esc = D.esc;
+    if (!document.getElementById('ms-style')) {
+      var st = document.createElement('style'); st.id = 'ms-style'; st.textContent = CSS; document.head.appendChild(st);
+    }
+    var S = { basket: [], found: [], foundCust: [], terms: [12, 24, 36], uplift: '0.00', threshold: 60, e7Day: 75,
+              customer: '', customerAuto: true, off: {}, live: null, run: null, busy: false, seq: 0 };
+    var $ = function (id) { return host.querySelector('#' + id); };
+    var ALL_TERMS = [12, 18, 24, 30, 36, 48, 60];
+    var londonToday = function () {
+      try { return new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' }); } catch (_) { return new Date().toISOString().slice(0, 10); }
+    };
+    var addDays = function (iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    var money = function (v) { return v == null || !isFinite(v) ? '—' : '£' + Math.round(v).toLocaleString('en-GB'); };
+    var signed = function (v) { return v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + '£' + Math.abs(Math.round(v)).toLocaleString('en-GB'); };
+    var supName = function (k) { return D.supplierName(k); };
+    var logoImg = function (k) { var f = D.logoFileFor(k); return f ? '<img src="/supplier-logos/' + esc(f) + '" alt="" loading="lazy" onerror="this.remove()">' : ''; };
+    var canonSupplier = function (name) {
+      var k = name ? D.supplierKeyOf(name) : null;
+      return k ? supName(k) : String(name || '').trim();
+    };
+    var chunk = function (arr, n) { var o = []; for (var i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
+
+    host.classList.add('ms-root');
+    host.innerHTML = ''
+      + '<div class="card"><h2>NHH &amp; Gas Multisite generator</h2>'
+      + '<div class="sub keep">Tick the meters, check each one\'s start date and consumption, then build CES\'s own multisite sheet '
+      + '(HH Multi site v3 for NHH electricity, Gas Multisite v3 for gas) from the live pricebooks, separated by supplier and term. '
+      + 'Every meter is priced the way Price a meter prices it. One workbook per fuel. Only your login sees this page.</div></div>'
+      + '<div class="card"><div class="ms-h3">1. Find meters</div>'
+      + '<div class="ms-bar"><input id="msQ" type="search" placeholder="MPAN / MPRN, customer, site or postcode" autocomplete="off">'
+      + '<button id="msGo" class="act">Search</button></div>'
+      + '<details id="msPasteWrap"><summary>Paste a list of MPANs / MPRNs</summary>'
+      + '<textarea id="msPaste" placeholder="One per line, or separated by commas or spaces. A full 21-digit MPAN is read by its last 13 digits."></textarea>'
+      + '<div class="ms-bar" style="margin-top:8px"><button id="msPasteGo" class="act ghost sm">Add these</button><span id="msPasteMsg" class="ms-small"></span></div></details>'
+      + '<div id="msFound"></div></div>'
+      + '<div class="card"><div class="ms-bar" style="justify-content:space-between;margin-bottom:10px">'
+      + '<div class="ms-h3" style="margin:0">2. Meters in this multisite <span id="msCount"></span></div>'
+      + '<div class="ms-bar"><span class="ms-small">Start date for every meter</span><input id="msAllStart" type="date" style="width:150px">'
+      + '<button id="msAllStartGo" class="act ghost sm">Apply</button><button id="msClear" class="act ghost sm">Clear the list</button></div></div>'
+      + '<div id="msBasket"></div></div>'
+      + '<div class="card"><div class="ms-h3">3. Quote</div>'
+      + '<div class="ms-grid">'
+      + '<div><label for="msCust">Customer name (on the sheet)</label><input id="msCust" type="text"></div>'
+      + '<div><label for="msUplift">Uplift (p/kWh)</label><input id="msUplift" type="text" class="mono" value="0.00"></div>'
+      + '<div><label for="msThr">Keep a supplier pricing more than (%)</label><input id="msThr" type="text" class="mono" value="60"></div>'
+      + '<div><label for="msE7">Economy 7 day share when none is held (%)</label><input id="msE7" type="text" class="mono" value="75"></div>'
+      + '</div>'
+      + '<label>Terms</label><div id="msTerms" class="ms-terms"></div>'
+      + '<div class="ms-sep"></div><label>Suppliers to quote</label><div id="msSups" class="ms-small">Loading the live pricebooks…</div>'
+      + '<div class="ms-sep"></div><div class="ms-bar"><button id="msPrice" class="act">Price the meters</button><span id="msProg" class="ms-small"></span></div></div>'
+      + '<div class="card hide" id="msResCard"><div class="ms-h3">4. Results</div><div id="msResults" class="ms-res"></div></div>';
+
+    // ── inputs that change what the server is asked ─────────────────────────────────────────
+    var markStale = function () {
+      if (S.run && !S.run.stale) { S.run.stale = true; paintResults(); }
+    };
+    $('msTerms').innerHTML = ALL_TERMS.map(function (t) {
+      return '<label class="ms-chk"><input type="checkbox" data-term="' + t + '"' + (S.terms.indexOf(t) >= 0 ? ' checked' : '') + '> ' + t + ' months</label>';
+    }).join('');
+    $('msTerms').addEventListener('change', function (ev) {
+      var t = Number(ev.target.dataset.term); if (!t) return;
+      S.terms = ev.target.checked ? S.terms.concat([t]).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; })
+                                  : S.terms.filter(function (v) { return v !== t; });
+      markStale();
+    });
+    $('msUplift').addEventListener('input', function () { S.uplift = this.value; markStale(); });
+    $('msThr').addEventListener('input', function () {
+      var v = Number(String(this.value).replace(',', '.'));
+      if (isFinite(v) && v >= 0 && v < 100) { S.threshold = v; this.classList.remove('bad-num'); paintResults(); } else this.classList.add('bad-num');
+    });
+    $('msE7').addEventListener('input', function () {
+      var v = Number(String(this.value).replace(',', '.'));
+      if (!(isFinite(v) && v > 0 && v < 100)) { this.classList.add('bad-num'); return; }
+      S.e7Day = v; this.classList.remove('bad-num');
+      // the meters split by the old share (not one held on the meter, not one typed in) take the new one
+      var moved = S.basket.filter(function (e) { return e.ready && !e.blocked && /^assumed /.test(e.kwhNote || ''); });
+      moved.forEach(function (e) { setKwh(e, kwhOf(e).total, null); });
+      if (moved.length) { paintBasket(); markStale(); }
+    });
+    $('msCust').addEventListener('input', function () { S.customer = this.value; S.customerAuto = false; });
+
+    // ── which suppliers have a live book, per fuel ──────────────────────────────────────────
+    var loadLive = function () {
+      return D.q(D.sb.from('pricebook_uploads').select('supplier_key,fuel').eq('status', 'live').is('paused_at', null).limit(1000), 'live pricebooks')
+        .then(function (rows) {
+          var live = { electricity: {}, gas: {} };
+          // EDF's and E.ON Next's books are filed as fuel 'both' (one upload, both fuels).
+          (rows || []).forEach(function (r) {
+            (r.fuel === 'both' ? ['electricity', 'gas'] : [r.fuel]).forEach(function (f) { if (live[f]) live[f][r.supplier_key] = 1; });
+          });
+          S.live = { electricity: Object.keys(live.electricity), gas: Object.keys(live.gas) };
+          paintSups();
+        }).catch(function (e) { $('msSups').innerHTML = '<div class="note bad">' + esc(e.message) + '</div>'; });
+    };
+    var paintSups = function () {
+      if (!S.live) return;
+      var fuels = ['electricity', 'gas'];
+      $('msSups').innerHTML = fuels.map(function (f) {
+        var keys = S.live[f].slice().sort(function (a, b) { return supName(a).localeCompare(supName(b)); });
+        if (!keys.length) return '';
+        return '<div class="ms-fuelsups"><div class="ms-small" style="margin-top:6px"><b>' + (f === 'gas' ? 'Gas' : 'NHH electricity')
+          + '</b> &middot; <a href="#" data-all="' + f + '">all</a> &middot; <a href="#" data-none="' + f + '">none</a></div><div class="ms-sups">'
+          + keys.map(function (k) {
+              return '<label class="ms-chk"><input type="checkbox" data-sup="' + esc(f + '|' + k) + '"' + (S.off[f + '|' + k] ? '' : ' checked') + '> '
+                + logoImg(k) + ' ' + esc(supName(k)) + '</label>';
+            }).join('') + '</div></div>';
+      }).join('');
+    };
+    $('msSups').addEventListener('change', function (ev) {
+      var k = ev.target.dataset.sup; if (!k) return;
+      if (ev.target.checked) delete S.off[k]; else S.off[k] = 1;
+      paintResults();
+    });
+    $('msSups').addEventListener('click', function (ev) {
+      var a = ev.target.closest('a[data-all],a[data-none]'); if (!a) return;
+      ev.preventDefault();
+      var f = a.dataset.all || a.dataset.none, on = !!a.dataset.all;
+      (S.live[f] || []).forEach(function (k) { if (on) delete S.off[f + '|' + k]; else S.off[f + '|' + k] = 1; });
+      paintSups(); paintResults();
+    });
+
+    // ── finding meters ─────────────────────────────────────────────────────────────────────
+    var inBasket = function (fuel, mpan) { return S.basket.some(function (e) { return e.fuel === fuel && e.mpan === mpan; }); };
+    var search = function () {
+      var term = ($('msQ').value || '').trim();
+      var out = $('msFound');
+      if (term.length < 3) { out.innerHTML = '<div class="note warn" style="margin-top:10px">Three characters or more.</div>'; return; }
+      out.innerHTML = '<div class="ms-small" style="margin-top:10px">Searching…</div>';
+      var mine = ++S.seq;
+      D.meterSearchRows(term).then(function (res) {
+        var port = (res.rows || []).filter(function (m) { return m.utility === 'electricity' || m.utility === 'gas'; });
+        return D.crmSearchRows(res.like).catch(function () { return []; }).then(function (uc) {
+          if (mine !== S.seq) return;
+          var have = {};
+          port.forEach(function (m) { have[m.utility + '|' + m.mpan] = 1; });
+          var ucOnly = (uc || []).filter(function (u) { return (u.fuel === 'electricity' || u.fuel === 'gas') && u.mpan && !have[u.fuel + '|' + u.mpan]; });
+          S.found = port.map(function (m) { return { src: 'portfolio', row: m }; })
+            .concat(ucOnly.map(function (u) { return { src: 'uc', row: u }; }));
+          var custs = {};
+          port.forEach(function (m) { if (m.customer_id) custs[m.customer_id] = 1; });
+          S.foundCust = Object.keys(custs).slice(0, 6);
+          paintFound();
+        });
+      }).catch(function (e) { if (mine === S.seq) out.innerHTML = '<div class="note bad" style="margin-top:10px">' + esc(e.message) + '</div>'; });
+    };
+    var foundFacts = function (f) {
+      var m = f.row;
+      if (f.src === 'portfolio') return { fuel: m.utility, mpan: m.mpan, cust: D.custName(m), site: m.site_name || m.site_address || '',
+                                          aq: m.est_annual_consumption, supplier: m.supplier, type: m.supply_type };
+      return { fuel: m.fuel, mpan: m.mpan, cust: m.customer_name || '', site: [m.site_name, m.address_1, m.postcode].filter(Boolean).join(', '),
+               aq: m.aq, supplier: m.cur_supplier || m.next_supplier || m.last_supplier, type: m.supply_type };
+    };
+    var paintFound = function () {
+      var out = $('msFound');
+      if (!S.found.length) { out.innerHTML = '<div class="note" style="margin-top:10px">Nothing in a broker portfolio or the UtilityClick data matched.</div>'; return; }
+      var custBtns = S.foundCust.length ? '<div class="ms-cust-add">' + S.foundCust.map(function (id) {
+        return '<button class="act ghost sm" data-cust="' + esc(id) + '">Add every meter of ' + esc(D.custName({ customer_id: id })) + '</button>';
+      }).join('') + '</div>' : '';
+      out.innerHTML = custBtns + '<div class="scroll" style="margin-top:8px"><table><thead><tr>'
+        + '<th><input type="checkbox" id="msFoundAll" aria-label="Tick every meter found"></th><th>MPAN / MPRN</th><th>Fuel</th><th>Customer</th><th>Site</th>'
+        + '<th class="num">EAC / AQ</th><th>Supplier</th><th></th></tr></thead><tbody>'
+        + S.found.map(function (f, i) {
+            var x = foundFacts(f), have = inBasket(x.fuel, x.mpan);
+            return '<tr><td><input type="checkbox" data-found="' + i + '"' + (have ? ' disabled checked' : '') + ' aria-label="Tick ' + esc(x.mpan) + '"></td>'
+              + '<td class="mono">' + esc(x.mpan) + '</td><td>' + (x.fuel === 'gas' ? 'Gas' : 'Electricity') + (x.type ? ' <span class="ms-small">' + esc(x.type) + '</span>' : '') + '</td>'
+              + '<td>' + esc(x.cust) + '</td><td class="ms-site">' + esc(x.site) + '</td>'
+              + '<td class="num">' + (Number(x.aq) > 0 ? Math.round(Number(x.aq)).toLocaleString('en-GB') : '—') + '</td>'
+              + '<td>' + esc(x.supplier || '—') + '</td>'
+              + '<td>' + (f.src === 'uc' ? '<span class="pill p-mute" title="In the UtilityClick data, not in a broker portfolio">UC only</span>' : '')
+              + (have ? ' <span class="pill p-ok">added</span>' : '') + '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+        + '<div class="ms-bar" style="margin-top:10px"><button id="msAddTicked" class="act sm">Add the ticked meters</button><span id="msAddMsg" class="ms-small"></span></div>';
+    };
+    $('msGo').addEventListener('click', search);
+    $('msQ').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); search(); } });
+    $('msFound').addEventListener('change', function (ev) {
+      if (ev.target.id !== 'msFoundAll') return;
+      host.querySelectorAll('#msFound input[data-found]:not(:disabled)').forEach(function (c) { c.checked = ev.target.checked; });
+    });
+    $('msFound').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      if (b.id === 'msAddTicked') {
+        var picks = [].slice.call(host.querySelectorAll('#msFound input[data-found]:checked:not(:disabled)')).map(function (c) { return S.found[Number(c.dataset.found)]; });
+        if (!picks.length) { $('msAddMsg').textContent = 'Tick at least one meter.'; return; }
+        addMeters(picks);
+      }
+      if (b.dataset.cust) {
+        b.disabled = true;
+        D.presetMeterRows({ customer_id: b.dataset.cust }).then(function (rows) {
+          addMeters((rows || []).filter(function (m) { return m.utility === 'electricity' || m.utility === 'gas'; }).map(function (m) { return { src: 'portfolio', row: m }; }));
+        }).catch(function (e) { $('msFound').insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.message) + '</div>'); })
+          .then(function () { b.disabled = false; });
+      }
+    });
+    $('msPasteGo').addEventListener('click', function () {
+      var ids = [];
+      String($('msPaste').value || '').split(/[^0-9]+/).forEach(function (t) {
+        if (t.length === 21) t = t.slice(-13);
+        if (t.length >= 6 && t.length <= 13 && ids.indexOf(t) < 0) ids.push(t);
+      });
+      var msg = $('msPasteMsg');
+      if (!ids.length) { msg.textContent = 'No MPANs or MPRNs in that.'; return; }
+      msg.textContent = 'Looking up ' + ids.length + '…';
+      var port = [], uc = [];
+      var reads = chunk(ids, 60).map(function (part) {
+        return Promise.all([
+          D.q(D.sb.from('meters').select(D.meterCols).in('mpan', part).in('utility', ['electricity', 'gas']).limit(500), 'meters'),
+          D.crmSearchByMpans(part).catch(function () { return []; }),
+        ]).then(function (r) { port = port.concat(r[0] || []); uc = uc.concat(r[1] || []); });
+      });
+      Promise.all(reads).then(function () {
+        return D.loadCustNames(port.map(function (m) { return m.customer_id; }));
+      }).then(function () {
+        var have = {}, picks = [];
+        port.forEach(function (m) { have[m.mpan] = 1; picks.push({ src: 'portfolio', row: m }); });
+        var ucSeen = {};
+        uc.forEach(function (u) { if (!have[u.mpan] && !ucSeen[u.mpan] && (u.fuel === 'electricity' || u.fuel === 'gas')) { ucSeen[u.mpan] = 1; picks.push({ src: 'uc', row: u }); } });
+        var missing = ids.filter(function (id) { return !have[id] && !ucSeen[id]; });
+        msg.textContent = (picks.length ? picks.length + ' found.' : '') + (missing.length ? ' Not found anywhere: ' + missing.join(', ') + '.' : '');
+        if (picks.length) addMeters(picks);
+      }).catch(function (e) { msg.textContent = e.message; });
+    });
+
+    // ── the basket: one row per meter, its facts read once and editable ──────────────────────
+    var addMeters = function (picks) {
+      var fresh = [];
+      picks.forEach(function (f) {
+        var x = foundFacts(f);
+        if (inBasket(x.fuel, x.mpan) || fresh.some(function (e) { return e.fuel === x.fuel && e.mpan === x.mpan; })) return;
+        fresh.push(newEntry(f));
+      });
+      if (!fresh.length) { paintBasket(); return; }
+      S.basket = S.basket.concat(fresh);
+      paintBasket();
+      paintFound();
+      enrich(fresh).then(function () {
+        if (S.customerAuto) {
+          var first = S.basket[0];
+          S.customer = first ? first.customerName : '';
+          $('msCust').value = S.customer;
+        }
+        paintBasket();
+      });
+      markStale();
+    };
+    /**
+     * The site as CES write it on a multisite ("Cedarmore Court, 2 Church Lane, Chislehurst, Kent, BR7 5PE"): the
+     * building from the site name ("Cedarmore Court - 2 Church Lane"), then the address. A site name that is only the
+     * customer's own name ("Minds Ltd - 72 High Road") adds nothing and is left off.
+     */
+    var siteText = function (name, address, postcode, customer) {
+      var addr = String(address || '').trim(), nm = String(name || '').trim(), parts = [];
+      var dash = nm.split(/\s+-\s+/);
+      if (dash.length > 1 && addr) {
+        var b = dash[0].trim(), bl = b.toLowerCase(), c = String(customer || '').trim().toLowerCase();
+        var same = c && (c === bl || c.indexOf(bl) === 0 || bl.indexOf(c) === 0);
+        if (b && !same && addr.toLowerCase().indexOf(bl) < 0) parts.push(b);
+      }
+      parts.push(addr || nm);
+      var pc = String(postcode || '').replace(/\s/g, '').toUpperCase();
+      if (pc && parts.join(' ').replace(/\s/g, '').toUpperCase().indexOf(pc) < 0) parts.push(String(postcode).trim());
+      return parts.filter(Boolean).join(', ');
+    };
+    var newEntry = function (f) {
+      var m = f.row, port = f.src === 'portfolio';
+      var cust = port ? (D.tradingName(D.custName(m)) || '') : D.tradingName(m.customer_name || '');
+      return { id: 'm' + (++S.seq), src: f.src, include: true, fuel: port ? m.utility : m.fuel, mpan: String(m.mpan),
+               meter: port ? m : null, crm: port ? null : m, ready: false, flags: [], blocked: null, customerName: cust,
+               site: port ? siteText(m.site_name, m.site_address, m.postcode, cust) : siteText(m.site_name, m.address_1, m.postcode, cust),
+               postcode: m.postcode, rs: null, kwh: {}, start: '', startWhy: '', incumbent: '', current: {}, top: '' };
+    };
+    /** Everything the desk reads for a meter before pricing it, for a batch of meters at once. */
+    var enrich = function (entries) {
+      var mpans = entries.map(function (e) { return e.mpan; });
+      var uc = {}, mc = {}, bands = {};
+      var reads = chunk(mpans, 40).map(function (part) {
+        return Promise.all([
+          D.q(D.sb.from('crm_meters_v').select('mpan,registers,profile_class,pc_source,supplied_until,cur_supplier,cur_end,next_supplier,next_start,next_end,last_supplier,last_end,contract_state')
+                .in('mpan', part).limit(1000), 'UtilityClick contracts').catch(function () { return []; }),
+          D.q(D.sb.from('meter_contracts').select('mpan,supplier,product,contract_start,contract_end,uc_deal_status,unit_rate,day_rate,night_rate,eveweekend_rate,standing_charge')
+                .in('mpan', part).order('contract_end', { ascending: false }).limit(1000), 'contracts').catch(function () { return []; }),
+        ]).then(function (r) {
+          (r[0] || []).forEach(function (x) { (uc[x.mpan] = uc[x.mpan] || []).push(x); });
+          (r[1] || []).forEach(function (x) { (mc[x.mpan] = mc[x.mpan] || []).push(x); });
+        });
+      });
+      // A UtilityClick-only electricity meter's TCR band from its LLFC, as Price a meter does (ref_llfc_band).
+      var bandReads = entries.filter(function (e) { return e.crm && e.fuel === 'electricity' && e.crm.llfc; }).map(function (e) {
+        var dno = String(e.mpan).slice(0, 2), ll = String(e.crm.llfc).trim().toUpperCase();
+        ll = /^\d{1,3}$/.test(ll) ? ll.padStart(3, '0') : ll;
+        return D.q(D.sb.from('ref_llfc_band').select('band').eq('dno_id', dno).eq('llfc', ll).limit(1), 'TCR band')
+          .then(function (b) { if (b && b.length && /^band_\d$/.test(b[0].band)) bands[e.mpan] = b[0].band; }).catch(function () {});
+      });
+      return Promise.all(reads.concat(bandReads)).then(function () {
+        entries.forEach(function (e) {
+          // one meter that cannot be read must not leave the rest saying "Reading this meter…" for ever
+          try { settle(e, uc[e.mpan] || [], mc[e.mpan] || [], bands[e.mpan] || null); }
+          catch (err) { e.blocked = 'Could not read this meter: ' + (err && err.message || err); e.ready = true; e.flags = []; }
+        });
+      });
+    };
+    /** The desk's rules for one meter: its type, region, start date, incumbent, current contract and consumption. */
+    var settle = function (e, ucRows, contracts, band) {
+      var today = londonToday(), tomorrow = addDays(today, 1);
+      var m = e.meter, c = e.crm, flags = [];
+      var a = {};
+      if (m) {
+        a = { profile_class: m.profile_class, rate_structure: m.rate_structure, rate_structure_src: m.rate_structure_src, tcr_band: m.tcr_band,
+              ssc: m.ssc, dno_id: m.dno_id, ldz: m.ldz, exit_zone: m.exit_zone, est: m.est_annual_consumption, supplier: m.supplier,
+              supply_type: m.supply_type, usage_split: m.usage_split };
+        // UtilityClick's meter type, as fillMeterGaps / applyUcRegisters do for a portfolio meter.
+        if (e.fuel === 'electricity' && a.rate_structure_src !== 'pricing_desk' && ucRows.length
+            && ucRows.every(function (r) { return r.registers === ucRows[0].registers && r.pc_source === ucRows[0].pc_source; })) {
+          var u0 = ucRows[0], ucType = D.ucRegisters[u0.registers];
+          if (u0.pc_source === 'desk') { if (u0.profile_class != null) a.profile_class = u0.profile_class; if (ucType) a.rate_structure = ucType; }
+          else if (ucType && a.rate_structure !== ucType && (!a.rate_structure || a.rate_structure_src === 'inferred_from_rates')) a.rate_structure = ucType;
+        }
+      } else {
+        a = { profile_class: c.profile_class, rate_structure: D.ucRegisters[c.registers] || (e.fuel === 'electricity' ? 'single' : null),
+              tcr_band: band, ssc: c.ssc, dno_id: null, ldz: null, exit_zone: null, est: c.aq,
+              supplier: c.cur_supplier || c.next_supplier || c.last_supplier || '', supply_type: c.supply_type, usage_split: null };
+      }
+      var digits = String(e.mpan).replace(/\D/g, '');
+      if (e.fuel === 'electricity' && !a.dno_id && digits.length >= 2 && Number(digits.slice(0, 2)) >= 10 && Number(digits.slice(0, 2)) <= 28) a.dno_id = digits.slice(0, 2);
+      e.attrs = a;
+      e.rs = e.fuel === 'electricity' ? (a.rate_structure || null) : null;
+
+      // blocked: what no multisite sheet can carry, said before anything is priced
+      var pc = String(a.profile_class == null ? '' : a.profile_class);
+      if (e.fuel === 'electricity') {
+        if (/^hh$/i.test(String(a.supply_type || '')) || pc === '0' || pc === '00') e.blocked = 'Half-hourly meter: it goes on the HH price sheet, not this one.';
+        else if (a.dno_id && (Number(a.dno_id) < 10 || Number(a.dno_id) > 23)) e.blocked = 'Distributor ' + a.dno_id + ' is an independent network and is not in any pricebook.';
+        else if (e.rs === 'eve_weekend' || e.rs === 'day_night_ew') e.blocked = TYPE_WORDS[e.rs] + ' meter: the sheet has a Day and a Night column only. Price it on Price a meter.';
+        if (!a.tcr_band) flags.push(['warn', 'No TCR band: the books priced by band are not asked']);
+        if (!a.ssc) flags.push(['mute', 'No SSC']);
+        if (!pc) flags.push(['warn', 'No profile class']);
+        if (!e.rs) flags.push(['warn', 'No meter type: priced as standard']);
+      } else {
+        if (!a.ldz && !e.postcode) flags.push(['warn', 'No gas zone or postcode: only the books priced by region are asked']);
+      }
+
+      // start date and who holds the supply then (defaultStartDate's rules: UC first, then the portfolio's contracts)
+      var start = null, lined = null, why = '';
+      var best = ucRows.filter(function (r) { return r.supplied_until; }).sort(function (x, y) { return x.supplied_until < y.supplied_until ? 1 : -1; })[0];
+      if (best) {
+        var s = addDays(best.supplied_until, 1);
+        start = s > today ? s : tomorrow;
+        if (best.next_supplier && best.next_end === best.supplied_until) lined = best.next_supplier;
+        why = (lined || best.cur_supplier || 'Current supplier') + ' runs to ' + best.supplied_until.split('-').reverse().join('/') + (s <= today ? '; that has passed, so tomorrow' : '');
+      } else {
+        var ends = contracts.filter(function (x) { return x.contract_end; });
+        if (ends.length) {
+          var s2 = addDays(ends[0].contract_end, 1);
+          start = s2 > today ? s2 : tomorrow;
+          why = (ends[0].supplier || 'Current supplier') + ' runs to ' + ends[0].contract_end.split('-').reverse().join('/') + (s2 <= today ? '; that has passed, so tomorrow' : '');
+        } else { start = tomorrow; why = 'No contract end on record, so tomorrow. Set the real date.'; flags.push(['warn', 'Start date guessed']); }
+      }
+      e.start = start; e.startWhy = why;
+      var lineUp = !!lined && String(lined).trim().toLowerCase() !== String(a.supplier || '').trim().toLowerCase();
+      e.incumbent = lineUp ? lined : (a.supplier || '');
+
+      // what they pay today (loadCurrentContract): the contract running now, else the latest
+      var live = contracts.find(function (x) { return (!x.contract_start || x.contract_start <= today) && (!x.contract_end || x.contract_end >= today); }) || contracts[0];
+      var cur = { supplier: canonSupplier((live && live.supplier) || a.supplier || ''), u: '', d: '', nt: '', sc: '' };
+      if (live && (live.unit_rate != null || live.day_rate != null || live.standing_charge != null)) {
+        var f3 = function (v) { return v == null ? '' : String(Number(Number(v).toFixed(4))); };
+        cur.u = f3(live.unit_rate); cur.d = f3(live.day_rate); cur.nt = f3(live.night_rate); cur.sc = f3(live.standing_charge);
+        if (live.eveweekend_rate != null) flags.push(['mute', 'Current evening/weekend rate not on the sheet']);
+      } else flags.push(['mute', 'No current rates on record']);
+      e.current = cur;
+
+      // consumption: the meter's own split when one is held (TotalEnergies' or saved), else the stated day share
+      var est = Number(a.est) > 0 ? Math.round(Number(a.est)) : 0;
+      if (!est) flags.push(['fail', 'No consumption on record: type it in']);
+      setKwh(e, est, a.usage_split);
+      e.top = '';
+      if (e.fuel === 'electricity') {
+        var tl = D.meterTopLine({ utility: 'electricity', mpan: e.mpan, top_line: m ? m.top_line : null, profile_class: a.profile_class, ssc: a.ssc,
+                                  llfc: m ? m.llfc : (c && c.llfc) });
+        if (tl && tl.complete) e.top = tl.pc + tl.ssc + tl.llfc; else flags.push(['mute', 'Top line incomplete']);
+      }
+      e.flags = flags;
+      e.ready = true;
+    };
+    var setKwh = function (e, est, split) {
+      var regs = e.fuel === 'gas' ? ['total'] : (REGS[e.rs] || ['total']);
+      e.kwhNote = '';
+      if (regs.length === 1 && regs[0] === 'total') { e.kwh = { total: est || '' }; return; }
+      if (regs.length === 1 && regs[0] === 'night') { e.kwh = { night: est || '' }; return; }
+      var boxes = split && D.splitToBoxes ? D.splitToBoxes(split, regs, est) : null;
+      if (boxes && boxes.day != null) { e.kwh = { day: boxes.day, night: boxes.night || 0 }; e.kwhNote = 'split as held on the meter'; return; }
+      var day = Math.round(est * S.e7Day / 100);
+      e.kwh = { day: est ? day : '', night: est ? est - day : '' };
+      e.kwhNote = est ? 'assumed ' + S.e7Day + '% day' : '';
+    };
+
+    var paintBasket = function () {
+      var n = S.basket.length;
+      $('msCount').textContent = n ? '(' + n + ')' : '';
+      var host2 = $('msBasket');
+      if (!n) { host2.innerHTML = '<div class="ms-small">Nothing yet. Search above and tick the meters to quote.</div>'; paintPriceBtn(); return; }
+      host2.innerHTML = '<div class="scroll"><table><thead><tr><th></th><th>MPAN / MPRN</th><th>Customer &amp; site</th><th>Meter type</th><th>Start date</th>'
+        + '<th>Consumption (kWh)</th><th>Current contract <span style="text-transform:none;letter-spacing:0;font-weight:500">(p/kWh, SC p/day)</span></th><th>Checks</th><th></th></tr></thead><tbody>'
+        + S.basket.map(function (e) {
+            if (!e.ready) return '<tr><td></td><td class="mono">' + esc(e.mpan) + '</td><td colspan="7" class="ms-small">Reading this meter…</td></tr>';
+            // A meter the sheet cannot carry: why, and nothing to fill in.
+            if (e.blocked) return '<tr class="ms-blocked"><td><input type="checkbox" data-inc="' + e.id + '" disabled aria-label="' + esc(e.mpan) + ' cannot be quoted here"></td>'
+              + '<td class="mono">' + esc(e.mpan) + '<div class="ms-small">' + (e.fuel === 'gas' ? 'Gas' : 'Electricity') + '</div></td>'
+              + '<td class="ms-site"><b>' + esc(e.customerName) + '</b><div class="ms-small">' + esc(e.site) + '</div></td>'
+              + '<td colspan="5"><div class="ms-blocktext">' + esc(e.blocked) + '</div></td>'
+              + '<td><button class="act ghost sm" data-del="' + e.id + '" aria-label="Take ' + esc(e.mpan) + ' off the list">&times;</button></td></tr>';
+            var elec = e.fuel === 'electricity';
+            var regs = elec ? (REGS[e.rs] || ['total']) : ['total'];
+            var kwhCell;
+            if (regs.length === 2) kwhCell = '<div class="ms-stack"><div class="ms-inl"><span>Day</span><input class="ms-n" data-k="day" data-id="' + e.id + '" value="' + esc(e.kwh.day) + '"></div>'
+              + '<div class="ms-inl"><span>Night</span><input class="ms-n" data-k="night" data-id="' + e.id + '" value="' + esc(e.kwh.night) + '"></div>'
+              + (e.kwhNote ? '<div class="ms-small">' + esc(e.kwhNote) + '</div>' : '') + '</div>';
+            else if (regs[0] === 'night') kwhCell = '<div class="ms-inl"><span class="ms-small">Night</span><input class="ms-n" data-k="night" data-id="' + e.id + '" value="' + esc(e.kwh.night) + '"></div>';
+            else kwhCell = '<input class="ms-n" data-k="total" data-id="' + e.id + '" value="' + esc(e.kwh.total) + '" aria-label="' + (elec ? 'EAC' : 'AQ') + '">';
+            var typeCell = elec
+              ? '<select data-type="' + e.id + '">' + Object.keys(SHEET_TYPES).map(function (t) {
+                  return '<option value="' + t + '"' + (e.rs === t ? ' selected' : '') + '>' + SHEET_TYPES[t] + '</option>';
+                }).join('') + (!SHEET_TYPES[e.rs] ? '<option value="' + esc(e.rs || '') + '" selected>' + esc(e.rs ? TYPE_WORDS[e.rs] : 'Not known') + '</option>' : '') + '</select>'
+              : '<span class="ms-small">Gas</span>';
+            var cur = e.current || {};
+            var two = regs.length === 2;
+            var curCell = '<div class="ms-stack"><input class="ms-s" data-c="supplier" data-id="' + e.id + '" value="' + esc(cur.supplier) + '" aria-label="Current supplier" placeholder="Supplier">'
+              + '<div class="ms-inl">' + (two
+                  ? '<input class="ms-r" data-c="d" data-id="' + e.id + '" value="' + esc(cur.d !== '' ? cur.d : cur.u) + '" title="Day rate (p/kWh)" placeholder="Day">'
+                    + '<input class="ms-r" data-c="nt" data-id="' + e.id + '" value="' + esc(cur.nt) + '" title="Night rate (p/kWh)" placeholder="Night">'
+                  : '<input class="ms-r" data-c="u" data-id="' + e.id + '" value="' + esc(cur.u !== '' ? cur.u : cur.d) + '" title="Unit rate (p/kWh)" placeholder="Unit">')
+              + '<input class="ms-r" data-c="sc" data-id="' + e.id + '" value="' + esc(cur.sc) + '" title="Standing charge (p/day)" placeholder="SC"></div></div>';
+            var flags = e.flags.map(function (f) { return '<span class="pill p-' + f[0] + '">' + esc(f[1]) + '</span>'; }).join('');
+            return '<tr class="' + (e.include ? '' : 'ms-off') + '">'
+              + '<td><input type="checkbox" data-inc="' + e.id + '"' + (e.include ? ' checked' : '') + ' aria-label="Quote ' + esc(e.mpan) + '"></td>'
+              + '<td class="mono">' + esc(e.mpan) + '<div class="ms-small">' + (elec ? 'Electricity' : 'Gas') + (e.src === 'uc' ? ' &middot; UC only' : '') + (e.top ? ' &middot; ' + esc(e.top) : '') + '</div></td>'
+              + '<td class="ms-site"><b>' + esc(e.customerName) + '</b><div class="ms-small">' + esc(e.site) + '</div></td>'
+              + '<td>' + typeCell + '</td>'
+              + '<td><input type="date" class="ms-d" data-start="' + e.id + '" value="' + esc(e.start) + '"><div class="ms-small" style="max-width:150px">' + esc(e.startWhy) + '</div></td>'
+              + '<td>' + kwhCell + '</td><td>' + curCell + '</td><td><div class="ms-flags">' + flags + '</div></td>'
+              + '<td><button class="act ghost sm" data-del="' + e.id + '" aria-label="Take ' + esc(e.mpan) + ' off the list">&times;</button></td></tr>';
+          }).join('') + '</tbody></table></div>';
+      paintPriceBtn();
+    };
+    var byId = function (id) { return S.basket.find(function (e) { return e.id === id; }); };
+    $('msBasket').addEventListener('input', function (ev) {
+      var t = ev.target, e;
+      if ((e = byId(t.dataset.id)) && t.dataset.k) { e.kwh[t.dataset.k] = t.value; e.kwhNote = ''; markStale(); return; }
+      if ((e = byId(t.dataset.id)) && t.dataset.c) { e.current[t.dataset.c] = t.value; if (t.dataset.c === 'u') e.current.d = ''; if (t.dataset.c === 'd') e.current.u = ''; paintResults(); return; }
+    });
+    $('msBasket').addEventListener('change', function (ev) {
+      var t = ev.target, e;
+      if ((e = byId(t.dataset.start))) { e.start = t.value; e.startWhy = ''; markStale(); return; }
+      if ((e = byId(t.dataset.inc))) { e.include = t.checked; t.closest('tr').classList.toggle('ms-off', !t.checked); markStale(); paintPriceBtn(); return; }
+      if ((e = byId(t.dataset.type))) {
+        var total = kwhOf(e).total;
+        e.rs = t.value || null;
+        setKwh(e, total, e.attrs && e.attrs.usage_split);
+        paintBasket(); markStale();
+      }
+    });
+    $('msBasket').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button[data-del]'); if (!b) return;
+      S.basket = S.basket.filter(function (e) { return e.id !== b.dataset.del; });
+      paintBasket(); paintFound(); markStale();
+    });
+    $('msAllStartGo').addEventListener('click', function () {
+      var v = $('msAllStart').value; if (!v) return;
+      S.basket.forEach(function (e) { e.start = v; e.startWhy = 'set for every meter'; });
+      paintBasket(); markStale();
+    });
+    $('msClear').addEventListener('click', function () { S.basket = []; S.run = null; paintBasket(); paintFound(); paintResults(); });
+
+    var quotable = function () { return S.basket.filter(function (e) { return e.ready && e.include && !e.blocked; }); };
+    var paintPriceBtn = function () {
+      var n = quotable().length;
+      $('msPrice').textContent = n ? 'Price ' + n + ' meter' + (n === 1 ? '' : 's') : 'Price the meters';
+      $('msPrice').disabled = !n || S.busy;
+    };
+
+    // ── pricing ─────────────────────────────────────────────────────────────────────────────
+    $('msPrice').addEventListener('click', function () {
+      var list = quotable(), prog = $('msProg');
+      var uplift = Number(String(S.uplift || 0).trim().replace(',', '.'));
+      if (!isFinite(uplift) || uplift < 0 || uplift > 10) { prog.textContent = 'The uplift is in pence per kWh, between 0 and 10.'; return; }
+      if (!S.terms.length) { prog.textContent = 'Tick at least one term.'; return; }
+      var today = londonToday();
+      var bad = list.filter(function (e) { return !e.start || e.start < today; });
+      if (bad.length) { prog.textContent = 'A start date is missing or in the past on ' + bad.map(function (e) { return e.mpan; }).join(', ') + '.'; return; }
+      var noKwh = list.filter(function (e) { return !(kwhOf(e).total > 0); });
+      if (noKwh.length) { prog.textContent = 'No consumption on ' + noKwh.map(function (e) { return e.mpan; }).join(', ') + '.'; return; }
+      S.busy = true; paintPriceBtn();
+      var terms = S.terms.slice(), done = 0, ctx = { uplift: uplift, supplierKeyOf: D.supplierKeyOf, normRegs: D.normRegs, energyCost: D.energyCost };
+      var results = {};
+      prog.textContent = 'Priced 0 of ' + list.length + '…';
+      var queue = list.slice();
+      var worker = function () {
+        var e = queue.shift();
+        if (!e) return Promise.resolve();
+        var a = e.attrs || {}, k = kwhOf(e);
+        var P = { fuel: e.fuel, terms: terms, aq: k.total, start: e.start, uplift: uplift, mpan: e.mpan || null, postcode: e.postcode || null };
+        if (e.fuel === 'electricity') Object.assign(P, { dno: a.dno_id || String(e.mpan).slice(0, 2) || null,
+          profile_class: a.profile_class == null ? null : String(a.profile_class), rate_structure: e.rs || null,
+          tcr_band: a.tcr_band || null, ssc: a.ssc || null });
+        else Object.assign(P, { ldz: a.ldz || null, exit_zone: a.exit_zone || null, dno: a.dno_id || null });
+        return D.q(D.sb.rpc('pricing_match_rates', { p: P }), 'match rates').then(function (MATCH) {
+          var r = priceEntry(e, (MATCH && MATCH.rows) || [], ctx);
+          results[e.id] = { best: r.best, k: r.k, misfit: r.misfit, missing: (MATCH && MATCH.missing) || [], zone: (MATCH && MATCH.zone) || {},
+                            dropped: (MATCH && MATCH.dropped) || [], err: null };
+        }).catch(function (err) {
+          results[e.id] = { best: {}, k: kwhOf(e), err: err.message || String(err), missing: [], dropped: [] };
+        }).then(function () {
+          done += 1; prog.textContent = 'Priced ' + done + ' of ' + list.length + '…';
+          return worker();
+        });
+      };
+      Promise.all([worker(), worker(), worker(), worker()]).then(function () {
+        S.run = { at: new Date(), results: results, ids: list.map(function (e) { return e.id; }), terms: terms, uplift: uplift, stale: false };
+        S.busy = false; paintPriceBtn();
+        var errs = list.filter(function (e) { return results[e.id].err; }).length;
+        prog.textContent = 'Priced ' + (list.length - errs) + ' of ' + list.length + (errs ? ' (' + errs + ' failed: see the results)' : '') + '.';
+        paintResults();
+      });
+    });
+
+    // ── results: what each fuel's sheet will hold ──────────────────────────────────────────────
+    var fuelEntries = function (fuel) {
+      if (!S.run) return [];
+      var ctx = { normRegs: D.normRegs, energyCost: D.energyCost };
+      return S.run.ids.map(byId).filter(function (e) { return e && e.fuel === fuel && e.include && !e.blocked && S.run.results[e.id] && !S.run.results[e.id].err; })
+        .map(function (e) { return { e: e, mpan: e.mpan, result: S.run.results[e.id], cur: currentOf(e, ctx) }; });
+    };
+    var plan = function (fuel) {
+      var list = fuelEntries(fuel);
+      if (!list.length) return null;
+      var off = {};
+      Object.keys(S.off).forEach(function (k) { if (k.indexOf(fuel + '|') === 0) off[k.slice(fuel.length + 1)] = 1; });
+      return { fuel: fuel, list: list, terms: assemble(list, S.run.terms, { threshold: S.threshold, off: off }) };
+    };
+    var paintResults = function () {
+      var card = $('msResCard'), out = $('msResults');
+      if (!S.run) { card.classList.add('hide'); return; }
+      card.classList.remove('hide');
+      var parts = [];
+      if (S.run.stale) parts.push('<div class="note warn">Something that changes the prices (a start date, a consumption, a meter type, the terms or the uplift) '
+        + 'has changed since these were priced. Price the meters again before downloading.</div>');
+      var failed = S.run.ids.map(byId).filter(function (e) { return e && S.run.results[e.id] && S.run.results[e.id].err; });
+      if (failed.length) parts.push('<div class="note bad">Not priced: ' + failed.map(function (e) { return esc(e.mpan) + ' (' + esc(S.run.results[e.id].err) + ')'; }).join('; ') + '</div>');
+      ['electricity', 'gas'].forEach(function (fuel) {
+        var p = plan(fuel);
+        if (!p) return;
+        var kwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
+        var html = '<div class="ms-fuel"><div class="ms-bar" style="justify-content:space-between"><div><b>' + (fuel === 'gas' ? 'Gas' : 'NHH electricity') + '</b> '
+          + '<span class="ms-small">' + p.list.length + ' meter' + (p.list.length === 1 ? '' : 's') + ', ' + Math.round(kwh).toLocaleString('en-GB') + ' kWh a year</span></div>'
+          + '<div class="ms-dl"><button class="act" data-dl="' + fuel + '"' + (S.run.stale ? ' disabled' : '') + '>Download the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' multisite (.xlsx)</button>'
+          + '<span class="ms-small" data-dlmsg="' + fuel + '"></span></div></div>';
+        var curTotal = p.list.reduce(function (a, x) { return x.cur.annual == null ? a : a + x.cur.annual; }, 0);
+        var curMissing = p.list.filter(function (x) { return x.cur.annual == null; }).length;
+        html += '<div class="ms-small">Current contracts cost ' + money(curTotal) + ' a year on this consumption'
+          + (curMissing ? ', with ' + curMissing + ' meter' + (curMissing === 1 ? '' : 's') + ' missing their current rates (Vs Current is short by those)' : '') + '.</div>';
+        p.terms.forEach(function (t) {
+          html += '<table><thead><tr><th>' + t.months + ' months</th><th class="num">Meters priced</th><th class="num">Total a year</th><th class="num">Vs current</th><th>Product</th><th></th></tr></thead><tbody>';
+          if (!t.included.length) html += '<tr><td colspan="6" class="ms-small">No supplier prices more than ' + S.threshold + '% of these meters at ' + t.months + ' months.</td></tr>';
+          t.included.concat(t.left).forEach(function (s) {
+            var prods = Object.keys(s.products);
+            var status = s.state === 'in' ? (s.partial ? '<span class="pill p-warn" title="Not priced: ' + esc(s.missing.join(', ')) + '">on the sheet, ' + (p.list.length - s.covered) + ' without a price</span>' : '<span class="pill p-ok">on the sheet</span>')
+              : s.state === 'off' ? '<span class="pill p-mute">not ticked</span>'
+              : '<span class="pill p-mute">left out: ' + Math.round(s.pct) + '%, not above ' + S.threshold + '%</span>';
+            html += '<tr class="' + (s.state === 'in' ? '' : 'ms-left') + '"><td class="ms-sup">' + logoImg(s.key) + ' ' + esc(supName(s.key)) + (s.stale ? ' <span class="pill p-warn" title="From the last working day\'s book: they reprice daily, so check their portal before contracting">yesterday\'s book</span>' : '') + '</td>'
+              + '<td class="num">' + s.covered + ' / ' + p.list.length + '</td><td class="num">' + money(s.total) + '</td>'
+              + '<td class="num">' + signed(s.vsCurrent) + '</td><td class="ms-small">' + esc(prods.length > 1 ? prods.map(function (x) { return x + ' (' + s.products[x] + ')'; }).join(', ') : prods[0] || '') + '</td><td>' + status + '</td></tr>';
+          });
+          html += '</tbody></table>';
+        });
+        var notes = [];
+        p.list.forEach(function (x) {
+          var r = x.result, words = [];
+          if (r.missing && r.missing.length) words.push('not held: ' + r.missing.join(', ').replace(/_/g, ' '));
+          if (r.misfit) words.push(r.misfit + ' price' + (r.misfit === 1 ? '' : 's') + ' left out because the sheet\'s Day and Night columns cannot show them');
+          if (!Object.keys(r.best).length) words.push('no supplier priced it');
+          if (words.length) notes.push('<b class="mono">' + esc(x.mpan) + '</b>: ' + esc(words.join('; ')));
+        });
+        if (notes.length) html += '<div class="note" style="margin-top:4px">' + notes.join('<br>') + '</div>';
+        parts.push(html + '</div>');
+      });
+      if (!parts.length) parts.push('<div class="note">Nothing priced yet.</div>');
+      out.innerHTML = parts.join('');
+    };
+    $('msResults').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button[data-dl]'); if (!b) return;
+      var fuel = b.dataset.dl, msg = host.querySelector('[data-dlmsg="' + fuel + '"]');
+      b.disabled = true; msg.textContent = 'Building…';
+      download(fuel).then(function (res) {
+        msg.textContent = 'Downloaded ' + res.name + '.' + (res.notes.length ? ' ' + res.notes.join(' ') : '');
+      }).catch(function (e) { msg.textContent = e.message; })
+        .then(function () { b.disabled = !!(S.run && S.run.stale); });
+    });
+
+    // ── the workbook ───────────────────────────────────────────────────────────────────────────
+    var tplCache = {}, logoCache = {};
+    var getBytes = function (url) {
+      return fetch(url, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error(url + ': HTTP ' + r.status); return r.arrayBuffer(); })
+        .then(function (b) { return new Uint8Array(b); });
+    };
+    var logoFor = function (key) {
+      var f = D.logoFileFor(key);
+      if (!f || !/\.png$/i.test(f)) return Promise.resolve(null);       // Excel takes PNG (yuenergy.webp has none)
+      if (!logoCache[f]) logoCache[f] = getBytes('/supplier-logos/' + f).then(function (b) {
+        var sz = pngSize(b); return sz ? { name: f, bytes: b, w: sz.w, h: sz.h } : null;
+      }).catch(function () { return null; });
+      return logoCache[f];
+    };
+    var buildSpec = function (fuel) {
+      var p = plan(fuel);
+      if (!p) return Promise.reject(new Error('Nothing priced for this fuel.'));
+      var L = LAYOUTS[fuel === 'gas' ? 'gas' : 'electricity'];
+      var meters = p.list.map(function (x) {
+        var e = x.e, sk = sheetKwh(x.result.k), c = x.cur;
+        if (fuel === 'gas') return { site: e.site, mpan: e.mpan, aq: x.result.k.total, start: e.start,
+                                     current: { supplier: e.current.supplier, unit: c.cols ? c.cols.day : null, sc: c.sc } };
+        return { mpan: e.mpan, top: e.top, start: e.start, site: e.site, day: sk.day, night: sk.night,
+                 current: { supplier: e.current.supplier, day: c.cols ? c.cols.day : null, night: c.cols ? c.cols.night : null, sc: c.sc } };
+      });
+      var keys = {};
+      p.terms.forEach(function (t) { t.included.forEach(function (s) { keys[s.key] = 1; }); });
+      return Promise.all(Object.keys(keys).map(function (k) { return logoFor(k).then(function (lg) { keys[k] = lg; }); })).then(function () {
+        var terms = p.terms.filter(function (t) { return t.included.length; }).map(function (t) {
+          return { months: t.months, suppliers: t.included.map(function (s) {
+            return { name: supName(s.key) + (s.partial ? ' (' + s.covered + '/' + p.list.length + ' sites)' : ''), partial: s.partial, logo: keys[s.key] || null,
+                     rows: s.rows.map(function (q) {
+                       if (!q) return null;
+                       return fuel === 'gas' ? { unit: q.cols.day, sc: q.sc } : { day: q.cols.day, night: q.cols.night, sc: q.sc };
+                     }) };
+          }) };
+        });
+        if (!terms.length) throw new Error('No supplier prices more than ' + S.threshold + '% of the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' meters at any term.');
+        var totalKwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
+        return { spec: { fuel: fuel, customer: ($('msCust').value || '').trim(), uplift: S.run.uplift, totalKwh: totalKwh, meters: meters, terms: terms }, L: L };
+      });
+    };
+    var download = function (fuel) {
+      if (!S.run || S.run.stale) return Promise.reject(new Error('Price the meters again first.'));
+      if (!($('msCust').value || '').trim()) return Promise.reject(new Error('Put the customer\'s name in first. It goes on the sheet.'));
+      return buildSpec(fuel).then(function (b) {
+        if (!tplCache[b.L.file]) tplCache[b.L.file] = getBytes('/quote-templates/' + b.L.file);
+        return tplCache[b.L.file].then(function (tpl) { return fillMultisite(tpl, b.spec); }).then(function (res) {
+          var d = londonToday().split('-').reverse().join('-');
+          var name = (b.spec.customer.replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Customer') + ' ' + b.L.label + ' Multisite ' + d + '.xlsx';
+          var blob = new Blob([res.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = name;
+          document.body.appendChild(a); a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+          return { name: name, notes: res.notes, spec: b.spec };
+        });
+      });
+    };
+
+    paintBasket();
+    loadLive();
+    return { state: S, addMeters: addMeters, search: search, buildSpec: buildSpec, download: download, plan: plan,
+             repaint: function () { paintBasket(); paintResults(); } };
+  }
+
+  root.Multisite = {
+    VERSION: VERSION, LAYOUTS: LAYOUTS, NO_PRICE: NO_PRICE, isOwner: isOwner,
+    fillMultisite: fillMultisite, pngSize: pngSize, mount: mount,
+    _test: { unzip: unzip, readPart: readPart, readRows: readRows, colName: colName, colNum: colNum, serial: serial,
+             fillCommission: fillCommission, num: num, kwhOf: kwhOf, sheetKwh: sheetKwh, sheetRates: sheetRates,
+             sheetEnergy: sheetEnergy, priceEntry: priceEntry, currentOf: currentOf, assemble: assemble },
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = (typeof window !== 'undefined' ? window : globalThis).Multisite;
+}

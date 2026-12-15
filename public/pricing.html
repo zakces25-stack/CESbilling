@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-15c" />
+  <meta name="build" content="pricing 2026-12-15d" />
   <title>CES Pricing Portal</title>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -1113,6 +1113,11 @@
     </section>
 
     <!-- ══════════════════════════════════════════════════════════════════ ADMIN -->
+    <!-- 15 Dec 2026 (CES): the NHH & Gas Multisite generator, /pricing-multisite.js. On Zak's login only. -->
+    <section id="pane-multisite" class="hide">
+      <div id="msHost"></div>
+    </section>
+
     <!-- Supplier Quotes: the same view the sales portal has, from /supplier-quotes.js, mounted on
          first open. Drop what a supplier sent and get CES's Price Analysis table. -->
     <section id="pane-quotes" class="hide">
@@ -1331,6 +1336,8 @@
 <!-- 1 Dec 2026: the supplier picker with logos (current supplier, + Quote), "+ Quote" for a supplier with no pricebook here,
      and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
+<!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
+<script src="/pricing-multisite.js?v=2026-12-15.1"></script>
 <script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -1697,7 +1704,12 @@ function secAllowed(sec) {
   if (sec === 'customers' || sec === 'pricing') return true;
   return isPricing();
 }
-function subAllowed(sub) { if (isSimple()) return SIMPLE_SUBS.has(sub); return isPricing() || BROKER_SUBS.has(sub); }
+function subAllowed(sub) {
+  // 15 Dec 2026 (CES): "only add this to my account 'zak'". Before every other rule, the simplified desk's included.
+  if (sub === 'multisite') return isMultisiteUser();
+  if (isSimple()) return SIMPLE_SUBS.has(sub); return isPricing() || BROKER_SUBS.has(sub);
+}
+const isMultisiteUser = () => typeof Multisite !== 'undefined' && Multisite.isOwner(ME);
 function applyRoles() {
   const P = isPricing(), SIMPLE = isSimple();
   const show = SIMPLE
@@ -1874,7 +1886,8 @@ const SECTIONS = {
   requests:  { title: 'Requests', subs: [['team:requests', 'All requests'], ['team:myrequests', 'My requests']] },
   // 6 Nov 2026: Today (the morning check), Saved quotes (every price run, kept), Renewals to price.
   today:     { title: 'Today', subs: [['crm:today', '']] },
-  pricing:   { title: 'Pricing', subs: [['price', 'Price a meter'], ['crm:saved', 'Saved quotes'], ['aq', 'AQ opportunities'],
+  // 15 Dec 2026: multisite is the NHH & Gas Multisite generator, on Zak's login only (subAllowed).
+  pricing:   { title: 'Pricing', subs: [['price', 'Price a meter'], ['multisite', 'NHH & Gas Multisite generator'], ['crm:saved', 'Saved quotes'], ['aq', 'AQ opportunities'],
                                         ['quotes', 'Supplier quotes'], ['contracts', 'Contract forms']] },
   renewals:  { title: 'Renewals to price', subs: [['crm:renewals', '']] },
   // crm:customer is the open company's own tab, shown only while a company is open (6 Nov 2026).
@@ -1897,7 +1910,7 @@ const SIDE_ID = { mine: 'tab-mine', today: 'tab-today', requests: 'tab-req', pri
 // The module's pages that belong to a section other than Customers: [section, its tab].
 const VIEW_SECTION = { nocontract: ['nocontract', 'crm:nocontract'], saved: ['pricing', 'crm:saved'],
                        renewals: ['renewals', 'crm:renewals'], today: ['today', 'crm:today'] };
-const PANES = ['books', 'price', 'crm', 'team', 'aq', 'contracts', 'quotes', 'ref', 'admin', 'upload'];
+const PANES = ['books', 'price', 'crm', 'team', 'aq', 'contracts', 'quotes', 'ref', 'admin', 'upload', 'multisite'];
 const NAV = { sec: null, sub: null, last: {} };
 // The company open on the Customers section (its tab along the top), or null.
 let COMPANY = null;
@@ -1991,6 +2004,32 @@ function openSection(sec, sub, arg) {
   if (pane === 'contracts') contractsInit();
   if (pane === 'quotes') quotesInit();
   if (pane === 'upload') uploadInit();
+  if (pane === 'multisite') multisiteInit();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 15 Dec 2026: the NHH & Gas Multisite generator (/pricing-multisite.js). Mounted on first visit, with the desk's own
+// pricing pieces (normRegs, energyCost, the sale-type key, the meter search) so a meter costs there what it costs here.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+let MS_API = null;
+const MS_CRM_COLS = 'uc_meter_id,uc_customer_id,customer_name,account_manager,mpan,mpan_valid,fuel,supply_type,'
+  + 'utility,meter_type,registers,aq,aq_unit,profile_class,ssc,llfc,site_name,address_1,postcode,'
+  + 'active,is_lead,customer_is_lead,cur_supplier,cur_end,next_supplier,next_start,next_end,'
+  + 'last_supplier,last_end,contract_state,supplied_until';
+function multisiteInit() {
+  if (MS_API) return;
+  if (typeof Multisite === 'undefined') {
+    $('msHost').innerHTML = '<div class="note bad">The multisite module did not load (pricing-multisite.js). Hold Shift and reload.</div>';
+    return;
+  }
+  MS_API = Multisite.mount($('msHost'), {
+    sb, q, esc, supplierKeyOf, supplierName, logoFileFor, normRegs, energyCost, tradingName, meterTopLine,
+    custName, loadCustNames, meterSearchRows, presetMeterRows, crmSearchRows,
+    crmSearchByMpans: (mpans) => q(sb.from('crm_meters_v').select(MS_CRM_COLS).in('mpan', mpans).limit(500), 'meter search'),
+    meterCols: METER_COLS, ucRegisters: UC_REGISTERS,
+    splitToBoxes: (typeof MeterTools !== 'undefined' && MeterTools.splitToBoxes) ? MeterTools.splitToBoxes : null,
+  });
+  window.MS_API = MS_API;
 }
 
 function paintSubTabs() {
