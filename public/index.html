@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#2f3d7e">
+  <meta name="build" content="index 2026-12-15a" /><!-- bump on every push -->
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -4327,24 +4328,77 @@
     }
     // (In-report CES error banner removed — error/resolved status now shows on the report cards.)
     // Build site rows (MPAN/SPID/MPRN → address) from a report's window.BV object.
+    // ONE row per supply point (15 Dec 2026). A report lists every document, so one meter can
+    // appear twice in a month: Light Cinemas Nov-26 carried E.ON Next's final bill AND Brook
+    // Green's first bill for both Kingly Street MPANs. Two rows with the same (customer, utility,
+    // identifier) in one upsert make Postgres reject the whole batch ("ON CONFLICT DO UPDATE
+    // command cannot affect row a second time", HTTP 500), so that upload failed every time.
+    // The row billing the LATEST period wins, so the site shows the current supplier; a blank on
+    // the winner is filled from the other row. An undated row loses to a dated one; a tie keeps
+    // the first listed. The key is the identifier exactly as written, as the unique index has it.
     function extractSitesFromBV(bv, customerId, reportId) {
-      const out = [];
+      const out = [], seen = {};
       const summ = (bv && bv.summary) || {};
       ['electricity', 'gas', 'water'].forEach(function(u){
         (summ[u] || []).forEach(function(s){
           const ident = s.mpan || s.spid || s.mpr || s.mprn;
           if (!ident) return;
-          out.push({
+          const row = {
             customer_id: customerId,
             utility: u,
             identifier: String(ident),
             site_address: s.address || s.site || null,
             supplier: s.supplier || null,
             source_report_id: reportId
-          });
+          };
+          const key = u + '|' + row.identifier, when = _siteRowWhen(s), prev = seen[key];
+          if (!prev) { seen[key] = { at: out.length, when: when }; out.push(row); return; }
+          const kept = out[prev.at];
+          if (when != null && (prev.when == null || when > prev.when)) {
+            row.site_address = row.site_address || kept.site_address;
+            row.supplier = row.supplier || kept.supplier;
+            out[prev.at] = row; prev.when = when;
+          } else {
+            kept.site_address = kept.site_address || row.site_address;
+            kept.supplier = kept.supplier || row.supplier;
+          }
         });
       });
       return out;
+    }
+    // The end of the period a summary row bills (its start if it has no end) as yyyymmdd, for
+    // comparing, or null. Reads the shapes the generators write: 30/11/2026, 19/11/26,
+    // 2026-11-30, 21 November 2026, 20 Oct 2026.
+    function _siteRowWhen(s) {
+      const v = String((s && (s.period_end || s.period_start)) || '').trim();
+      let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) return (+m[1]) * 10000 + (+m[2]) * 100 + (+m[3]);
+      m = v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2}|\d{4})$/);
+      if (m) { const y = +m[3] < 100 ? 2000 + (+m[3]) : +m[3]; return y * 10000 + (+m[2]) * 100 + (+m[1]); }
+      m = v.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{2}|\d{4})$/);
+      if (m) {
+        const mo = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].slice(0, 3).toLowerCase());
+        if (mo < 0) return null;
+        const y = +m[3] < 100 ? 2000 + (+m[3]) : +m[3];
+        return y * 10000 + (mo + 1) * 100 + (+m[1]);
+      }
+      return null;
+    }
+    // Supply points in a report, not rows: a meter billed by two documents in one month (a
+    // switch, a credit and re-bill) is one site. A row with no meter number still counts once.
+    // Light Cinemas Nov-26: 48 rows, 46 supply points, which is what the report's header says.
+    function _countSupplyPoints(summ) {
+      const seen = {};
+      let n = 0;
+      ['electricity', 'gas', 'water'].forEach(function(u){
+        ((summ && summ[u]) || []).forEach(function(s){
+          const ident = s && (s.mpan || s.spid || s.mpr || s.mprn);
+          if (!ident) { n++; return; }
+          const key = u + '|' + String(ident);
+          if (!seen[key]) { seen[key] = true; n++; }
+        });
+      });
+      return n;
     }
     // Trim a report's window.BV.summary to the key per-site billing fields, stored on
     // reports.bv_summary so the chatbot can answer detailed per-site / per-month questions.
@@ -10072,6 +10126,7 @@
       let htmlText = null, bv = null, bvHH = null;
       let usageRows = [], siteRows = [], issueRows = [];
       let prevTotal = null, metaOk = true, metaReason = '';
+      let reportSaved = false, published = false;   // how far a failed upload got: read by the catch
       // ══ PHASE 1: read and parse EVERYTHING before a single byte is written ══
       // Nothing is uploaded and no row is created until we know the whole report
       // can be turned into the site list, issues log and usage data the customer
@@ -10091,7 +10146,7 @@
               metaReason = 'The report\u2019s BV data block parsed but has no summary section.';
             } else {
               try { const h = _extractJsObject(htmlText, 'BV_HH'); bvHH = h ? _bvParse(h) : null; } catch (e) { bvHH = null; }
-              if (!sites) sites = (bv.summary.electricity?.length || 0) + (bv.summary.water?.length || 0) + (bv.summary.gas?.length || 0);
+              if (!sites) sites = _countSupplyPoints(bv.summary);
               const fmtGBP = (n) => '\u00a3' + Number(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
               if (!total) total = fmtGBP(bv.summary.totals?.grand_total || 0);
               prevTotal = (bv.summary.totals?.prev_grand != null) ? fmtGBP(bv.summary.totals.prev_grand) : null;
@@ -10166,6 +10221,7 @@
         //    up published with no issues log and a "No errors" badge.
         const { error: dbErr } = await sb.from('reports').upsert(upsertPayload);
         if (dbErr) throw new Error('Report record: ' + dbErr.message);
+        reportSaved = true;                  // from here on the report is in the customer's portal
 
         if (issueRows.length) {
           const { error: iErr } = await sb.from('issues').upsert(issueRows, { onConflict: 'report_id,seq' });
@@ -10185,6 +10241,7 @@
         }
 
         // ══ PHASE 4: only now is the report genuinely complete ══
+        published = true;
         ok.classList.add('show');
         logAction('upload_validation', reportId, {
           sites: sites, fails: fails, warns: warns,
@@ -10229,7 +10286,29 @@
         await refreshAdminStats();
         await refreshAdminReportTable();
       } catch (err) {
-        safeAlert('Upload failed. Please retry, then contact CES support if it continues.', err);
+        // Say WHAT failed (15 Dec 2026). One generic sentence sent Lola round seven identical retries
+        // of a failure that could never pass, while the reason sat in the console. This is the admin
+        // console: the reason is useful here, and it is what CES support needs.
+        const why = String((err && err.message) || err || 'unknown error');
+        let msg;
+        if (published) {
+          msg = 'The report was published, but a step after it failed: ' + why;
+        } else {
+          msg = 'Upload failed: ' + why;
+          if (reportSaved) {
+            // The report row is already in the customer's portal and nobody was emailed. Mark it
+            // "Email not sent" in Reports Admin so a half-finished upload cannot pass for a done one.
+            const nobody = _upEmail.cid === customerId && Array.isArray(_upEmail.recipients) && !_upEmail.recipients.length;
+            const marked = !nobody && await reportEmailMark(reportId, true);
+            const ep = emailPicked || reportEmailPeriod(period);
+            logAction('report_email', reportId, { outcome: 'not_sent', period: ep ? ep.label : null,
+              recipients: 0, via: 'upload', reason: 'upload failed: ' + why.slice(0, 200) });
+            msg += "\n\nThe report is already in the customer's portal, but no email has been sent"
+              + (marked ? ' (Reports Admin shows it as "Email not sent").' : '.');
+            try { await refreshAdminReportTable(); } catch (e) { console.warn('[Upload] table refresh failed:', e); }
+          }
+        }
+        safeAlert(msg + '\n\nIf this keeps happening, send this message to CES support.', err);
       } finally {
         btn.disabled = false; btn.textContent = upEmailButtonLabel();
       }
@@ -14136,7 +14215,7 @@
         //    the figures and the error list can never drift apart. ══
         if (htmlFile && _eBv) {
           const fmtGBP = (n) => '£' + Number(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          patch.sites = (_eBv.summary.electricity?.length || 0) + (_eBv.summary.water?.length || 0) + (_eBv.summary.gas?.length || 0);
+          patch.sites = _countSupplyPoints(_eBv.summary);
           patch.total_net = fmtGBP(_eBv.summary.totals?.grand_total || 0);
           patch.prev_total_net = _eBv.summary.totals?.prev_grand != null ? fmtGBP(_eBv.summary.totals.prev_grand) : null;
           patch.fail_count = (_eBv.issues || []).filter(i => i.sev === 'FAIL').length;
