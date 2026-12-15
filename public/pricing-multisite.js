@@ -32,7 +32,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-15.1';
+  var VERSION = '2026-12-15.2';
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". zak@portal.cesgb.com.
   var OWNER_IDS = ['37182b3c-aff6-480a-991d-f6f2b0a6d8be'];
   var OWNER_EMAILS = ['zak@portal.cesgb.com'];
@@ -140,17 +140,17 @@
   }
 
   // ═════════════════════════════════════════════════════════════════════════════════════════
-  // CES's two multisite templates, measured (15 Dec 2026).
+  // CES's three multisite templates, measured (15 Dec 2026).
   //
   // A term block is: title row ("12 Months"), the header row (customer name, "Current Contract", one merged supplier
-  // name per block), the column headings, the site rows, Total Cost, Vs Current, then (between blocks) one spacer row.
-  // Columns are given 1-based (A = 1).
+  // name per block), the column headings, the site rows, Total Cost, Vs Current (not on the 3-rate sheet), then the
+  // spacer rows before the next block. Columns are given 1-based (A = 1).
   // ═════════════════════════════════════════════════════════════════════════════════════════
   var LAYOUTS = {
     electricity: {
-      key: 'electricity', label: 'NHH', file: 'nhh-multisite.xlsx',
+      key: 'electricity', label: 'NHH', file: 'nhh-multisite.xlsx', title: 'HH Multi site v3',
       titles: [2, 12, 22],         // the 12, 24 and 36 month blocks
-      siteRows: 4,                 // rows 5-8 in the first block
+      siteRows: 4, vsRow: true,    // rows 5-8 in the first block
       footer: 31,                  // PLEASE NOTE and the commission paragraph
       supStart: 16, supWidth: 6, supBlocks: 9,       // P..BQ: nine suppliers of six columns
       // NHH has no capacity charge: CES's own Cedarmore multisite hid H (KVA), L and every supplier's capacity
@@ -160,17 +160,58 @@
              curSupplier: 9, curDay: 10, curNight: 11, curCap: 12, curFits: 13, curSc: 14, curTotal: 15 },
       cust: 2, curLabel: 9, curTotValue: 14,
       sup: { day: 0, night: 1, cap: 2, fits: 3, sc: 4, total: 5, totValue: 4, vsValue: 5 },
+      commission: true,
     },
     gas: {
-      key: 'gas', label: 'Gas', file: 'gas-multisite.xlsx',
-      titles: [2, 11, 20], siteRows: 3, footer: 28,
+      key: 'gas', label: 'Gas', file: 'gas-multisite.xlsx', title: 'Gas Multisite v3',
+      titles: [2, 11, 20], siteRows: 3, vsRow: true, footer: 28,
       supStart: 10, supWidth: 3, supBlocks: 7,       // J..AD: seven suppliers of three columns
       hideCols: [], hideSupOffsets: [],
       col: { site: 2, mprn: 3, aq: 4, start: 5, curSupplier: 6, curUnit: 7, curSc: 8, curTotal: 9 },
       cust: 2, curLabel: 6, curTotValue: 8,
       sup: { unit: 0, sc: 1, total: 2, totValue: 1, vsValue: 2 },
+      commission: true,
+    },
+    // 15 Dec 2026 (CES): "for any eve/weekend meter please use the attached multisite formatting" (Elec Multisite
+    // 3 rates, the Bournemouth Maemar Hotel sheet). Day, Night and Ev/Wkend EAC; the current contract with its own
+    // FITs column; five supplier blocks of Day, Night, Ev/Wkend, Standing Charge and Total; no Vs Current row; a
+    // first and a last site row only; no commission sentence in its note.
+    three: {
+      key: 'three', label: 'Elec 3 rate', file: 'elec-3rate-multisite.xlsx', title: 'Elec Multisite 3 rates',
+      titles: [2, 10, 18], siteRows: 2, vsRow: false,
+      footer: 26,                  // the note; rows 24-25 close the last block
+      supStart: 16, supWidth: 5,
+      // P..AO. CES's third block (Z..AE) carries a hidden, empty FiT column (AC) the others do not have, and the
+      // 36-month block has four suppliers, not five. Every block on the output is the same five columns.
+      tplBlocks: [[16, 17, 18, 19, 20], [21, 22, 23, 24, 25], [26, 27, 28, 30, 31], [32, 33, 34, 35, 36], [37, 38, 39, 40, 41]],
+      // The supplier boxes in CES's sheet were edited by hand and five of the fifteen lost their left border on the
+      // last site row (P6, U6, AK6, P14, AF22 ...). Every block is drawn as the one block whose box is whole: the
+      // first supplier of the 36-month block (P21:T22).
+      styleBlock: 0, siteStyleTerm: 2,
+      fit: [[2, 0.9, 'site'], [9, 1.05, 'supplier']],     // [column, width per character, what it holds]
+      // CES's Night and Ev/Wkend EAC show "531.00" on the first site row and "7250" on the last, beside a Day EAC of
+      // "1,066"; the last row's Ev/Wkend rates drop to three decimals. Each column shows one format on every row:
+      // its first row's, and every EAC as the Day EAC (#,##0).
+      fmtCols: { 6: 3, 7: 3 }, sameFmtDown: true,
+      hideCols: [], hideSupOffsets: [],
+      col: { site: 2, start: 3, mpan: 4, day: 5, night: 6, ew: 7, utility: 8,
+             curSupplier: 9, curDay: 10, curNight: 11, curEw: 12, curFits: 13, curSc: 14, curTotal: 15 },
+      cust: 2, curLabel: 9, curTotValue: 14,
+      sup: { day: 0, night: 1, ew: 2, sc: 3, total: 4, totValue: 3 },
+      commission: false,
     },
   };
+  /** The template's supplier blocks, each as the template column of every output offset. */
+  function blocksOf(L) {
+    if (L.tplBlocks) return L.tplBlocks;
+    var out = [];
+    for (var j = 0; j < L.supBlocks; j++) {
+      var b = [];
+      for (var off = 0; off < L.supWidth; off++) b.push(L.supStart + j * L.supWidth + off);
+      out.push(b);
+    }
+    return out;
+  }
 
   function colName(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
   function colNum(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
@@ -252,25 +293,78 @@
   }
 
   /**
+   * The template's cell styles, opened only when a style has to be derived (styles.xml is otherwise copied untouched).
+   * stripTop(s): the same style without its top border, appended to cellXfs (and its border to borders) when the
+   * template has no such style already. The 3-rate sheet has a first and a last site row and nothing between; a
+   * middle row is the first row without the line across its top.
+   */
+  function readStyles(xml) {
+    if (!xml) return null;
+    var cx = xml.match(/(<cellXfs\b[^>]*>)([\s\S]*?)(<\/cellXfs>)/), bx = xml.match(/(<borders\b[^>]*>)([\s\S]*?)(<\/borders>)/);
+    if (!cx || !bx) return null;
+    var items = function (inner, tag) {
+      return inner.match(new RegExp('<' + tag + '\\b[^>]*\\/>|<' + tag + '\\b[^>]*>[\\s\\S]*?<\\/' + tag + '>', 'g')) || [];
+    };
+    var xfs = items(cx[2], 'xf'), borders = items(bx[2], 'border'), nX = xfs.length, nB = borders.length;
+    return {
+      stripTop: function (s) {
+        var x = xfs[s];
+        if (!x) return s;
+        var bid = Number((x.match(/\bborderId="(\d+)"/) || [])[1] || 0), b = borders[bid];
+        if (!b) return s;
+        var nb = b.replace(/<top\b[^>]*\/>|<top\b[^>]*>[\s\S]*?<\/top>/, '<top/>');
+        if (nb === b) return s;
+        var nbid = borders.indexOf(nb);
+        if (nbid < 0) { borders.push(nb); nbid = borders.length - 1; }
+        var nx = /\bborderId="/.test(x) ? x.replace(/\bborderId="\d+"/, 'borderId="' + nbid + '"') : x.replace(/^<xf\b/, '<xf borderId="' + nbid + '"');
+        var nid = xfs.indexOf(nx);
+        if (nid < 0) { xfs.push(nx); nid = xfs.length - 1; }
+        return nid;
+      },
+      fmtOf: function (s) { var x = xfs[s]; return x ? Number((x.match(/\bnumFmtId="(\d+)"/) || [])[1] || 0) : null; },
+      /** The same style with another number format (appended when the template has no such style). */
+      withFmt: function (s, id) {
+        var x = xfs[s];
+        if (!x || Number((x.match(/\bnumFmtId="(\d+)"/) || [])[1] || 0) === id) return s;
+        var nx = /\bnumFmtId="/.test(x) ? x.replace(/\bnumFmtId="\d+"/, 'numFmtId="' + id + '"') : x.replace(/^<xf\b/, '<xf numFmtId="' + id + '"');
+        if (!/\bapplyNumberFormat="1"/.test(nx)) nx = nx.replace(/\s*\bapplyNumberFormat="[^"]*"/, '').replace(/^<xf\b/, '<xf applyNumberFormat="1"');
+        var nid = xfs.indexOf(nx);
+        if (nid < 0) { xfs.push(nx); nid = xfs.length - 1; }
+        return nid;
+      },
+      changed: function () { return xfs.length !== nX || borders.length !== nB; },
+      xml: function () {
+        return xml
+          .replace(cx[0], function () { return cx[1].replace(/\bcount="\d+"/, 'count="' + xfs.length + '"') + xfs.join('') + cx[3]; })
+          .replace(bx[0], function () { return bx[1].replace(/\bcount="\d+"/, 'count="' + borders.length + '"') + borders.join('') + bx[3]; });
+      },
+    };
+  }
+
+  /**
    * Fill a CES multisite template.
    *
-   * spec = { fuel: 'electricity'|'gas', customer, uplift (p/kWh), totalKwh,
-   *          meters: [ { mpan, top, start (yyyy-mm-dd), site, day, night  (NHH)   |  site, mpan, aq, start (gas),
-   *                      current: { supplier, day, night, sc } (NHH) | { supplier, unit, sc } (gas) } ],
+   * spec = { fuel: 'electricity'|'gas', layout: 'electricity'|'gas'|'three' (defaults to the fuel's),
+   *          customer, uplift (p/kWh), totalKwh,
+   *          meters: [ { mpan, top, start (yyyy-mm-dd), site, day, night  (NHH)   |  site, mpan, aq, start (gas)  |
+   *                      site, start, mpan, day, night, ew (3 rate),
+   *                      current: { supplier, day, night, sc } (NHH) | { supplier, unit, sc } (gas) |
+   *                               { supplier, day, night, ew, sc } (3 rate) } ],
    *          terms: [ { months, suppliers: [ { name, partial, logo: { name, bytes, w, h } | null,
-   *                                             rows: [ { day, night, sc } | { unit, sc } | null, one per meter ] } ] } ] }
+   *                                             rows: [ { day, night, sc } | { unit, sc } | { day, night, ew, sc } | null,
+   *                                                     one per meter ] } ] } ] }
    *
-   * Resolves { bytes, notes }.
+   * Resolves { bytes, notes, layout }.
    */
   function fillMultisite(templateBytes, spec) {
-    var L = LAYOUTS[spec.fuel === 'gas' ? 'gas' : 'electricity'];
+    var L = LAYOUTS[spec.layout] || LAYOUTS[spec.fuel === 'gas' ? 'gas' : 'electricity'];
     var zip = unzip(templateBytes);
     var names = ['xl/worksheets/sheet1.xml', 'xl/workbook.xml', 'xl/sharedStrings.xml', '[Content_Types].xml',
                  'xl/_rels/workbook.xml.rels', 'xl/worksheets/_rels/sheet1.xml.rels', 'xl/drawings/drawing1.xml',
-                 'xl/drawings/_rels/drawing1.xml.rels'];
+                 'xl/drawings/_rels/drawing1.xml.rels', 'xl/styles.xml'];
     return Promise.all(names.map(function (n) { return readPart(zip, n); })).then(function (P) {
       var sheet = P[0], book = P[1], strings = P[2], types = P[3], bookRels = P[4], sheetRels = P[5];
-      var drawing = P[6], drawingRels = P[7];
+      var drawing = P[6], drawingRels = P[7], stylesXml = P[8];
       if (!sheet || !book) throw new Error('the multisite template is missing its worksheet');
       var notes = [];
       var S3 = splitSheet(sheet), T = readRows(S3.body);
@@ -278,26 +372,40 @@
       if (!meters.length) throw new Error('there are no meters to put on the sheet');
       if (!terms.length) throw new Error('there are no terms to put on the sheet');
       var N = meters.length, NS = L.siteRows, NB = L.titles.length;
-      var lastTitle = L.titles[NB - 1];
+      var blockLen = 4 + NS + (L.vsRow ? 1 : 0);      // title, header, headings, the sites, Total Cost, Vs Current
       L.titles.forEach(function (t) {
-        for (var r = t; r <= t + 4 + NS; r++) if (!T[r]) throw new Error('the multisite template does not have the expected rows (row ' + r + ' is missing)');
+        for (var r = t; r < t + blockLen; r++) if (!T[r]) throw new Error('the multisite template does not have the expected rows (row ' + r + ' is missing)');
       });
+
+      // ── the supplier blocks: where each one sits in the template, and how many each term block has ────────
+      var TB = blocksOf(L), W = TB[0].length;
+      var tplAt = {};
+      TB.forEach(function (cols, j) { cols.forEach(function (c, off) { tplAt[c] = { j: j, off: off }; }); });
+      var tplEnd = 0;
+      TB.forEach(function (cols) { tplEnd = Math.max(tplEnd, cols[cols.length - 1]); });
+      var avail = L.titles.map(function (t) {
+        var head = T[t + 1].cells, n = 0;
+        TB.forEach(function (cols, j) { if (head[cols[0]]) n = j + 1; });
+        return n || TB.length;
+      });
+      // the template block a supplier's cells are drawn from, in a given term block (and, for the widths, overall)
+      var srcBlock = function (b, j) { return L.styleBlock != null ? L.styleBlock : Math.min(j, avail[b] - 1); };
+      var colBlock = function (j) { return L.styleBlock != null ? L.styleBlock : Math.min(j, TB.length - 1); };
 
       // ── how many supplier blocks the sheet needs: the most any term has ──────────────────────
       var S = 0;
       terms.forEach(function (t) { S = Math.max(S, (t.suppliers || []).length); });
-      var supCol = function (j, off) { return L.supStart + j * L.supWidth + off; };
-      var tplCol = function (j, off) { return L.supStart + Math.min(j, L.supBlocks - 1) * L.supWidth + off; };
-      var lastCol = Math.max(L.supStart - 1, supCol(S - 1, L.supWidth - 1));
+      var supCol = function (j, off) { return L.supStart + j * W + off; };
+      var lastCol = Math.max(L.supStart - 1, supCol(S - 1, W - 1));
 
       // ── the merges, read per block and per role so they can be laid down again at any size ─────
-      var merges = [];
       var mergeRe = /<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g, mm;
       var roleOf = function (b, r) {
-        var t = L.titles[b], off = r - t;
+        var off = r - L.titles[b];
         if (off === 0) return 'title'; if (off === 1) return 'head'; if (off === 2) return 'cols';
         if (off >= 3 && off < 3 + NS) return 'site';
-        if (off === 3 + NS) return 'tot'; if (off === 4 + NS) return 'vs';
+        if (off === 3 + NS) return 'tot';
+        if (L.vsRow && off === 4 + NS) return 'vs';
         return null;
       };
       var byBlock = L.titles.map(function () { return []; }), preMerges = [], footMerges = [];
@@ -306,15 +414,27 @@
         if (r1 < L.titles[0]) { preMerges.push([c1, r1, c2, r2]); continue; }
         if (r1 >= L.footer) { footMerges.push([c1, r1, c2, r2]); continue; }
         var b = -1;
-        for (var k = 0; k < NB; k++) if (r1 >= L.titles[k] && r1 <= L.titles[k] + 4 + NS) b = k;
+        for (var k = 0; k < NB; k++) if (r1 >= L.titles[k] && r1 < L.titles[k] + blockLen) b = k;
         var role = b >= 0 ? roleOf(b, r1) : null;
         if (!role || role === 'site') { notes.push('A merged cell in the template at ' + mm[1] + mm[2] + ' was not carried over.'); continue; }
-        if (c1 < L.supStart) byBlock[b].push({ role: role, dr: r2 - r1, left: [c1, c2] });
-        else {
-          var j0 = Math.floor((c1 - L.supStart) / L.supWidth), off0 = (c1 - L.supStart) % L.supWidth;
-          byBlock[b].push({ role: role, dr: r2 - r1, j: j0, off: off0, span: c2 - c1 });
-        }
+        if (c1 < L.supStart) { byBlock[b].push({ role: role, dr: r2 - r1, left: [c1, c2] }); continue; }
+        var a1 = tplAt[c1], a2 = tplAt[c2];
+        if (!a1 || !a2 || a1.j !== a2.j) { notes.push('A merged cell in the template at ' + mm[1] + mm[2] + ' was not carried over.'); continue; }
+        byBlock[b].push({ role: role, dr: r2 - r1, j: a1.j, off: a1.off, span: a2.off - a1.off });
       }
+
+      // ── styles a middle site row needs (the 3-rate sheet has none of its own) ───────────────
+      var styleBook = null, midCache = {};
+      var styleOps = function () {
+        if (!styleBook) styleBook = readStyles(stylesXml) || { stripTop: function (x) { return x; }, fmtOf: function () { return null; },
+                                                               withFmt: function (x) { return x; }, changed: function () { return false; } };
+        return styleBook;
+      };
+      var midStyle = function (s) {
+        if (s == null) return s;
+        if (midCache[s] == null) midCache[s] = String(styleOps().stripTop(Number(s)));
+        return midCache[s];
+      };
 
       // ── the rows ───────────────────────────────────────────────────────────────────────────
       var out = [];          // { r, attrs, cells: { col: cellSpec } }
@@ -331,11 +451,14 @@
       var copyLeft = function (row, t) {
         Object.keys(t.cells).forEach(function (c) { c = Number(c); if (c < L.supStart) row.cells[c] = carry(t.cells[c]); });
       };
-      // the supplier area for `count` suppliers, each from its template block
-      var copySup = function (row, t, count) {
-        for (var j = 0; j < count; j++) for (var off = 0; off < L.supWidth; off++) {
-          var tc = t.cells[tplCol(j, off)];
-          if (tc) row.cells[supCol(j, off)] = carry(tc);
+      // the supplier area for `count` suppliers, each from its template block in template term block b
+      var copySup = function (row, t, count, b) {
+        for (var j = 0; j < count; j++) {
+          var src = TB[srcBlock(b, j)];
+          for (var off = 0; off < W; off++) {
+            var tc = t.cells[src[off]];
+            if (tc) row.cells[supCol(j, off)] = carry(tc);
+          }
         }
       };
       var setCell = function (row, col, kind, value, tplRowCells) {
@@ -350,43 +473,61 @@
       terms.forEach(function (term, k) {
         var b = Math.min(k, NB - 1), t0 = L.titles[b];
         var sups = term.suppliers || [];
-        var B = { sups: sups };
+        var B = { sups: sups, b: b };
         B.title = emit(t0, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length);
+          copyLeft(row, t); copySup(row, t, sups.length, b);
           setCell(row, 2, 'str', term.months + ' Months', t.cells);
         });
         B.head = emit(t0 + 1, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length);
+          copyLeft(row, t); copySup(row, t, sups.length, b);
           setCell(row, L.cust, 'str', spec.customer || '', t.cells);
           sups.forEach(function (s, j) {
-            // the template's sample names (gas: Ecotricity, EDF ...) never survive: every name cell is written
-            for (var off = 0; off < L.supWidth; off++) {
+            // the template's sample names (gas: Ecotricity, EDF ...; 3 rate: Crown Gas & Power, Pozitive ...) never survive
+            for (var off = 0; off < W; off++) {
               var c = supCol(j, off);
               if (row.cells[c] && row.cells[c].kind === 'label') row.cells[c] = { s: row.cells[c].s, other: row.cells[c].other, kind: 'blank' };
             }
             setCell(row, supCol(j, 0), 'str', s.name);
           });
         });
-        B.cols = emit(t0 + 2, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length); });
+        B.cols = emit(t0 + 2, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length, b); });
         B.s0 = R + 1;
         meters.forEach(function (m, i) {
-          var shapeRow = N === 1 ? t0 + 2 + NS : (i === 0 ? t0 + 3 : (i === N - 1 ? t0 + 2 + NS : t0 + 4));
-          emit(shapeRow, function (row, t) {
+          var shape = N === 1 ? 'last' : (i === 0 ? 'first' : (i === N - 1 ? 'last' : 'mid'));
+          var synth = shape === 'mid' && NS < 3;        // no middle row in the template: the first, without its top line
+          var at = function (tb) {
+            var tt = L.titles[tb];
+            return shape === 'first' || synth ? tt + 3 : (shape === 'last' ? tt + 2 + NS : tt + 4);
+          };
+          var sb = L.siteStyleTerm != null ? L.siteStyleTerm : b;
+          var tL = T[at(b)], tS = T[at(sb)], tLF = T[L.titles[b] + 3], tSF = T[L.titles[sb] + 3];
+          // the cell's style: a middle row's without its top line, and (3 rate) its column's one number format
+          var st = function (s, col, first) {
+            if (s == null) return s;
+            if (synth) s = midStyle(s);
+            var want = L.fmtCols && L.fmtCols[col] != null ? L.fmtCols[col]
+                     : (L.sameFmtDown && first && first.s != null ? styleOps().fmtOf(Number(first.s)) : null);
+            return want == null ? s : String(styleOps().withFmt(Number(s), want));
+          };
+          emit(at(b), function (row) {
             // style only: the template's sample formulas and values never survive
-            Object.keys(t.cells).forEach(function (c) {
+            Object.keys(tL.cells).forEach(function (c) {
               c = Number(c);
-              if (c < L.supStart) row.cells[c] = { s: t.cells[c].s, other: t.cells[c].other, kind: 'blank' };
+              if (c < L.supStart) row.cells[c] = { s: st(tL.cells[c].s, c, tLF.cells[c]), other: tL.cells[c].other, kind: 'blank' };
             });
-            for (var j = 0; j < sups.length; j++) for (var off = 0; off < L.supWidth; off++) {
-              var tc = t.cells[tplCol(j, off)];
-              if (tc) row.cells[supCol(j, off)] = { s: tc.s, other: tc.other, kind: 'blank' };
+            for (var j = 0; j < sups.length; j++) {
+              var src = TB[srcBlock(sb, j)];
+              for (var off = 0; off < W; off++) {
+                var tc = tS.cells[src[off]];
+                if (tc) row.cells[supCol(j, off)] = { s: st(tc.s, null, tSF.cells[src[off]]), other: tc.other, kind: 'blank' };
+              }
             }
             fillSiteRow(L, row, m, sups, i, supCol);
           });
         });
         B.s1 = R;
         B.tot = emit(t0 + 3 + NS, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length);
+          copyLeft(row, t); copySup(row, t, sups.length, b);
           var ct = colName(L.col.curTotal);
           setCell(row, L.curTotValue, 'f', 'SUM(' + ct + B.s0 + ':' + ct + B.s1 + ')', t.cells);
           sups.forEach(function (s, j) {
@@ -395,8 +536,8 @@
           });
         });
         if (firstTot == null) firstTot = B.tot;
-        B.vs = emit(t0 + 4 + NS, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length);
+        if (L.vsRow) B.vs = emit(t0 + 4 + NS, function (row, t) {
+          copyLeft(row, t); copySup(row, t, sups.length, b);
           sups.forEach(function (s, j) {
             var sum = colName(supCol(j, L.sup.totValue)) + B.tot;
             var base = '$' + colName(L.curTotValue) + '$' + firstTot;
@@ -410,11 +551,11 @@
             setCell(row, supCol(j, L.sup.vsValue), 'f', f);
           });
         });
-        if (k < terms.length - 1) {
-          // the spacer after this block: the template's own (the one after its first or second block)
-          var gap = L.titles[Math.min(b, NB - 2)] + 5 + NS;
-          if (gap < L.titles[Math.min(b, NB - 2) + 1]) emit(gap, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length); });
-        }
+        // the spacer rows after this block: the template's own (after its first or second block); after the last
+        // block, whatever the template has between its last block and the footer (the 3-rate sheet: rows 24-25)
+        var gb = k < terms.length - 1 ? Math.min(b, NB - 2) : NB - 1;
+        var g0 = L.titles[gb] + blockLen, g1 = k < terms.length - 1 ? (gb + 1 < NB ? L.titles[gb + 1] : g0) : L.footer;
+        for (var g = g0; g < g1; g++) emit(g, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length, gb); });
         blocks.push(B);
       });
       // the footer: the note, the commission paragraph and everything below, as the template has them
@@ -427,6 +568,18 @@
           out.push(row);
           if (r + delta > R) R = r + delta;
         });
+
+      // A supplier logo sits above the name in the header row. CES's NHH and gas headers are 60-odd points tall;
+      // the 3-rate one is 28, which would put the logo on the name: that row is made tall enough for both.
+      var LOGO_HEAD_PT = 39;
+      blocks.forEach(function (B) {
+        if (!B.sups.some(function (s) { return s.logo && s.logo.bytes; })) return;
+        var row = out[B.head - 1];
+        var ht = Number(((row.attrs || '').match(/\bht="([\d.]+)"/) || [])[1]) || 15;
+        if (ht >= LOGO_HEAD_PT) return;
+        row.attrs = /\bht="/.test(row.attrs) ? row.attrs.replace(/\bht="[\d.]+"/, 'ht="' + LOGO_HEAD_PT + '"') : (row.attrs + ' ht="' + LOGO_HEAD_PT + '"');
+        if (!/\bcustomHeight=/.test(row.attrs)) row.attrs += ' customHeight="1"';
+      });
 
       out.forEach(function (row) { Object.keys(row.cells).forEach(function (c) { if (row.cells[c] && Number(c) > lastCol) lastCol = Number(c); }); });
       var body = out.map(function (row) {
@@ -443,14 +596,14 @@
       var mref = function (c1, r1, c2, r2) { return '<mergeCell ref="' + colName(c1) + r1 + ':' + colName(c2) + r2 + '"/>'; };
       var mOut = [];
       preMerges.forEach(function (m) { mOut.push(mref(m[0], m[1], m[2], m[3])); });
-      blocks.forEach(function (B, k) {
-        var b = Math.min(k, NB - 1);
+      blocks.forEach(function (B) {
         var rowOf = { title: B.title, head: B.head, cols: B.cols, tot: B.tot, vs: B.vs };
-        byBlock[b].forEach(function (m) {
+        byBlock[B.b].forEach(function (m) {
           var r = rowOf[m.role];
+          if (r == null) return;
           if (m.left) { mOut.push(mref(m.left[0], r, m.left[1], r + m.dr)); return; }
           for (var j = 0; j < B.sups.length; j++) {
-            if (Math.min(j, L.supBlocks - 1) !== m.j) continue;
+            if (srcBlock(B.b, j) !== m.j) continue;
             var c = supCol(j, m.off);
             mOut.push(mref(c, r, c + m.span, r + m.dr));
           }
@@ -464,14 +617,17 @@
       colsXml.replace(/<col\b([^>]*?)\/>/g, function (_, a) {
         var mn = Number((a.match(/\bmin="(\d+)"/) || [])[1]), mx = Number((a.match(/\bmax="(\d+)"/) || [])[1]);
         var rest = a.replace(/\s*\bmin="\d+"/, '').replace(/\s*\bmax="\d+"/, '').trim();
-        for (var c = mn; c <= mx; c++) tplCols[c] = rest;
+        for (var c = mn; c <= Math.min(mx, tplEnd + 1); c++) tplCols[c] = rest;
         return '';
       });
       var outCols = {};
       for (var c = 1; c < L.supStart; c++) if (tplCols[c] != null) outCols[c] = tplCols[c];
-      for (var j = 0; j < S; j++) for (var off = 0; off < L.supWidth; off++) {
-        var tcd = tplCols[tplCol(j, off)];
-        if (tcd != null) outCols[supCol(j, off)] = tcd;
+      for (var j = 0; j < S; j++) {
+        var srcCols = TB[colBlock(j)];
+        for (var off = 0; off < W; off++) {
+          var tcd = tplCols[srcCols[off]];
+          if (tcd != null) outCols[supCol(j, off)] = tcd;
+        }
       }
       var defW = Number((S3.head.match(/<sheetFormatPr[^>]*\bdefaultColWidth="([\d.]+)"/) || [])[1]) || 8.7109375;
       var hide = function (c) {
@@ -482,8 +638,29 @@
       };
       L.hideCols.forEach(hide);
       for (var j2 = 0; j2 < S; j2++) L.hideSupOffsets.forEach(function (o) { hide(supCol(j2, o)); });
+      // Columns that grow to their longest text, never narrower than CES made them. The 3-rate sheet's site column is
+      // 31 wide and cut "91- 95 West Hill Road, Bournemouth, BH2 5PQ" off at the date; its current-supplier column
+      // is 11 wide, which CES's "Crown" fits and "Crown Gas & Power" does not (it wrapped over the row below).
+      (L.fit || []).forEach(function (fc) {
+        var col = fc[0], per = fc[1], key = fc[2], longest = 0;
+        meters.forEach(function (m) {
+          var v = key === 'supplier' ? (m.current || {}).supplier : m[key];
+          longest = Math.max(longest, String(v == null ? '' : v).length);
+        });
+        var need = Math.min(90, Math.ceil(longest * per) + 2);
+        var sa = outCols[col];
+        var w0 = sa ? Number((sa.match(/\bwidth="([\d.]+)"/) || [])[1]) : defW;
+        if (need > (isFinite(w0) ? w0 : defW)) {
+          var restA = (sa || '').replace(/\s*\bwidth="[^"]*"/, '').replace(/\s*\bbestFit="[^"]*"/, '').replace(/\s*\bcustomWidth="[^"]*"/, '').trim();
+          outCols[col] = ('width="' + need + '" ' + restA + ' customWidth="1"').replace(/\s+/g, ' ');
+        }
+      });
       var colsOut = Object.keys(outCols).map(Number).sort(function (a, b) { return a - b; })
         .map(function (c) { return '<col min="' + c + '" max="' + c + '" ' + outCols[c] + '/>'; }).join('');
+      // what the template set for every column after its last supplier (the gas and 3-rate sheets' style for the
+      // empty columns), after the output's last supplier
+      var colEnd = Math.max(L.supStart - 1, supCol(S - 1, W - 1));
+      if (tplCols[tplEnd + 1] != null) colsOut += '<col min="' + (colEnd + 1) + '" max="16384" ' + tplCols[tplEnd + 1] + '/>';
 
       var head = S3.head.replace(/<cols>[\s\S]*?<\/cols>/, colsOut ? '<cols>' + colsOut + '</cols>' : '')
         .replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:' + colName(lastCol) + R + '"/>')
@@ -508,13 +685,13 @@
           if (!lg || !lg.bytes || !(lg.w > 0) || !(lg.h > 0)) return;
           if (!media[lg.name]) { mediaN += 1; media[lg.name] = { n: mediaN, bytes: lg.bytes }; }
           var width = 0;
-          for (var off = 0; off < L.supWidth; off++) width += colPx(supCol(j, off));
+          for (var off = 0; off < W; off++) width += colPx(supCol(j, off));
           var h = 20, w = Math.round(lg.w * h / lg.h);
           var maxW = Math.max(24, Math.min(110, width - 16));
           if (w > maxW) { h = Math.max(8, Math.round(h * maxW / w)); w = maxW; }
           // centred over the block, near the top of the header cell, clear of the centred name below it
           var x = Math.max(0, Math.round((width - w) / 2)), c0 = supCol(j, 0);
-          while (c0 < supCol(j, L.supWidth - 1) && x >= colPx(c0)) { x -= colPx(c0); c0 += 1; }
+          while (c0 < supCol(j, W - 1) && x >= colPx(c0)) { x -= colPx(c0); c0 += 1; }
           pics.push({ col: c0 - 1, colOff: x * 9525, row: B.head - 1, rowOff: 5 * 9525, cx: w * 9525, cy: h * 9525,
                       media: media[lg.name].n, name: s.name });
         });
@@ -553,7 +730,7 @@
             + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + mediaRels + '</Relationships>' });
         }
       } else if (pics.length) {
-        // The gas template has no drawing: one is added, with its relationship and content type.
+        // The gas and 3-rate templates have no drawing: one is added, with its relationship and content type.
         added.push({ name: 'xl/drawings/drawing1.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
           + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
           + picXml + '</xdr:wsDr>' });
@@ -577,18 +754,21 @@
       }
 
       edits['xl/worksheets/sheet1.xml'] = head + body + tail;
+      if (styleBook && styleBook.changed()) edits['xl/styles.xml'] = styleBook.xml();
 
       // Every formula is written without a cached value: Excel and LibreOffice must calculate on opening.
       var calc = book.match(/<calcPr\b[^>]*\/>/);
       if (calc) {
-        var c2 = calc[0].indexOf('fullCalcOnLoad') >= 0 ? calc[0].replace(/fullCalcOnLoad="[^"]*"/, 'fullCalcOnLoad="1"')
-                                                        : calc[0].replace(/\/>$/, ' fullCalcOnLoad="1"/>');
-        book = book.replace(calc[0], c2);
+        var c2c = calc[0].indexOf('fullCalcOnLoad') >= 0 ? calc[0].replace(/fullCalcOnLoad="[^"]*"/, 'fullCalcOnLoad="1"')
+                                                         : calc[0].replace(/\/>$/, ' fullCalcOnLoad="1"/>');
+        book = book.replace(calc[0], c2c);
       } else book = book.replace('</workbook>', '<calcPr fullCalcOnLoad="1"/></workbook>');
+      // CES's 3-rate workbook was saved with its window minimised: Excel opened it as an empty grey frame.
+      book = book.replace(/(<workbookView\b[^>]*?)\s+minimized="(?:1|true)"/, '$1');
       edits['xl/workbook.xml'] = book;
 
       // The commission sentence, as CES fill it by hand ("0.8p/kwh or estimated annual value of £813.70").
-      if (strings) {
+      if (strings && L.commission) {
         var filled = fillCommission(strings, spec.uplift, spec.totalKwh);
         if (!filled.done) notes.push('The commission sentence was not found in the template, so it is as CES left it.');
         edits['xl/sharedStrings.xml'] = filled.xml;
@@ -598,8 +778,12 @@
         if (types) types = types.replace(/<Override PartName="\/xl\/calcChain\.xml"[^>]*\/>/, '');
         if (bookRels) edits['xl/_rels/workbook.xml.rels'] = bookRels.replace(/<Relationship[^>]*calcChain\.xml"[^>]*\/>/, '');
       }
+      // Excel for the web leaves deleted content in a "[trash]" folder of the zip (the 3-rate template carries one):
+      // nothing refers to it, so it does not go out with a customer's quote.
+      zip.entries.forEach(function (e) { if (/^\[trash\]\//.test(e.name)) drop.push(e.name); });
       if (types) edits['[Content_Types].xml'] = types;
-      return { bytes: rezip(zip, edits, drop, added), notes: notes, layout: { rows: R, lastCol: colName(lastCol), blocks: blocks } };
+      return { bytes: rezip(zip, edits, drop, added), notes: notes,
+               layout: { key: L.key, rows: R, lastCol: colName(lastCol), blocks: blocks } };
     });
   }
 
@@ -621,9 +805,11 @@
       put(C.aq, 'n', n(m.aq));
       put(C.start, 'n', serial(m.start));
       put(C.curSupplier, 'str', cur.supplier || '');
-      put(C.curUnit, 'n', n(cur.unit));
-      put(C.curSc, 'n', n(cur.sc));
-      put(C.curTotal, 'f', gasTotal(colName(C.curUnit), colName(C.curSc), r));
+      if (cur.known !== false) {
+        put(C.curUnit, 'n', n(cur.unit));
+        put(C.curSc, 'n', n(cur.sc));
+        put(C.curTotal, 'f', gasTotal(colName(C.curUnit), colName(C.curSc), r));
+      }
       sups.forEach(function (s, j) {
         var q = (s.rows || [])[i];
         var tc = supCol(j, L.sup.total);
@@ -634,6 +820,39 @@
       });
       return;
     }
+    if (L.key === 'three') {
+      put(C.site, 'str', m.site || '');
+      put(C.start, 'n', serial(m.start));
+      // The MPAN column is formatted "0" on this sheet: CES typed the MPAN as a number.
+      var mp = String(m.mpan || '');
+      put(C.mpan, /^[1-9]\d{0,14}$/.test(mp) ? 'n' : 'str', mp);
+      // A register the meter does not have is left empty, as on CES's own sheet (the single-rate row has a Day EAC only).
+      var eac = function (v) { return v == null || v === '' || !(Number(v) > 0) ? null : num(v); };
+      put(C.day, 'n', eac(m.day));
+      put(C.night, 'n', eac(m.night));
+      put(C.ew, 'n', eac(m.ew));
+      put(C.utility, 'str', 'Elec');
+      put(C.curSupplier, 'str', cur.supplier || '');
+      if (cur.known !== false) {
+        put(C.curDay, 'n', n(cur.day));
+        put(C.curNight, 'n', n(cur.night));
+        put(C.curEw, 'n', n(cur.ew));
+        put(C.curSc, 'n', n(cur.sc));
+        put(C.curTotal, 'f', threeTotal(L, colName(C.curDay), colName(C.curNight), colName(C.curEw), colName(C.curSc), r, colName(C.curFits)));
+      }
+      sups.forEach(function (s, j) {
+        var q = (s.rows || [])[i];
+        var tc = supCol(j, L.sup.total);
+        if (!q) { put(tc, 'str', NO_PRICE); return; }
+        put(supCol(j, L.sup.day), 'n', n(q.day));
+        put(supCol(j, L.sup.night), 'n', n(q.night));
+        put(supCol(j, L.sup.ew), 'n', n(q.ew));
+        put(supCol(j, L.sup.sc), 'n', n(q.sc));
+        put(tc, 'f', threeTotal(L, colName(supCol(j, L.sup.day)), colName(supCol(j, L.sup.night)), colName(supCol(j, L.sup.ew)),
+                                colName(supCol(j, L.sup.sc)), r, null));
+      });
+      return;
+    }
     put(C.mpan, 'str', m.mpan || '');
     put(C.top, 'str', m.top || '');
     put(C.start, 'n', serial(m.start));
@@ -641,10 +860,13 @@
     put(C.day, 'n', n(m.day == null ? 0 : m.day));
     put(C.night, 'n', n(m.night == null ? 0 : m.night));
     put(C.curSupplier, 'str', cur.supplier || '');
-    put(C.curDay, 'n', n(cur.day));
-    put(C.curNight, 'n', n(cur.night));
-    put(C.curSc, 'n', n(cur.sc));
-    put(C.curTotal, 'f', nhhTotal(colName(C.curDay), colName(C.curNight), colName(C.curCap), colName(C.curFits), colName(C.curSc), r));
+    // a current contract that could not be costed is left off (known: false), not half shown
+    if (cur.known !== false) {
+      put(C.curDay, 'n', n(cur.day));
+      put(C.curNight, 'n', n(cur.night));
+      put(C.curSc, 'n', n(cur.sc));
+      put(C.curTotal, 'f', nhhTotal(colName(C.curDay), colName(C.curNight), colName(C.curCap), colName(C.curFits), colName(C.curSc), r));
+    }
     sups.forEach(function (s, j) {
       var q = (s.rows || [])[i];
       var tc = supCol(j, L.sup.total);
@@ -662,6 +884,12 @@
       + S + r + '*365)/100+(' + F + r + '*$F' + r + '+' + F + r + '*$G' + r + ')/100';
   }
   function gasTotal(U, S, r) { return '(' + U + r + '*$D' + r + ')/100+(' + S + r + '*365)/100'; }
+  /** 3 rate: "(J5*$E5)/100+(K5*$F5)/100+(L5*$G5)/100+(N5*365)/100+(M5*(E5+F5+G5))/100"; a supplier's has no FITs. */
+  function threeTotal(L, D, Nt, Ew, S, r, F) {
+    var e = colName(L.col.day), f = colName(L.col.night), g = colName(L.col.ew);
+    var x = '(' + D + r + '*$' + e + r + ')/100+(' + Nt + r + '*$' + f + r + ')/100+(' + Ew + r + '*$' + g + r + ')/100+(' + S + r + '*365)/100';
+    return F ? x + '+(' + F + r + '*(' + e + r + '+' + f + r + '+' + g + r + '))/100' : x;
+  }
 
   /** The commission placeholders in CES's disclaimer (NHH: "include p/kwh or estimated annual value of £ commission"). */
   function fillCommission(xml, uplift, totalKwh) {
@@ -689,10 +917,16 @@
   // here exactly what it costs on Price a meter.
   // ═════════════════════════════════════════════════════════════════════════════════════════
   var REGS = { single: ['total'], day_night: ['day', 'night'], eve_weekend: ['day', 'ew'], day_night_ew: ['day', 'night', 'ew'], off_peak: ['night'] };
-  // The meter types the sheet can carry: it has a Day and a Night column and nothing else.
-  var SHEET_TYPES = { single: 'Standard', day_night: 'Economy 7', off_peak: 'Off peak' };
+  // CES's names for the meter types (the desk's Registers list), in the order the desk lists them.
   var TYPE_WORDS = { single: 'Standard', day_night: 'Economy 7', eve_weekend: 'Evening / weekend',
                      day_night_ew: 'Evening / weekend / night', off_peak: 'Off peak' };
+  // 15 Dec 2026 (CES): "for any eve/weekend meter please use the attached multisite formatting". An electricity list
+  // with one of these on it goes on CES's Elec Multisite 3 rates sheet, every meter of it.
+  var EW_TYPES = { eve_weekend: 1, day_night_ew: 1 };
+  // The split a meter of these types is given when none is held on it: the one every such meter in the portfolio
+  // holds (34 evening/weekend meters at 80/20, 46 three-register meters at 60/20/20, 15 Dec 2026).
+  var DEFAULT_SPLIT = { eve_weekend: { day: 80, ew: 20 }, day_night_ew: { day: 60, night: 20, ew: 20 } };
+  var REG_WORDS = { day: 'day', night: 'night', ew: 'evening & weekend' };
 
   /** The kWh object energyCost reads, from a basket entry. */
   function kwhOf(e) {
@@ -703,6 +937,7 @@
     else {
       if (regs.indexOf('day') >= 0) k.day = v(e.kwh.day);
       if (regs.indexOf('night') >= 0) k.night = v(e.kwh.night);
+      if (regs.indexOf('ew') >= 0) k.ew = v(e.kwh.ew);
       k.total = k.day + k.night + k.ew;
     }
     return k;
@@ -744,6 +979,44 @@
     var sk = sheetKwh(k);
     return ((cols.day || 0) * sk.day + (cols.night || 0) * sk.night) / 100;
   }
+  /** The 3-rate sheet's Day, Night and Ev/Wkend EAC for this consumption. */
+  function sheetKwh3(k) {
+    if (k.regs.length === 1 && k.regs[0] === 'total') return { day: k.total, night: 0, ew: 0 };
+    if (k.regs.length === 1 && k.regs[0] === 'night') return { day: 0, night: k.night || k.total, ew: 0 };
+    return { day: k.day, night: k.night, ew: k.ew };
+  }
+  /**
+   * The rates for the 3-rate sheet's Day, Night and Ev/Wkend columns, so that CES's row formula comes to exactly what
+   * energyCost charged. Same branches, in the same order, as energyCost. A rate is shown for each register the meter
+   * has; a price that is one rate for the whole meter shows it against every register with consumption (CES's own
+   * sheet: Crown 21.831 in all three columns).
+   */
+  function sheetRates3(normRegs, rates, k, rs) {
+    var x = normRegs(rates, rs), u = x.u, d = x.d, nt = x.nt, ew = x.ew;
+    var multi = k.regs.length > 1, sk = sheetKwh3(k);
+    var has = function (r) { return k.regs.indexOf(r) >= 0; };
+    var whole = function (v) { return { day: sk.day ? v : null, night: sk.night ? v : null, ew: sk.ew ? v : null }; };
+    if (u != null) return whole(u);
+    if (d != null && nt != null) {
+      if (!multi) return whole(d);
+      // the evening/weekend kWh at the evening/weekend rate, or at the day rate when the price has none
+      return { day: d, night: has('night') ? nt : null, ew: has('ew') ? (ew != null ? ew : d) : null };
+    }
+    if (d != null && ew != null && nt == null) {
+      if (!multi) return whole(d);
+      // no night register on this tariff: night kWh at the day rate
+      return { day: d, night: has('night') ? d : null, ew: has('ew') ? ew : null };
+    }
+    var oneIsWhole = rs == null || rs === 'single' || rs === 'any';
+    var single = d != null ? d : (nt != null ? nt : null);
+    if (single != null && oneIsWhole) return whole(single);
+    if (nt != null && d == null && k.regs.length === 1 && k.regs[0] === 'night') return { day: null, night: nt, ew: null };
+    return null;
+  }
+  function sheetEnergy3(cols, k) {
+    var sk = sheetKwh3(k);
+    return ((cols.day || 0) * sk.day + (cols.night || 0) * sk.night + (cols.ew || 0) * sk.ew) / 100;
+  }
 
   /**
    * One meter's answer from pricing_match_rates, as Price a meter reads it: the sale-type gate (the supplier the meter is
@@ -763,13 +1036,17 @@
       var en = ctx.energyCost(x, k, r.rate_structure);
       if (!en) return;
       var sc = Number(r.standing_charge_p_day) || 0;
+      // The sheet must show what the desk charged: the rates for each sheet's columns, kept only when that sheet's
+      // own formula adds up to the desk's figure (the NHH sheet has no Ev/Wkend column; the 3-rate sheet has).
       var cols = sheetRates(ctx.normRegs, x, k, r.rate_structure);
-      // The sheet must show what the desk charged. A price whose columns would not add up is left out, and counted.
-      if (!cols || Math.abs(sheetEnergy(cols, k) - en.energy) > 0.005) { misfit++; return; }
+      if (cols && Math.abs(sheetEnergy(cols, k) - en.energy) > 0.005) cols = null;
+      var cols3 = sheetRates3(ctx.normRegs, x, k, r.rate_structure);
+      if (cols3 && Math.abs(sheetEnergy3(cols3, k) - en.energy) > 0.005) cols3 = null;
+      if (!cols && !cols3) { misfit++; return; }
       var annual = en.energy + sc * 365 / 100;
       var key = r.supplier_key + '|' + r.term_months;
       if (!best[key] || annual < best[key].annual) {
-        best[key] = { supplier_key: r.supplier_key, term: Number(r.term_months), annual: annual, cols: cols, sc: sc,
+        best[key] = { supplier_key: r.supplier_key, term: Number(r.term_months), annual: annual, cols: cols, cols3: cols3, sc: sc,
                       product: r.product_display || r.product_name || '', stale: !!r.stale, basis: en.basis, sale: r.sale_type };
       }
     });
@@ -780,14 +1057,16 @@
     var c = e.current || {};
     var k = kwhOf(e);
     var n = function (v) { if (v == null || String(v).trim() === '') return null; var x = Number(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
-    var rates = { u: n(c.u), d: n(c.d), nt: n(c.nt), ew: null };
+    var rates = { u: n(c.u), d: n(c.d), nt: n(c.nt), ew: n(c.ew) };
     var sc = n(c.sc);
-    if (rates.u == null && rates.d == null && rates.nt == null && sc == null) return { cols: null, sc: null, annual: null, known: false };
+    if (rates.u == null && rates.d == null && rates.nt == null && rates.ew == null && sc == null) return { cols: null, cols3: null, sc: null, annual: null, known: false };
     var en = ctx.energyCost(rates, k, null);
     var cols = en ? sheetRates(ctx.normRegs, rates, k, null) : null;
     if (cols && Math.abs(sheetEnergy(cols, k) - en.energy) > 0.005) cols = null;
+    var cols3 = en ? sheetRates3(ctx.normRegs, rates, k, null) : null;
+    if (cols3 && Math.abs(sheetEnergy3(cols3, k) - en.energy) > 0.005) cols3 = null;
     var annual = en ? en.energy + (sc || 0) * 365 / 100 : null;
-    return { cols: cols, sc: sc, annual: isFinite(annual) ? annual : null, known: !!en };
+    return { cols: cols, cols3: cols3, sc: sc, annual: isFinite(annual) ? annual : null, known: !!en };
   }
 
   /**
@@ -847,9 +1126,12 @@
     '.ms-root td input.ms-r{width:70px;text-align:right;font-family:"JetBrains Mono",monospace}',
     '.ms-root td input.ms-d{width:138px}',
     '.ms-root td input.ms-s{width:130px}',
-    '.ms-root td select{width:118px}',
+    '.ms-root td select{width:196px}',
     '.ms-root .ms-stack{display:flex;flex-direction:column;gap:4px}',
-    '.ms-root .ms-stack span{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;width:40px;flex:none}',
+    '.ms-root .ms-stack span{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;width:58px;flex:none}',
+    '.ms-root .ms-rates{display:grid;grid-template-columns:repeat(2,70px);gap:4px 5px}',
+    '.ms-root .ms-rates div{display:flex;flex-direction:column;gap:1px}',
+    '.ms-root .ms-rates span{font-size:9.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;line-height:1.2}',
     '.ms-root .ms-inl{display:flex;gap:5px;align-items:center;flex-wrap:nowrap}',
     '.ms-root .ms-small{font-size:11.5px;color:var(--muted);line-height:1.45}',
     '.ms-root .ms-site{min-width:210px;max-width:300px;line-height:1.4}',
@@ -884,7 +1166,7 @@
       var st = document.createElement('style'); st.id = 'ms-style'; st.textContent = CSS; document.head.appendChild(st);
     }
     var S = { basket: [], found: [], foundCust: [], terms: [12, 24, 36], uplift: '0.00', threshold: 60, e7Day: 75,
-              customer: '', customerAuto: true, off: {}, live: null, run: null, busy: false, seq: 0 };
+              customer: '', customerAuto: true, off: {}, live: null, run: null, busy: false, seq: 0, nid: 0 };
     var $ = function (id) { return host.querySelector('#' + id); };
     var ALL_TERMS = [12, 18, 24, 30, 36, 48, 60];
     var londonToday = function () {
@@ -905,7 +1187,8 @@
     host.innerHTML = ''
       + '<div class="card"><h2>NHH &amp; Gas Multisite generator</h2>'
       + '<div class="sub keep">Tick the meters, check each one\'s start date and consumption, then build CES\'s own multisite sheet '
-      + '(HH Multi site v3 for NHH electricity, Gas Multisite v3 for gas) from the live pricebooks, separated by supplier and term. '
+      + '(HH Multi site v3 for NHH electricity; Elec Multisite 3 rates when any meter on the list is evening / weekend; '
+      + 'Gas Multisite v3 for gas) from the live pricebooks, separated by supplier and term. '
       + 'Every meter is priced the way Price a meter prices it. One workbook per fuel. Only your login sees this page.</div></div>'
       + '<div class="card"><div class="ms-h3">1. Find meters</div>'
       + '<div class="ms-bar"><input id="msQ" type="search" placeholder="MPAN / MPRN, customer, site or postcode" autocomplete="off">'
@@ -954,7 +1237,7 @@
       if (!(isFinite(v) && v > 0 && v < 100)) { this.classList.add('bad-num'); return; }
       S.e7Day = v; this.classList.remove('bad-num');
       // the meters split by the old share (not one held on the meter, not one typed in) take the new one
-      var moved = S.basket.filter(function (e) { return e.ready && !e.blocked && /^assumed /.test(e.kwhNote || ''); });
+      var moved = S.basket.filter(function (e) { return e.ready && !e.blocked && e.rs === 'day_night' && /^assumed /.test(e.kwhNote || ''); });
       moved.forEach(function (e) { setKwh(e, kwhOf(e).total, null); });
       if (moved.length) { paintBasket(); markStale(); }
     });
@@ -1145,7 +1428,7 @@
     var newEntry = function (f) {
       var m = f.row, port = f.src === 'portfolio';
       var cust = port ? (D.tradingName(D.custName(m)) || '') : D.tradingName(m.customer_name || '');
-      return { id: 'm' + (++S.seq), src: f.src, include: true, fuel: port ? m.utility : m.fuel, mpan: String(m.mpan),
+      return { id: 'm' + (++S.nid), src: f.src, include: true, fuel: port ? m.utility : m.fuel, mpan: String(m.mpan),
                meter: port ? m : null, crm: port ? null : m, ready: false, flags: [], blocked: null, customerName: cust,
                site: port ? siteText(m.site_name, m.site_address, m.postcode, cust) : siteText(m.site_name, m.address_1, m.postcode, cust),
                postcode: m.postcode, rs: null, kwh: {}, start: '', startWhy: '', incumbent: '', current: {}, top: '' };
@@ -1211,7 +1494,6 @@
       if (e.fuel === 'electricity') {
         if (/^hh$/i.test(String(a.supply_type || '')) || pc === '0' || pc === '00') e.blocked = 'Half-hourly meter: it goes on the HH price sheet, not this one.';
         else if (a.dno_id && (Number(a.dno_id) < 10 || Number(a.dno_id) > 23)) e.blocked = 'Distributor ' + a.dno_id + ' is an independent network and is not in any pricebook.';
-        else if (e.rs === 'eve_weekend' || e.rs === 'day_night_ew') e.blocked = TYPE_WORDS[e.rs] + ' meter: the sheet has a Day and a Night column only. Price it on Price a meter.';
         if (!a.tcr_band) flags.push(['warn', 'No TCR band: the books priced by band are not asked']);
         if (!a.ssc) flags.push(['mute', 'No SSC']);
         if (!pc) flags.push(['warn', 'No profile class']);
@@ -1242,11 +1524,10 @@
 
       // what they pay today (loadCurrentContract): the contract running now, else the latest
       var live = contracts.find(function (x) { return (!x.contract_start || x.contract_start <= today) && (!x.contract_end || x.contract_end >= today); }) || contracts[0];
-      var cur = { supplier: canonSupplier((live && live.supplier) || a.supplier || ''), u: '', d: '', nt: '', sc: '' };
-      if (live && (live.unit_rate != null || live.day_rate != null || live.standing_charge != null)) {
+      var cur = { supplier: canonSupplier((live && live.supplier) || a.supplier || ''), u: '', d: '', nt: '', ew: '', sc: '' };
+      if (live && (live.unit_rate != null || live.day_rate != null || live.eveweekend_rate != null || live.standing_charge != null)) {
         var f3 = function (v) { return v == null ? '' : String(Number(Number(v).toFixed(4))); };
-        cur.u = f3(live.unit_rate); cur.d = f3(live.day_rate); cur.nt = f3(live.night_rate); cur.sc = f3(live.standing_charge);
-        if (live.eveweekend_rate != null) flags.push(['mute', 'Current evening/weekend rate not on the sheet']);
+        cur.u = f3(live.unit_rate); cur.d = f3(live.day_rate); cur.nt = f3(live.night_rate); cur.ew = f3(live.eveweekend_rate); cur.sc = f3(live.standing_charge);
       } else flags.push(['mute', 'No current rates on record']);
       e.current = cur;
 
@@ -1268,11 +1549,28 @@
       e.kwhNote = '';
       if (regs.length === 1 && regs[0] === 'total') { e.kwh = { total: est || '' }; return; }
       if (regs.length === 1 && regs[0] === 'night') { e.kwh = { night: est || '' }; return; }
-      var boxes = split && D.splitToBoxes ? D.splitToBoxes(split, regs, est) : null;
-      if (boxes && boxes.day != null) { e.kwh = { day: boxes.day, night: boxes.night || 0 }; e.kwhNote = 'split as held on the meter'; return; }
-      var day = Math.round(est * S.e7Day / 100);
-      e.kwh = { day: est ? day : '', night: est ? est - day : '' };
-      e.kwhNote = est ? 'assumed ' + S.e7Day + '% day' : '';
+      // The split held on the meter, when it has a share for every register of this type. An Economy 7 split on a
+      // meter changed here to evening / weekend would put nothing on the evening / weekend register.
+      var held = split && typeof split === 'object' && regs.every(function (r) { return Number(split[r]) >= 0 && split[r] !== '' && split[r] != null; });
+      var boxes = held && D.splitToBoxes ? D.splitToBoxes(split, regs, est) : null;
+      if (boxes && boxes.day != null) {
+        e.kwh = {};
+        regs.forEach(function (r) { e.kwh[r] = boxes[r] || 0; });
+        e.kwhNote = 'split as held on the meter';
+        return;
+      }
+      // none held: Economy 7 by the day share above; evening / weekend by the split such meters hold
+      var share = e.rs === 'day_night' ? { day: S.e7Day, night: 100 - S.e7Day } : (DEFAULT_SPLIT[e.rs] || null);
+      if (!share) { share = {}; regs.forEach(function (r, i) { share[r] = i === 0 ? 100 : 0; }); }
+      e.kwh = {};
+      var used = 0;
+      regs.forEach(function (r, i) {
+        if (!est) { e.kwh[r] = ''; return; }
+        var v = i === regs.length - 1 ? est - used : Math.round(est * (share[r] || 0) / 100);
+        e.kwh[r] = v; used += v;
+      });
+      e.kwhNote = !est ? '' : (e.rs === 'day_night' ? 'assumed ' + S.e7Day + '% day'
+        : 'assumed ' + regs.map(function (r) { return (share[r] || 0) + '% ' + REG_WORDS[r]; }).join(' / '));
     };
 
     var paintBasket = function () {
@@ -1292,26 +1590,39 @@
               + '<td><button class="act ghost sm" data-del="' + e.id + '" aria-label="Take ' + esc(e.mpan) + ' off the list">&times;</button></td></tr>';
             var elec = e.fuel === 'electricity';
             var regs = elec ? (REGS[e.rs] || ['total']) : ['total'];
+            var KWH_WORDS = { day: 'Day', night: 'Night', ew: 'Ev/Wkend' };
             var kwhCell;
-            if (regs.length === 2) kwhCell = '<div class="ms-stack"><div class="ms-inl"><span>Day</span><input class="ms-n" data-k="day" data-id="' + e.id + '" value="' + esc(e.kwh.day) + '"></div>'
-              + '<div class="ms-inl"><span>Night</span><input class="ms-n" data-k="night" data-id="' + e.id + '" value="' + esc(e.kwh.night) + '"></div>'
-              + (e.kwhNote ? '<div class="ms-small">' + esc(e.kwhNote) + '</div>' : '') + '</div>';
+            if (regs.length >= 2) kwhCell = '<div class="ms-stack">' + regs.map(function (r) {
+                return '<div class="ms-inl"><span>' + KWH_WORDS[r] + '</span><input class="ms-n" data-k="' + r + '" data-id="' + e.id + '" value="' + esc(e.kwh[r]) + '" aria-label="' + KWH_WORDS[r] + ' kWh"></div>';
+              }).join('') + (e.kwhNote ? '<div class="ms-small">' + esc(e.kwhNote) + '</div>' : '') + '</div>';
             else if (regs[0] === 'night') kwhCell = '<div class="ms-inl"><span class="ms-small">Night</span><input class="ms-n" data-k="night" data-id="' + e.id + '" value="' + esc(e.kwh.night) + '"></div>';
             else kwhCell = '<input class="ms-n" data-k="total" data-id="' + e.id + '" value="' + esc(e.kwh.total) + '" aria-label="' + (elec ? 'EAC' : 'AQ') + '">';
             var typeCell = elec
-              ? '<select data-type="' + e.id + '">' + Object.keys(SHEET_TYPES).map(function (t) {
-                  return '<option value="' + t + '"' + (e.rs === t ? ' selected' : '') + '>' + SHEET_TYPES[t] + '</option>';
-                }).join('') + (!SHEET_TYPES[e.rs] ? '<option value="' + esc(e.rs || '') + '" selected>' + esc(e.rs ? TYPE_WORDS[e.rs] : 'Not known') + '</option>' : '') + '</select>'
+              ? '<select data-type="' + e.id + '" aria-label="Meter type">' + Object.keys(TYPE_WORDS).map(function (t) {
+                  return '<option value="' + t + '"' + (e.rs === t ? ' selected' : '') + '>' + TYPE_WORDS[t] + '</option>';
+                }).join('') + (!TYPE_WORDS[e.rs] ? '<option value="" selected>Not known</option>' : '') + '</select>'
+                + (EW_TYPES[e.rs] ? '<div class="ms-small" style="max-width:130px">On the 3-rate sheet</div>' : '')
               : '<span class="ms-small">Gas</span>';
             var cur = e.current || {};
-            var two = regs.length === 2;
+            // a box per register the meter has; a one-register meter has a unit rate
+            // An empty Night or Ev/Wkend box is charged at the day rate (energyCost), and that is what the sheet shows.
+            var box = function (c, label, title, v) {
+              var ph = c === 'nt' || c === 'ew' ? ' placeholder="= day"' : '';
+              return '<div><span>' + label + '</span><input class="ms-r" data-c="' + c + '" data-id="' + e.id + '" value="' + esc(v) + '"' + ph + ' title="' + title + '" aria-label="Current ' + title + '"></div>';
+            };
+            var rateBoxes = regs.length >= 2
+              ? regs.map(function (r) {
+                  if (r === 'day') return box('d', 'Day', 'day rate (p/kWh)', cur.d !== '' ? cur.d : cur.u);
+                  if (r === 'night') return box('nt', 'Night', 'night rate (p/kWh)', cur.nt);
+                  return box('ew', 'Ev/Wkend', 'evening / weekend rate (p/kWh)', cur.ew);
+                }).join('')
+              : box('u', 'Unit', 'unit rate (p/kWh)', cur.u !== '' ? cur.u : cur.d);
             var curCell = '<div class="ms-stack"><input class="ms-s" data-c="supplier" data-id="' + e.id + '" value="' + esc(cur.supplier) + '" aria-label="Current supplier" placeholder="Supplier">'
-              + '<div class="ms-inl">' + (two
-                  ? '<input class="ms-r" data-c="d" data-id="' + e.id + '" value="' + esc(cur.d !== '' ? cur.d : cur.u) + '" title="Day rate (p/kWh)" placeholder="Day">'
-                    + '<input class="ms-r" data-c="nt" data-id="' + e.id + '" value="' + esc(cur.nt) + '" title="Night rate (p/kWh)" placeholder="Night">'
-                  : '<input class="ms-r" data-c="u" data-id="' + e.id + '" value="' + esc(cur.u !== '' ? cur.u : cur.d) + '" title="Unit rate (p/kWh)" placeholder="Unit">')
-              + '<input class="ms-r" data-c="sc" data-id="' + e.id + '" value="' + esc(cur.sc) + '" title="Standing charge (p/day)" placeholder="SC"></div></div>';
-            var flags = e.flags.map(function (f) { return '<span class="pill p-' + f[0] + '">' + esc(f[1]) + '</span>'; }).join('');
+              + '<div class="ms-rates">' + rateBoxes + box('sc', 'SC', 'standing charge (p/day)', cur.sc) + '</div></div>';
+            var flagList = e.flags.slice();
+            // a current contract with an evening / weekend rate on a meter typed without that register
+            if (elec && cur.ew !== '' && cur.ew != null && regs.indexOf('ew') < 0) flagList.push(['warn', 'The current contract has an evening / weekend rate: check the meter type']);
+            var flags = flagList.map(function (f) { return '<span class="pill p-' + f[0] + '">' + esc(f[1]) + '</span>'; }).join('');
             return '<tr class="' + (e.include ? '' : 'ms-off') + '">'
               + '<td><input type="checkbox" data-inc="' + e.id + '"' + (e.include ? ' checked' : '') + ' aria-label="Quote ' + esc(e.mpan) + '"></td>'
               + '<td class="mono">' + esc(e.mpan) + '<div class="ms-small">' + (elec ? 'Electricity' : 'Gas') + (e.src === 'uc' ? ' &middot; UC only' : '') + (e.top ? ' &middot; ' + esc(e.top) : '') + '</div></td>'
@@ -1411,12 +1722,26 @@
       return S.run.ids.map(byId).filter(function (e) { return e && e.fuel === fuel && e.include && !e.blocked && S.run.results[e.id] && !S.run.results[e.id].err; })
         .map(function (e) { return { e: e, mpan: e.mpan, result: S.run.results[e.id], cur: currentOf(e, ctx) }; });
     };
+    /**
+     * What a fuel's workbook will hold. Electricity goes on CES's 3-rate sheet when any meter on it is evening /
+     * weekend (CES, 15 Dec 2026), otherwise on the NHH sheet; a price is on the sheet only when that sheet's columns
+     * add up to what the desk charged.
+     */
     var plan = function (fuel) {
       var list = fuelEntries(fuel);
       if (!list.length) return null;
+      var ewMeters = fuel === 'gas' ? [] : list.filter(function (x) { return EW_TYPES[x.e.rs]; });
+      var needs3 = fuel !== 'gas' && list.some(function (x) { return Object.keys(x.result.best).some(function (b) { return !x.result.best[b].cols; }); });
+      var layout = fuel === 'gas' ? 'gas' : (ewMeters.length || needs3 ? 'three' : 'electricity');
+      var colKey = layout === 'three' ? 'cols3' : 'cols';
+      var shown = list.map(function (x) {
+        var best = {};
+        Object.keys(x.result.best).forEach(function (b) { if (x.result.best[b][colKey]) best[b] = x.result.best[b]; });
+        return { e: x.e, mpan: x.mpan, cur: x.cur, result: Object.assign({}, x.result, { best: best }) };
+      });
       var off = {};
       Object.keys(S.off).forEach(function (k) { if (k.indexOf(fuel + '|') === 0) off[k.slice(fuel.length + 1)] = 1; });
-      return { fuel: fuel, list: list, terms: assemble(list, S.run.terms, { threshold: S.threshold, off: off }) };
+      return { fuel: fuel, layout: layout, ewMeters: ewMeters, list: shown, terms: assemble(shown, S.run.terms, { threshold: S.threshold, off: off }) };
     };
     var paintResults = function () {
       var card = $('msResCard'), out = $('msResults');
@@ -1431,9 +1756,11 @@
         var p = plan(fuel);
         if (!p) return;
         var kwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
+        var L = LAYOUTS[p.layout];
         var html = '<div class="ms-fuel"><div class="ms-bar" style="justify-content:space-between"><div><b>' + (fuel === 'gas' ? 'Gas' : 'NHH electricity') + '</b> '
-          + '<span class="ms-small">' + p.list.length + ' meter' + (p.list.length === 1 ? '' : 's') + ', ' + Math.round(kwh).toLocaleString('en-GB') + ' kWh a year</span></div>'
-          + '<div class="ms-dl"><button class="act" data-dl="' + fuel + '"' + (S.run.stale ? ' disabled' : '') + '>Download the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' multisite (.xlsx)</button>'
+          + '<span class="ms-small">' + p.list.length + ' meter' + (p.list.length === 1 ? '' : 's') + ', ' + Math.round(kwh).toLocaleString('en-GB') + ' kWh a year. '
+          + 'Sheet: ' + esc(L.title) + (p.layout === 'three' && p.ewMeters.length ? ' (evening / weekend: ' + p.ewMeters.map(function (x) { return esc(x.mpan); }).join(', ') + ')' : '') + '</span></div>'
+          + '<div class="ms-dl"><button class="act" data-dl="' + fuel + '"' + (S.run.stale ? ' disabled' : '') + '>Download the ' + (fuel === 'gas' ? 'gas' : p.layout === 'three' ? '3-rate' : 'NHH') + ' multisite (.xlsx)</button>'
           + '<span class="ms-small" data-dlmsg="' + fuel + '"></span></div></div>';
         var curTotal = p.list.reduce(function (a, x) { return x.cur.annual == null ? a : a + x.cur.annual; }, 0);
         var curMissing = p.list.filter(function (x) { return x.cur.annual == null; }).length;
@@ -1457,7 +1784,7 @@
         p.list.forEach(function (x) {
           var r = x.result, words = [];
           if (r.missing && r.missing.length) words.push('not held: ' + r.missing.join(', ').replace(/_/g, ' '));
-          if (r.misfit) words.push(r.misfit + ' price' + (r.misfit === 1 ? '' : 's') + ' left out because the sheet\'s Day and Night columns cannot show them');
+          if (r.misfit) words.push(r.misfit + ' price' + (r.misfit === 1 ? '' : 's') + ' left out because no sheet\'s columns can show them');
           if (!Object.keys(r.best).length) words.push('no supplier priced it');
           if (words.length) notes.push('<b class="mono">' + esc(x.mpan) + '</b>: ' + esc(words.join('; ')));
         });
@@ -1494,13 +1821,22 @@
     var buildSpec = function (fuel) {
       var p = plan(fuel);
       if (!p) return Promise.reject(new Error('Nothing priced for this fuel.'));
-      var L = LAYOUTS[fuel === 'gas' ? 'gas' : 'electricity'];
+      var L = LAYOUTS[p.layout];
       var meters = p.list.map(function (x) {
-        var e = x.e, sk = sheetKwh(x.result.k), c = x.cur;
+        var e = x.e, c = x.cur;
+        // What they pay now goes on the sheet whole or not at all: a standing charge with no rates beside it made a
+        // current "Total Cost" of the standing charge alone, which read as a real (and cheap) figure.
+        var costed = c.annual != null;
         if (fuel === 'gas') return { site: e.site, mpan: e.mpan, aq: x.result.k.total, start: e.start,
-                                     current: { supplier: e.current.supplier, unit: c.cols ? c.cols.day : null, sc: c.sc } };
+                                     current: { supplier: e.current.supplier, known: costed, unit: costed && c.cols ? c.cols.day : null, sc: costed ? c.sc : null } };
+        if (p.layout === 'three') {
+          var k3 = sheetKwh3(x.result.k), c3 = costed ? c.cols3 : null;
+          return { site: e.site, start: e.start, mpan: e.mpan, day: k3.day, night: k3.night, ew: k3.ew,
+                   current: { supplier: e.current.supplier, known: costed, day: c3 ? c3.day : null, night: c3 ? c3.night : null, ew: c3 ? c3.ew : null, sc: costed ? c.sc : null } };
+        }
+        var sk = sheetKwh(x.result.k), c2 = costed ? c.cols : null;
         return { mpan: e.mpan, top: e.top, start: e.start, site: e.site, day: sk.day, night: sk.night,
-                 current: { supplier: e.current.supplier, day: c.cols ? c.cols.day : null, night: c.cols ? c.cols.night : null, sc: c.sc } };
+                 current: { supplier: e.current.supplier, known: costed, day: c2 ? c2.day : null, night: c2 ? c2.night : null, sc: costed ? c.sc : null } };
       });
       var keys = {};
       p.terms.forEach(function (t) { t.included.forEach(function (s) { keys[s.key] = 1; }); });
@@ -1510,13 +1846,15 @@
             return { name: supName(s.key) + (s.partial ? ' (' + s.covered + '/' + p.list.length + ' sites)' : ''), partial: s.partial, logo: keys[s.key] || null,
                      rows: s.rows.map(function (q) {
                        if (!q) return null;
-                       return fuel === 'gas' ? { unit: q.cols.day, sc: q.sc } : { day: q.cols.day, night: q.cols.night, sc: q.sc };
+                       if (fuel === 'gas') return { unit: q.cols.day, sc: q.sc };
+                       if (p.layout === 'three') return { day: q.cols3.day, night: q.cols3.night, ew: q.cols3.ew, sc: q.sc };
+                       return { day: q.cols.day, night: q.cols.night, sc: q.sc };
                      }) };
           }) };
         });
         if (!terms.length) throw new Error('No supplier prices more than ' + S.threshold + '% of the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' meters at any term.');
         var totalKwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
-        return { spec: { fuel: fuel, customer: ($('msCust').value || '').trim(), uplift: S.run.uplift, totalKwh: totalKwh, meters: meters, terms: terms }, L: L };
+        return { spec: { fuel: fuel, layout: p.layout, customer: ($('msCust').value || '').trim(), uplift: S.run.uplift, totalKwh: totalKwh, meters: meters, terms: terms }, L: L };
       });
     };
     var download = function (fuel) {
@@ -1548,7 +1886,8 @@
     fillMultisite: fillMultisite, pngSize: pngSize, mount: mount,
     _test: { unzip: unzip, readPart: readPart, readRows: readRows, colName: colName, colNum: colNum, serial: serial,
              fillCommission: fillCommission, num: num, kwhOf: kwhOf, sheetKwh: sheetKwh, sheetRates: sheetRates,
-             sheetEnergy: sheetEnergy, priceEntry: priceEntry, currentOf: currentOf, assemble: assemble },
+             sheetEnergy: sheetEnergy, sheetKwh3: sheetKwh3, sheetRates3: sheetRates3, sheetEnergy3: sheetEnergy3,
+             priceEntry: priceEntry, currentOf: currentOf, assemble: assemble },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
