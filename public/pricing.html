@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-02a" />
+  <meta name="build" content="pricing 2026-12-15b" />
   <title>CES Pricing Portal</title>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -212,6 +212,19 @@
     .p-warn{background:var(--warn-bg);color:var(--warn)}
     .p-fail{background:var(--fail-bg);color:var(--fail)}
     .p-mute{background:var(--panel-3);color:var(--text-2)}
+    /* 15 Dec 2026: the renewal offer a run is compared against, a refused figure, the signed-out card */
+    .p-ren{background:var(--cyan);color:#fff}
+    .ren-panel{margin-top:12px;padding:12px 14px;border:1px solid var(--cyan-dim);border-radius:10px;background:var(--cyan-glow)}
+    .ren-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;font-weight:700;
+      text-transform:uppercase;letter-spacing:.06em;color:var(--cyan)}
+    .ren-head .act{margin-left:auto;text-transform:none;letter-spacing:0}
+    input.bad-num{border-color:var(--fail)!important;box-shadow:0 0 0 3px var(--fail-bg)!important}
+    #authLost{position:fixed;inset:0;z-index:200;background:rgba(19,32,57,.45);display:flex;align-items:center;
+      justify-content:center;padding:16px}
+    #authLost .al-card{background:#fff;border-radius:12px;box-shadow:var(--shadow);max-width:470px;width:100%;padding:22px 24px}
+    #authLost h2{font-size:17px;margin:0 0 10px;color:var(--navy)}
+    #authLost p{font-size:13px;color:var(--text-2);line-height:1.55;margin:0 0 10px}
+    #authLost .al-btns{display:flex;justify-content:flex-end;margin-top:6px}
 
     .note{border-left:3px solid var(--line-2);padding:10px 14px;background:var(--panel-2);border-radius:0 8px 8px 0;
       font-size:12px;color:var(--text-2);line-height:1.6}
@@ -1299,11 +1312,11 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="/pricing-parsers.js?v=2026-11-04.2"></script>
+<script src="/pricing-parsers.js?v=2026-12-15.1"></script>
 <script src="/pricing-7z.js?v=2026-11-18.1"></script>
 <script src="/pricing-crm-import.js?v=2026-11-09.1"></script>
 <script src="/pricing-docs.js?v=2026-11-09.1"></script>
-<script src="/pricing-crm.js?v=2026-11-09.1"></script>
+<script src="/pricing-crm.js?v=2026-12-15.1"></script>
 <script src="/pricing-loa.js?v=2026-11-09.1"></script>
 <script src="/pricing-team.js?v=2026-11-09.1"></script>
 <script src="/pricing-contracts.js?v=2026-09-13.1"></script>
@@ -1343,7 +1356,7 @@
  * So the two files check each other. Bump BOTH strings together whenever a parser change
  * alters what a rate means.
  */
-const EXPECTS_PARSERS = '2026-11-04.2';
+const EXPECTS_PARSERS = '2026-12-15.1';
 
 const SUPABASE_URL  = 'https://niadffxpxdohglcyagau.supabase.co';
 const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5pYWRmZnhweGRvaGdsY3lhZ2F1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3Mzc3MTksImV4cCI6MjA5NDMxMzcxOX0.x22Zh9O408PGfcPZ6rgu-a4B7WTbyH8iyT_ysr-IfIs';
@@ -1380,6 +1393,9 @@ async function gzipBlob(blob) {
 }
 
 let WHO = '';              // the person on the desk, for the audit trail
+// 15 Dec 2026: the desk has been drawn (DESK_UP); the session went away under it (AUTH_LOST); the desk's own Sign
+// out button is the one ending it (SELF_SIGNOUT), which is not news.
+let DESK_UP = false, AUTH_LOST = false, SELF_SIGNOUT = false;
 let SUPPLIERS = [];
 let METER = null;          // the meter being priced
 let ALIASES = [];       // supplier name in the portfolio -> pricebook supplier key
@@ -1398,9 +1414,75 @@ let LEDGER = [];        // the uploads table as last read, so a confirm can name
  * through this function.
  */
 async function q(builder, what) {
-  const { data, error } = await builder;
-  if (error) throw new Error(`${what}: ${error.message}`);
+  const { data, error, status } = await builder;
+  if (error) {
+    // 15 Dec 2026: a 401 means this tab has no session any more. The raw text ("permission denied for function
+    // pricing_match_rates") read like a bug in the desk, 13 times in 12 minutes on 15 Dec, after another page had
+    // signed the browser out. Say what happened and how to carry on instead.
+    if (isAuthLoss(error, status)) {
+      if (!DESK_UP) throw new Error('Your sign-in has ended. Sign in again.');   // before the desk is drawn
+      authLost('a ' + what + ' request');
+      throw new Error(AUTH_LOST_TEXT);
+    }
+    throw new Error(`${what}: ${error.message}`);
+  }
   return data;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 15 Dec 2026: signed out under the desk.
+//
+// Every CES page on billcesgb.com shares one Supabase session. Opening billcesgb.com with a pricing login sends it to
+// the Sales portal, and the Sales portal signs out any login it does not recognise as its own. On 15 Dec that ended
+// the desk's session at 15:00:10 and again at 15:22:08 while a quote was open, and the desk carried on as if nothing
+// had happened: every price, save and refresh went out with no login and came back as "permission denied for ...".
+// Now the desk notices (the sign-out event, or the first 401), says so in a card, and the same person signs in again
+// without the meter, the quote or what they typed being thrown away.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+const AUTH_LOST_TEXT = 'You have been signed out, so the desk cannot read prices or save anything. '
+  + 'Sign in again to carry on: the meter and the quote stay on this page.';
+function isAuthLoss(error, status) {
+  if (status === 401) return true;
+  const t = String((error && (error.message || error.msg || error.error_description)) || '') + ' ' + String((error && error.code) || '');
+  return /jwt expired|invalid jwt|jwt.*(malformed|invalid)|PGRST30[123]|refresh token/i.test(t);
+}
+function authLost(why) {
+  if (!DESK_UP || AUTH_LOST) return;
+  AUTH_LOST = true;
+  console.warn('signed out under the desk (' + why + ')');
+  let card = $('authLost');
+  if (!card) {
+    card = document.createElement('div');
+    card.id = 'authLost';
+    card.setAttribute('role', 'alertdialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-labelledby', 'authLostTitle');
+    card.setAttribute('aria-describedby', 'authLostWhy');
+    card.innerHTML = `<div class="al-card">
+        <h2 id="authLostTitle">You have been signed out</h2>
+        <p id="authLostWhy">The session ended, so the desk can no longer read prices or save quotes. Usually that is
+          another CES page in this browser signing out: opening billcesgb.com or the Sales portal with a pricing login
+          does it.</p>
+        <p>Sign in again to carry on. The meter, the quote and anything you typed stay on this page.</p>
+        <div class="al-btns"><button class="act" id="authLostBtn" type="button">Sign in again</button></div>
+      </div>`;
+    document.body.appendChild(card);
+    $('authLostBtn').onclick = reSignIn;
+  }
+  card.classList.remove('hide');
+  const b = $('authLostBtn'); if (b) b.focus();
+}
+/** The sign-in card over a desk that is kept as it was, underneath. */
+function reSignIn() {
+  const card = $('authLost'); if (card) card.classList.add('hide');
+  showSignIn();
+  tsReset();
+  const err = $('loginErr');
+  if (err) {
+    err.textContent = 'The session ended (usually another CES page in this browser signing out). Sign in again and the desk carries on where you were.';
+    err.classList.remove('hide');
+  }
+  const u = $('u'); if (u) u.focus();
 }
 function fail(el, msg) {
   el.classList.remove('hide');
@@ -1572,6 +1654,20 @@ async function afterSignIn() {
     err.classList.remove('hide');
     return;
   }
+  // 15 Dec 2026: back in after another page signed this browser out. The same person carries on where they were (the
+  // desk was never taken down); anybody else gets a clean page, never the last person's meter and quote.
+  if (DESK_UP && AUTH_LOST) {
+    if (ME && ME.user_id && me.user_id && ME.user_id !== me.user_id) { location.reload(); return; }
+    ME = me; AUTH_LOST = false;
+    $('signin').classList.add('hide');
+    $('whoami').classList.add('hide');
+    $('app').classList.remove('hide');
+    document.body.classList.add('desk-on');
+    const card = $('authLost'); if (card) card.classList.add('hide');
+    const err = $('loginErr'); if (err) err.classList.add('hide');
+    deskNote('Signed in again. Nothing was read or saved while you were signed out, so price the meter again before anything goes to a customer.', 'good');
+    return;
+  }
   ME = me;
   $('qStart').value = new Date(Date.now() + 30*864e5).toISOString().slice(0,10);
   if (me.shared) {
@@ -1625,6 +1721,7 @@ function applyRoles() {
 }
 
 function startDesk() {
+  DESK_UP = true;                                  // 15 Dec 2026: see authLost
   $('signin').classList.add('hide');
   $('whoami').classList.add('hide');
   $('app').classList.remove('hide');
@@ -1763,7 +1860,7 @@ function showSignIn(){
 // The pricing portal has its own sign-in page again (3 Nov 2026, with Turnstile), so signing
 // out comes back here rather than going to the sales login. The session is shared across the
 // CES pages on billcesgb.com, so this signs out of those too, which is what "sign out" means.
-async function signOut(){ localStorage.removeItem('pricing_who'); await sb.auth.signOut(); location.href = '/pricing.html'; }
+async function signOut(){ SELF_SIGNOUT = true; localStorage.removeItem('pricing_who'); await sb.auth.signOut(); location.href = '/pricing.html'; }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
 // Navigation (CES, 4 Nov 2026): sections down the left, each section's pages as tabs along
@@ -5081,7 +5178,7 @@ const SUPPLIER_LOGO = {
   ecotricity: 'ecotricity.png', edf: 'edf.png', eon_next: 'eonnext.png',
   scottish_power: 'scottishpower.png', sefe: 'sefe.png', smartest: 'smartestenergy.png',
   sse: 'sse.png', total_energies: 'totalenergies.png', ugp: 'ugp.png',
-  utilita: 'utilita.png', yu: 'yuenergy.webp',
+  utilita: 'utilita.png', yu: 'yuenergy.webp', dyce: 'dyce.png',
   // 1 Dec 2026: suppliers with no pricebook on the desk, for the current supplier and "+ Quote" lines
   // (pricing-quote-extras.js holds their names). Same origin, so the quote PDF can draw them.
   drax: 'drax.png', pe_solutions: 'pe-solutions.png', shell_energy: 'shellenergy.png', brook_green: 'brookgreen.png',
@@ -5469,9 +5566,14 @@ async function fillMeterGaps() {
 // It is never saved back. This is a comparison, not a correction to the record.
 
 let CURRENT = null;      // { supplier, product, u, d, nt, ew, sc, source, edited }
+// 15 Dec 2026 (CES): the incumbent's RENEWAL OFFER, when a run is compared against it instead of the current contract.
+// { supplier, supplier_key, term_months, product, u, d, nt, ew, sc, meterKey }. Typed in from the renewal letter.
+let RENEWAL = null;
 
 async function loadCurrentContract() {
   CURRENT = null;
+  // 15 Dec 2026: a renewal offer belongs to the meter it was typed for; drawing the same meter again keeps it.
+  if (RENEWAL && RENEWAL.meterKey !== meterKeyOf(METER)) RENEWAL = null;
   if (!METER || METER.manual || !METER.mpan) { paintCurrent(); return; }
   try {
     const cs = await q(sb.from('meter_contracts')
@@ -5709,14 +5811,20 @@ function energyCost(rates, k, rs) {
   return null;    // a real price, for a meter shaped differently from this one. Dropped, not bent.
 }
 
-/** Annual cost of the current contract on the same consumption as the quotes. */
-function currentAnnual(k) {
-  if (!CURRENT || !k) return null;
-  const e = energyCost(CURRENT, k, null);
+/**
+ * Annual cost of a typed contract (the current one, or a renewal offer) on the same consumption as the quotes.
+ * 15 Dec 2026: null rather than NaN when a figure is not a number, so "£NaN" can never reach a table or a PDF.
+ */
+function contractAnnual(C, k) {
+  if (!C || !k) return null;
+  const e = energyCost(C, k, null);
   if (!e) return null;
-  const sc = (CURRENT.sc == null || CURRENT.sc === '' ? 0 : Number(CURRENT.sc));
-  return e.energy + sc * 365 / 100;
+  const sc = (C.sc == null || C.sc === '' ? 0 : Number(C.sc));
+  const a = e.energy + sc * 365 / 100;
+  return isFinite(a) ? a : null;
 }
+/** Annual cost of the current contract on the same consumption as the quotes. */
+function currentAnnual(k) { return contractAnnual(CURRENT, k); }
 
 // ── Stark half-hourly export → kWh per register ─────────────────────────────────────────
 /**
@@ -5812,16 +5920,63 @@ async function hhdDropped(files) {
   }
 }
 
-function setCurrent(field, value) {
+/**
+ * 15 Dec 2026: a rate as people type it. "26,8", "26.8p" and " 26.8 " are 26.8 and blank is no figure (null).
+ * Anything else is undefined: the box keeps its last good figure and says why. Number("26,8") is NaN, and one NaN
+ * rate used to print "£NaN" down every Annual diff and onto the customer's PDF.
+ */
+function parseRate(v) {
+  const t = String(v == null ? '' : v).replace(/\s+/g, '').replace(/p(\/(kwh|day))?$/i, '').replace(/,/g, '.');
+  if (t === '') return null;
+  const n = Number(t);
+  return isFinite(n) && n >= 0 && n < 100000 ? n : undefined;
+}
+/** Mark a figure box refused, or clear the mark. */
+function markRate(el, bad) {
+  if (!el || !el.classList) return;
+  el.classList.toggle('bad-num', !!bad);
+  if (bad) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+}
+const NOT_A_RATE = (v) => `"${String(v).trim()}" is not a figure. Type it in pence, like 26.8, then press Tab.`;
+
+function setCurrent(field, value, el) {
+  let val = value;
+  if (field !== 'supplier' && field !== 'product') {
+    val = parseRate(value);
+    if (val === undefined) { markRate(el, true); paintCurrentNote(NOT_A_RATE(value)); return; }
+    markRate(el, false);
+  }
   if (!CURRENT) CURRENT = { supplier:'', product:'', u:null, d:null, nt:null, ew:null, sc:null,
                             source:'typed', edited:true };
-  CURRENT[field] = value === '' ? null : (field === 'supplier' || field === 'product' ? value : Number(value));
+  CURRENT[field] = val === '' ? null : val;
   if (CURRENT.source === 'portfolio') CURRENT.edited = true;
   if (QUOTE) renderQuotes();
-  paintCurrent();
+  // 15 Dec 2026: the note and the Clear button only. Drawing every box again on each change threw away the box the
+  // broker had just tabbed into, so the next figure they typed went nowhere.
+  paintCurrentNote();
+  paintRenewalNote();
+  saveComparison();
 }
 
-function clearCurrent() { CURRENT = null; if (QUOTE) renderQuotes(); paintCurrent(); }
+function clearCurrent() { CURRENT = null; if (QUOTE) renderQuotes(); paintCurrent(); saveComparison(); }
+
+function curNoteHtml(problem) {
+  if (problem) return `<span style="color:var(--fail)">${esc(problem)}</span>`;
+  return !CURRENT
+    ? 'Nothing on file for this meter, so type what they are paying now and every quote '
+      + 'will be compared against it.'
+    : CURRENT.source === 'typed'
+    ? 'Typed in here. Not saved against the customer.'
+    : CURRENT.edited
+    ? 'Edited here. The change is used for this comparison only and is not written back '
+      + 'to the portfolio.'
+    : `From the portfolio${CURRENT.ends ? ', contract ends ' + uk(CURRENT.ends) : ''}. `
+      + 'Click any figure to correct it.';
+}
+function paintCurrentNote(problem) {
+  const n = $('curNote'); if (n) n.innerHTML = curNoteHtml(problem);
+  const c = $('curClear'); if (c) c.classList.toggle('hide', !CURRENT);
+}
 
 function paintCurrent() {
   const box = $('currentBox');
@@ -5829,9 +5984,9 @@ function paintCurrent() {
   const v = (x) => (x == null ? '' : x);
   const f = (name, label, val, w) => `<div style="flex:0 0 ${w}">
       <label style="font-size:10px" for="cur_${name}">${label}</label>
-      <input id="cur_${name}" class="mono" style="padding:6px 8px;font-size:12px"
+      <input id="cur_${name}" class="mono" inputmode="decimal" autocomplete="off" style="padding:6px 8px;font-size:12px"
              value="${esc(String(v(val)))}" placeholder="—"
-             onchange="setCurrent('${name}', this.value)"></div>`;
+             onchange="setCurrent('${name}', this.value, this)"></div>`;
   box.innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
       <div style="flex:0 0 230px">
@@ -5842,20 +5997,174 @@ function paintCurrent() {
       ${f('nt', 'Night', CURRENT && CURRENT.nt, '90px')}
       ${f('ew', 'E/Wknd', CURRENT && CURRENT.ew, '90px')}
       ${f('sc', 'SC p/day', CURRENT && CURRENT.sc, '100px')}
-      ${CURRENT ? `<button class="act ghost sm" onclick="clearCurrent()">Clear</button>` : ''}
+      <button class="act ghost sm${CURRENT ? '' : ' hide'}" id="curClear" type="button" onclick="clearCurrent()">Clear</button>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">
-      ${!CURRENT
-        ? 'Nothing on file for this meter, so type what they are paying now and every quote '
-          + 'will be compared against it.'
-        : CURRENT.source === 'typed'
-        ? 'Typed in here. Not saved against the customer.'
-        : CURRENT.edited
-        ? 'Edited here. The change is used for this comparison only and is not written back '
-          + 'to the portfolio.'
-        : `From the portfolio${CURRENT.ends ? ', contract ends ' + uk(CURRENT.ends) : ''}. `
-          + 'Click any figure to correct it.'}
-    </div>`;
+    <div id="curNote" style="font-size:11px;color:var(--muted);margin-top:6px">${curNoteHtml()}</div>
+    ${renewalPanelHtml()}`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 15 Dec 2026 (CES): "Compare to renewal offer".
+//
+// For a renewal, CES put the incumbent's renewal letter at the top of the sheet and measure every other price against
+// it (Annual Diff and the % saving), with the current contract underneath showing its annual cost only. It was being
+// done by typing the offer over the current contract's figures, which lost the current contract and labelled the
+// offer "current". One click now picks the current supplier and opens boxes for the offer's rates.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+const RENEWAL_TERMS = [6, 12, 18, 24, 36, 48, 60];
+const RATE_LABEL = { u: 'Unit p/kWh', d: 'Day p/kWh', nt: 'Night p/kWh', ew: 'E/Wknd p/kWh', sc: 'SC p/day' };
+
+/** The rate boxes an offer needs: one per register this meter has, then the standing charge. */
+function renewalRegs() {
+  const map = { total: 'u', day: 'd', night: 'nt', ew: 'ew' };
+  const out = meterRegisters().map(r => map[r]).filter(Boolean);
+  return out.length ? out : ['u'];
+}
+/** The offer's annual cost on the same consumption as the quotes; null until every box it needs has a figure. */
+function renewalAnnual(k) {
+  if (!RENEWAL || !k) return null;
+  if (RENEWAL.sc == null || renewalRegs().some(x => RENEWAL[x] == null)) return null;
+  return contractAnnual(RENEWAL, k);
+}
+function renewalSnapshot() {
+  if (!RENEWAL) return null;
+  const R = RENEWAL;
+  return { supplier: R.supplier || '', supplier_key: R.supplier_key || null, product: R.product || 'Renewal Offer',
+           term_months: R.term_months || null, u: r4(R.u), d: r4(R.d), nt: r4(R.nt), ew: r4(R.ew), sc: r4(R.sc) };
+}
+
+function startRenewalCompare() {
+  if (!METER) return;
+  const key = (CURRENT && CURRENT.supplier_key) || QuoteExtras.currentKey() || INCUMBENT_KEY || null;
+  const name = (CURRENT && CURRENT.supplier) || METER.supplier || (key ? supplierName(key) : '');
+  RENEWAL = { supplier: name, supplier_key: key, term_months: 12, product: 'Renewal Offer',
+              u: null, d: null, nt: null, ew: null, sc: null, meterKey: meterKeyOf(METER) };
+  paintCurrent();
+  if (QUOTE) renderQuotes();
+  saveComparison();
+  const first = document.querySelector('#renPanel input.ren-rate');
+  if (first) first.focus();
+}
+function stopRenewalCompare() {
+  RENEWAL = null;
+  paintCurrent();
+  if (QUOTE) renderQuotes();
+  saveComparison();
+  const b = $('renStart'); if (b) b.focus();
+}
+function setRenewal(field, value, el) {
+  if (!RENEWAL) return;
+  if (field === 'product') RENEWAL.product = String(value || '').trim() || 'Renewal Offer';
+  else if (field === 'term_months') RENEWAL.term_months = Number(value) || null;
+  else {
+    const n = parseRate(value);
+    if (n === undefined) { markRate(el, true); paintRenewalNote(NOT_A_RATE(value)); return; }
+    markRate(el, false);
+    RENEWAL[field] = n;
+  }
+  if (QUOTE) renderQuotes();
+  paintRenewalNote();
+  saveComparison();
+}
+function openRenewalPicker(btn) {
+  if (!RENEWAL) return;
+  QuoteExtras.openPicker(btn, {
+    label: 'Renewal offer from', value: RENEWAL.supplier_key || RENEWAL.supplier,
+    onPick: (sel) => {
+      if (!RENEWAL) return;
+      RENEWAL.supplier = sel ? sel.name : '';
+      RENEWAL.supplier_key = sel ? (sel.key || null) : null;
+      paintCurrent();
+      if (QUOTE) renderQuotes();
+      saveComparison();
+      const b = $('ren_supplier'); if (b) b.focus();
+    },
+  });
+}
+function renewalNoteHtml(problem) {
+  if (!RENEWAL) return '';
+  if (problem) return `<span style="color:var(--fail)">${esc(problem)}</span>`;
+  const need = renewalRegs().concat(['sc']).filter(x => RENEWAL[x] == null);
+  if (need.length) {
+    return `Type the offer's ${need.map(x => RATE_LABEL[x].replace(/ p\/.*$/, '').toLowerCase()).join(', ')
+      .replace(/, ([^,]*)$/, ' and $1')} as they are on the renewal letter. Every quote is then compared against
+      the offer, and the current contract shows its annual cost only.`;
+  }
+  const a = QUOTE ? renewalAnnual(QUOTE.kwh) : null;
+  return a != null
+    ? `On ${QUOTE.kwh.total.toLocaleString()} kWh the offer costs <b>£${Math.round(a).toLocaleString()}</b> a year. Every quote is compared against it.`
+    : 'Press Price and every quote is compared against this offer.';
+}
+function paintRenewalNote(problem) { const n = $('renNote'); if (n) n.innerHTML = renewalNoteHtml(problem); }
+
+function renewalPanelHtml() {
+  if (!METER) return '';
+  if (!RENEWAL) {
+    return `<div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="act ghost sm" id="renStart" type="button" onclick="startRenewalCompare()">Compare to renewal offer</button>
+      <span style="font-size:11px;color:var(--muted)">For a renewal letter: every quote is measured against the offer,
+        and the current contract shows its annual cost only.</span></div>`;
+  }
+  const R = RENEWAL, v = (x) => (x == null ? '' : x);
+  const key = R.supplier_key || QuoteExtras.keyOf(R.supplier);
+  const box = (name) => `<div style="flex:0 0 100px">
+      <label style="font-size:10px" for="ren_${name}">${RATE_LABEL[name]}</label>
+      <input id="ren_${name}" class="mono ren-rate" inputmode="decimal" autocomplete="off" style="padding:6px 8px;font-size:12px"
+             value="${esc(String(v(R[name])))}" placeholder="—" onchange="setRenewal('${name}', this.value, this)"></div>`;
+  return `<div class="ren-panel" id="renPanel" role="group" aria-labelledby="renHead">
+    <div class="ren-head"><span id="renHead">Renewal offer: every quote is compared against this</span>
+      <button class="act ghost sm" type="button" onclick="stopRenewalCompare()">Stop comparing</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <div style="flex:0 0 230px">
+        <label style="font-size:10px" for="ren_supplier">Renewal offer from</label>
+        ${QuoteExtras.buttonHtml('ren_supplier', R.supplier ? { key, name: R.supplier } : null,
+            { small: true, placeholder: 'who sent the renewal', onclick: 'openRenewalPicker(this)' })}</div>
+      <div style="flex:0 0 112px">
+        <label style="font-size:10px" for="ren_term">Term</label>
+        <select id="ren_term" style="padding:4px 8px;font-size:12px" onchange="setRenewal('term_months', this.value, this)">
+          ${RENEWAL_TERMS.map(t => `<option value="${t}"${t === R.term_months ? ' selected' : ''}>${t} months</option>`).join('')}
+        </select></div>
+      <div style="flex:0 0 170px">
+        <label style="font-size:10px" for="ren_product">Product name</label>
+        <input id="ren_product" autocomplete="off" style="padding:6px 8px;font-size:12px" value="${esc(R.product || '')}"
+               placeholder="Renewal Offer" onchange="setRenewal('product', this.value, this)"></div>
+      ${renewalRegs().map(box).join('')}
+      ${box('sc')}
+    </div>
+    <div id="renNote" style="font-size:11px;color:var(--text-2);margin-top:6px">${renewalNoteHtml()}</div>
+  </div>`;
+}
+
+/** The offer as the first row of the results, the line every Annual diff is measured from. */
+function renewalRowHtml(ren) {
+  if (!RENEWAL) return '';
+  const R = RENEWAL, key = R.supplier_key || QuoteExtras.keyOf(R.supplier);
+  return `<tr id="renRow" style="background:var(--cyan-glow)">
+        <td></td><td></td>
+        <td><div style="display:flex;align-items:center;gap:8px">${supplierLogo(key, 20)}
+              <span><b>${esc(R.supplier || 'Current supplier')}</b></span></div></td>
+        <td><span class="pill p-ren">RENEWAL OFFER</span>
+            <div style="font-size:11px;color:var(--text-2);margin-top:3px">${esc(R.product || 'Renewal Offer')},
+              ${R.term_months ? R.term_months + ' months' : 'no term set'}</div></td>
+        <td class="num">${n2(R.u,4)}</td><td class="num">${n2(R.d,4)}</td>
+        <td class="num">${n2(R.nt,4)}</td><td class="num">${n2(R.ew,4)}</td>
+        <td class="num">${n2(R.sc,4)}</td>
+        <td class="num">${ren != null ? `<b>£${Math.round(ren).toLocaleString()}</b>`
+          : '<span style="color:var(--fail);font-family:inherit">rates needed</span>'}</td>
+        <td class="num" style="color:var(--muted)">the offer</td>
+        <td></td></tr>`;
+}
+/** What the Annual diff column means on this run, said once above the notes. */
+function renewalCompareNote(ren) {
+  if (!RENEWAL) return '';
+  if (ren == null) {
+    return `<div class="note warn" style="margin-bottom:10px"><b>Comparing to a renewal offer, but it has no rates yet.</b>
+      Type them in the Renewal offer box under What they pay now. Until then no Annual diff is shown, and the PDF
+      waits for them.</div>`;
+  }
+  return `<div class="note" style="margin-bottom:10px">Every Annual diff is against the <b>renewal offer</b> from
+    ${esc(RENEWAL.supplier || 'the current supplier')} (${RENEWAL.term_months ? RENEWAL.term_months + ' months, ' : ''}£${
+    Math.round(ren).toLocaleString()} a year on this consumption). The current contract is shown with its annual cost only.</div>`;
 }
 
 
@@ -7551,7 +7860,7 @@ function matchNotes(M, fuel, uplift) {
     if (miss.has('region')) note('bad', `<b>No distributor region for this meter.</b> The first two digits of the MPAN
       say which of the 14 regions (10 to 23) it is in, and every price book is keyed by it. Check the MPAN.`);
     if (miss.has('tcr_band')) note('warn', `<b>No TCR band is held for this meter</b>, so the suppliers who price by
-      band are left out (British Gas, BG Lite, Corona, Ecotricity, SmartestEnergy, SSE, TotalEnergies, UGP). A band 1
+      band are left out (British Gas, BG Lite, Corona, Dyce, Ecotricity, SmartestEnergy, SSE, TotalEnergies, UGP). A band 1
       price on a band 3 meter is hundreds of pounds a year short. Type the top line (PC, SSC, LLFC) in the meter panel
       above and the band follows from the LLFC, or use Check against portal, then price again.`);
     if (miss.has('profile_class')) note('warn', `<b>No profile class is held for this meter</b> (or it is 00), so
@@ -7641,6 +7950,9 @@ function renderQuotes() {
   // The current contract is priced on the SAME consumption and day/night split as the
   // quotes. Any other basis would make the comparison a fiction.
   const curAnnual = currentAnnual(Q.kwh);
+  // 15 Dec 2026 (CES): compared to a renewal offer instead, the offer is what every Annual diff is measured from.
+  const ren = RENEWAL ? renewalAnnual(Q.kwh) : null;
+  const base = RENEWAL ? ren : curAnnual;
 
   // Against the CURRENT CONTRACT, not against the cheapest quote. "+£377 vs the next best
   // deal" is a fact about our shortlist; "£1,763 less than you pay now" is the only number
@@ -7675,7 +7987,7 @@ function renderQuotes() {
       <th class="num">Annual £</th><th class="num">Annual diff</th><th>Band</th>
     </tr></thead>
     <tbody>
-      ${curAnnual != null ? `<tr style="background:var(--warn-bg)">
+      ${renewalRowHtml(ren)}${curAnnual != null ? `<tr style="background:var(--warn-bg)">
         <td></td><td></td>
         <td><div style="display:flex;align-items:center;gap:8px">
               ${supplierLogo(QuoteExtras.currentKey(), 20)}
@@ -7688,7 +8000,7 @@ function renderQuotes() {
         <td class="num">${n2(CURRENT.nt,4)}</td><td class="num">${n2(CURRENT.ew,4)}</td>
         <td class="num">${n2(CURRENT.sc,4)}</td>
         <td class="num"><b>£${Math.round(curAnnual).toLocaleString()}</b></td>
-        <td class="num" style="color:var(--muted)">today</td>
+        <td class="num" style="color:var(--muted)">${RENEWAL ? '' : 'today'}</td>
         <td></td></tr>` : ''}
       ${list.map((x, i) => {
       const r = x.r;
@@ -7751,14 +8063,14 @@ function renderQuotes() {
         <td class="num"><b>£${Math.round(r.annual).toLocaleString()}</b>${
           /column/.test(r.basis || '') ? `<div style="font-size:10px;color:var(--muted)"
             title="${esc(r.basis)}">single rate</div>` : ''}</td>
-        <td class="num">${annualDiff(r.annual, curAnnual)}</td>
+        <td class="num">${annualDiff(r.annual, base)}</td>
         <td>${r.manual ? '—' : bandLabel(r)}</td>
       </tr>`;
     }).join('')}</tbody></table></div>`;
 
   const dn = list.some(x => x.r.d && x.r.nt);
   const noProduct = list.filter(x => !x.r.product_display).length;
-  $('quoteAssumptions').innerHTML = `${pausedNote(METER.utility)}
+  $('quoteAssumptions').innerHTML = `${renewalCompareNote(ren)}${pausedNote(METER.utility)}
     <b>${groups.length}</b> supplier${groups.length === 1 ? '' : 's'} can price this meter over
     ${QUOTE_TERM} months${list.length !== groups.length
       ? `, shown as <b>${list.length}</b> quotes because a no standing charge option is
@@ -8073,7 +8385,9 @@ function liveQuoteCtx(scope) {
   const rows = scope === 'all' ? all : all.filter(r => PICKED.has(pickKey(r)));
   return { customer: QUOTE.customer, manager: QUOTE.manager, start: QUOTE.start, aq: QUOTE.aq, kwh: QUOTE.kwh,
            uplift: QUOTE.uplift, meter: meterSnapshot(METER), current: currentSnapshot(),
-           curAnnual: currentAnnual(QUOTE.kwh), lines: rows.map(lineOf), quotedOn: todayIso(), by: WHO || '' };
+           curAnnual: currentAnnual(QUOTE.kwh), lines: rows.map(lineOf), quotedOn: todayIso(), by: WHO || '',
+           // 15 Dec 2026: compared to a renewal offer
+           compare: RENEWAL ? 'renewal' : null, renewal: renewalSnapshot(), renAnnual: renewalAnnual(QUOTE.kwh) };
 }
 /** A saved quote as a document: its ticked lines, or every line when none were ticked. */
 function savedQuoteCtx(row, scope) {
@@ -8084,6 +8398,9 @@ function savedQuoteCtx(row, scope) {
            aq: inp.aq ?? row.aq, kwh: inp.kwh || { regs: ['total'], total: Number(row.aq) || 0, day: 0, night: 0, ew: 0 },
            uplift: inp.uplift ?? row.uplift ?? 0, meter: inp.meter || { mpan: row.mpan, utility: row.fuel },
            current: inp.current || null, curAnnual: inp.cur_annual ?? row.cur_annual ?? null,
+           // 15 Dec 2026: compared to a renewal offer only once the offer had a price; an empty offer prints as before
+           compare: inp.compare === 'renewal' && inp.renewal && inp.ren_annual != null ? 'renewal' : null,
+           renewal: inp.renewal || null, renAnnual: inp.ren_annual ?? null,
            lines: use.slice().sort((a, b) => a.term - b.term || a.annual - b.annual),
            quotedOn: String(row.created_at || '').slice(0, 10) || todayIso(), by: row.desk_user || '', savedId: row.id };
 }
@@ -8144,6 +8461,14 @@ async function quotePdf(ctx, opt) {
   // whatever the term. The term has its own column, so nothing is lost by not grouping on it.
   const rows = linesByPrice(ctx && ctx.lines);
   if (!rows.length) return null;
+  // 15 Dec 2026 (CES): compared to a renewal offer. It prints only once the offer has a price: a sheet of "-" diffs
+  // under an empty offer is not a comparison.
+  const REN = ctx && ctx.compare === 'renewal' && ctx.renewal ? ctx.renewal : null;
+  if (REN && ctx.renAnnual == null) {
+    alert('The renewal offer has no price yet. Type its rates and standing charge under What they pay now, '
+        + 'or press Stop comparing, then build the PDF again.');
+    return null;
+  }
   const btn = opt.btn || null;
   const was = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.textContent = 'Building…'; }
@@ -8158,8 +8483,9 @@ async function quotePdf(ctx, opt) {
     // silently comes back null — which is why the CES logo was missing from the sheet.
     // 1 Dec 2026: the supplier picked in "What they pay now" brings its logo, pricebook or not.
     const curKey = CU ? (CU.supplier_key || QuoteExtras.keyOf(CU.supplier || MT.supplier)) : null;
+    const renKey = REN ? (REN.supplier_key || QuoteExtras.keyOf(REN.supplier)) : null;
     const logos = {};
-    for (const k of [...new Set([...rows.map(r => r.key), curKey].filter(Boolean))]) {
+    for (const k of [...new Set([...rows.map(r => r.key), curKey, renKey].filter(Boolean))]) {
       const f = SUPPLIER_LOGO[k];
       if (f) logos[k] = await imageData('/supplier-logos/' + f);
     }
@@ -8177,6 +8503,7 @@ async function quotePdf(ctx, opt) {
 
     const K = ctx.kwh || { regs: ['total'] };
     const curAnnual = ctx.curAnnual;
+    const base = REN ? ctx.renAnnual : curAnnual;      // 15 Dec 2026: what every Annual Diff is measured from
 
     /** Draw an image to FIT a box, never stretched: scale by whichever side binds. */
     const fit = (img, x, y, maxW, maxH, align) => {
@@ -8252,7 +8579,8 @@ async function quotePdf(ctx, opt) {
     /** One priced line. `cur` draws it as the current contract, in CES's blue. */
     const line = (y, o) => {
       const cy = y + ROW / 2;          // vertical centre of the row
-      const col = o.cur ? BLUE : INK;
+      // 15 Dec 2026: CES blue marks the line the diffs are measured from: the offer, or else the current contract.
+      const col = o.ren || (o.cur && !REN) ? BLUE : INK;
       // Supplier: the logo if we hold one, otherwise the name. Never a squashed logo, and
       // a little smaller than the row allows (30 x 8 mm at most) so it sits in the row
       // rather than filling it.
@@ -8266,7 +8594,7 @@ async function quotePdf(ctx, opt) {
       doc.text(o.term, mid(C.term), cy + 1.2, { align: 'center' });
 
       const pl = doc.splitTextToSize(String(o.product || ''), C.product.w - 2).slice(0, 3);
-      doc.setFontSize(o.cur ? 8.5 : 8);
+      doc.setFontSize(o.cur || o.ren ? 8.5 : 8);
       doc.text(pl, mid(C.product), cy + 1.2 - (pl.length - 1) * 1.7, { align: 'center' });
 
       doc.setFontSize(8.5); doc.setTextColor(...col);
@@ -8278,12 +8606,14 @@ async function quotePdf(ctx, opt) {
       doc.text('£' + Math.round(o.annual).toLocaleString(), mid(C.annual), cy + 1.3, { align: 'center' });
 
       doc.setFontSize(8.5);
-      if (o.cur || curAnnual == null) {
-        doc.setTextColor(...GREY);
+      if (o.cur && REN) {
+        // 15 Dec 2026 (CES): beside a renewal offer the current contract shows its annual cost and nothing else.
+      } else if (o.ren || o.cur || base == null) {
+        doc.setTextColor(...(o.ren ? BLUE : GREY));
         doc.text('-', mid(C.diff), cy + 1.2, { align: 'center' });
       } else {
-        const d = Math.round(o.annual - curAnnual);
-        const pct = curAnnual ? Math.round(Math.abs(d) / curAnnual * 100) : 0;
+        const d = Math.round(o.annual - base);
+        const pct = base ? Math.round(Math.abs(d) / base * 100) : 0;
         doc.setTextColor(...(d > 0 ? RED : INK));
         doc.text(`${d > 0 ? '+' : '-'} £${Math.abs(d).toLocaleString()}`, mid(C.diff), cy - 0.6, { align: 'center' });
         doc.setFontSize(7.5);
@@ -8331,12 +8661,24 @@ async function quotePdf(ctx, opt) {
     const bottom = H - 16;
     const newPage = () => { doc.addPage(); return colHead(M + 4); };
 
+    // 15 Dec 2026 (CES): compared to a renewal offer, the offer comes first (every Annual Diff is measured against it),
+    // then a double rule, then the current contract with its annual cost only, as CES's renewal sheets have it.
+    if (REN) {
+      y = line(y, { ren: true, key: renKey,
+                    supplier: REN.supplier || (CU && CU.supplier) || MT.supplier || 'Current supplier',
+                    term: REN.term_months ? `${REN.term_months} months` : '',
+                    product: REN.product || 'Renewal Offer',
+                    day: REN.u != null ? REN.u : REN.d, night: REN.nt, ew: REN.ew, sc: REN.sc, annual: ctx.renAnnual });
+      doc.setDrawColor(...RULE); doc.setLineWidth(0.2);
+      doc.line(M, y + 1.1, W - M, y + 1.1);
+      y += 1.6;
+    }
     // The current contract first: every Annual Diff is measured against it.
     if (curAnnual != null && CU) {
       y = line(y, { cur: true, key: curKey,
                     supplier: CU.supplier || MT.supplier || 'Current supplier',
-                    term: CU.term_months ? `${CU.term_months} months` : 'Current',
-                    product: 'CURRENT CONTRACT',
+                    term: REN ? '' : (CU.term_months ? `${CU.term_months} months` : 'Current'),
+                    product: REN ? 'Current Contract' : 'CURRENT CONTRACT',
                     day: CU.u != null ? CU.u : CU.d, night: CU.nt,
                     ew: CU.ew, sc: CU.sc, annual: curAnnual });
     }
@@ -8360,7 +8702,10 @@ async function quotePdf(ctx, opt) {
                                       K.regs.includes('ew') ? Number(K.ew).toLocaleString() + ' kWh evening/weekend' : '']
             .filter(Boolean).join(', ')} (${splitText(K, true)}). A different split changes the annual cost but not the rates.`
         : null,
-      curAnnual != null
+      REN
+        ? `Annual Diff compares each deal against the renewal offer from ${REN.supplier || 'your current supplier'} on the same `
+          + 'consumption. Your current contract is shown for its annual cost only.'
+        : curAnnual != null
         ? 'Annual Diff compares each deal against your current contract on the same consumption.' : null,
     ].filter(Boolean);
     const noteH = notes.length * 7 + 6;
@@ -8490,19 +8835,29 @@ function quoteXlsx(ctx, withCommission) {
     head.push(['INTERNAL', 'Shows CES commission. Not for the customer.']);
   }
   head.push([]);
+  // 15 Dec 2026 (CES): compared to a renewal offer, the offer is the first row and the baseline; the current
+  // contract follows with its annual cost only.
+  const REN = ctx.compare === 'renewal' && ctx.renewal ? ctx.renewal : null;
   const cols = ['Supplier', 'Product', 'Term (months)', 'Sale type', 'Unit rate (p/kWh)', 'Day rate (p/kWh)',
                 'Night rate (p/kWh)', 'Evening and weekend rate (p/kWh)', 'Standing charge (p/day)',
-                'Capacity (p/kVA/month)', 'Annual cost (£)', 'Difference from current contract (£)', 'Difference (%)'];
+                'Capacity (p/kVA/month)', 'Annual cost (£)',
+                REN ? 'Difference from renewal offer (£)' : 'Difference from current contract (£)', 'Difference (%)'];
   if (withCommission) cols.push("Supplier's own unit or day rate (p/kWh)", 'Uplift (p/kWh)', 'Commission a year (£)', 'Commission over the term (£)');
   const body = [];
   const cur = ctx.current, ca = ctx.curAnnual;
+  const base = REN ? ctx.renAnnual : ca;
+  if (REN) {
+    body.push([REN.supplier || 'Current supplier',
+               'RENEWAL OFFER' + (REN.product && REN.product !== 'Renewal Offer' ? ': ' + REN.product : ''),
+               REN.term_months || null, 'renewal', REN.u, REN.d, REN.nt, REN.ew, REN.sc, null, r2(ctx.renAnnual), null, null]);
+  }
   if (cur && ca != null) {
-    body.push([cur.supplier || 'Current supplier', 'CURRENT CONTRACT', cur.term_months || null, null,
+    body.push([cur.supplier || 'Current supplier', 'CURRENT CONTRACT', REN ? null : (cur.term_months || null), null,
                cur.u, cur.d, cur.nt, cur.ew, cur.sc, null, r2(ca), null, null]);
   }
   for (const l of ctx.lines) {
-    const diff = ca != null ? r2(l.annual - ca) : null;
-    const pct = ca ? Math.round((l.annual - ca) / ca * 1000) / 10 : null;
+    const diff = base != null ? r2(l.annual - base) : null;
+    const pct = base ? Math.round((l.annual - base) / base * 1000) / 10 : null;
     const row = [l.name, docProduct(l.product, l.sc) + (l.green ? ' (renewable)' : ''),
                  l.term, l.sale === 'any' ? null : l.sale, l.u, l.d, l.nt, l.ew, l.sc, l.cap, l.annual, diff, pct];
     if (withCommission) {                // 1 Dec 2026: the line's own uplift
@@ -8512,6 +8867,8 @@ function quoteXlsx(ctx, withCommission) {
     body.push(row);
   }
   const foot = [[], ['Annual cost is the consumption above over 365 days at the rates shown, plus the standing charge.']];
+  if (REN) foot.push([`Differences are against the renewal offer from ${REN.supplier || 'the current supplier'}; `
+                      + 'the current contract is shown for its annual cost only.']);
   if (!withCommission) {
     foot.push([QUOTE_DECLARATION]);
     foot.push([QuoteExtras.disclosureSentence(ctx.lines, up, aq)]);      // 1 Dec 2026: as the PDF
@@ -8581,9 +8938,7 @@ function saveQuote() {
     customer_id: Mtr.manual ? null : (Mtr.customer_id || null),
     customer_name: Q.customer || null,
     mpan: Mtr.mpan || null, fuel: Mtr.utility || 'electricity',
-    inputs: { v: 1, start: Q.start, terms: Q.terms, uplift: Q.uplift, aq: Q.aq, kwh: Q.kwh, manager: Q.manager,
-              days_ahead: Q.daysAhead, incumbent: Q.incumbent || null, meter: meterSnapshot(Mtr),
-              current: currentSnapshot(), cur_annual: r2(curA) },
+    inputs: quoteInputs(Q, Mtr),
     lines, rows_matched: Q.matched, capped: !!Q.capped, picked: [...PICKED],
     site_name: Mtr.site_name || null, postcode: Mtr.postcode || null, start_date: Q.start || null,
     aq: Q.aq, uplift: Q.uplift, terms: Q.terms, n_lines: lines.length,
@@ -8622,11 +8977,42 @@ function savePicked() {
   }, 500);
 }
 
+/**
+ * What a saved quote keeps of a run. 15 Dec 2026: with the renewal offer it was compared against. Built when the run
+ * is saved, and again when its PDF goes out, so figures typed after pricing are on the record the customer was sent.
+ */
+function quoteInputs(Q, Mtr) {
+  return { v: 1, start: Q.start, terms: Q.terms, uplift: Q.uplift, aq: Q.aq, kwh: Q.kwh, manager: Q.manager,
+           days_ahead: Q.daysAhead, incumbent: Q.incumbent || null, meter: meterSnapshot(Mtr),
+           current: currentSnapshot(), cur_annual: r2(currentAnnual(Q.kwh)),
+           compare: RENEWAL ? 'renewal' : null, renewal: renewalSnapshot(), ren_annual: r2(renewalAnnual(Q.kwh)) };
+}
+/**
+ * 15 Dec 2026: what they pay now, or the renewal offer, changed after the run was saved. The saved quote follows, as the
+ * ticks do (savePicked). Never a quote whose PDF has gone out: that record is what the customer was sent.
+ */
+let CMP_TIMER = null;
+function saveComparison() {
+  if (!QUOTE || !METER) return;
+  const Q = QUOTE, key = meterKeyOf(METER);
+  clearTimeout(CMP_TIMER);
+  CMP_TIMER = setTimeout(() => {
+    SAVE_CHAIN = SAVE_CHAIN.then(async () => {
+      if (!SAVED.id || SAVED.key !== key || SAVED.pdf || QUOTE !== Q || !METER) return;
+      await q(sb.from('pricing_quotes').update({ inputs: quoteInputs(Q, METER), cur_annual: r2(currentAnnual(Q.kwh)),
+                                                  cur_supplier: (CURRENT && CURRENT.supplier) || METER.supplier || null })
+        .eq('id', SAVED.id).select('id'), 'save the comparison');
+    }).catch(e => { if (QUOTE === Q) paintSaved('failed', e.message); });
+  }, 800);
+}
+
 /** The customer PDF went out of the door: record it, and the next run is a new quote. */
 function markPdf(name) {
   SAVE_CHAIN = SAVE_CHAIN.then(async () => {
     if (!SAVED.id) return;
-    await q(sb.from('pricing_quotes').update({ pdf_file: name, pdf_at: new Date().toISOString(), picked: [...PICKED] })
+    const sameRun = QUOTE && METER && SAVED.key === meterKeyOf(METER);
+    await q(sb.from('pricing_quotes').update(Object.assign({ pdf_file: name, pdf_at: new Date().toISOString(), picked: [...PICKED] },
+      sameRun ? { inputs: quoteInputs(QUOTE, METER), cur_annual: r2(currentAnnual(QUOTE.kwh)) } : {}))
       .eq('id', SAVED.id).select('id'), 'record the PDF');
     SAVED.pdf = true;
   }).catch(e => paintSaved('failed', e.message));
@@ -8673,6 +9059,9 @@ async function reopenSavedQuote(row) {
   SAVED = { id: row.id, key: meterKeyOf(METER), pdf: !!row.pdf_at };
   PICKED = new Set(row.picked || []);
   QuoteExtras.restoreManual(Array.isArray(row.lines) ? row.lines : []);    // 1 Dec 2026: its "+ Quote" lines
+  // 15 Dec 2026: a quote compared to a renewal offer reopens compared to the same offer.
+  RENEWAL = inp.compare === 'renewal' && inp.renewal ? Object.assign({}, inp.renewal, { meterKey: meterKeyOf(METER) }) : null;
+  paintCurrent();
   await priceMeter();
   $('quoteCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -8688,6 +9077,7 @@ const LOGO_BY_NAME = [
   [/smartest/i, 'smartestenergy.png'], [/\bsse\b/i, 'sse.png'], [/total ?energies|total gas/i, 'totalenergies.png'],
   [/\bugp\b|united gas/i, 'ugp.png'], [/utilita/i, 'utilita.png'], [/water ?plus/i, 'waterplus.png'],
   [/water2business/i, 'Water2Business.png'], [/\bwave\b/i, 'wave.png'], [/\byu\b/i, 'yuenergy.webp'],
+  [/\bdyce\b/i, 'dyce.png'],
 ];
 function logoFileFor(name) {
   if (!name) return null;
@@ -8817,6 +9207,8 @@ $('whoName').addEventListener('keydown', (e) => { if (e.key === 'Enter') setWho(
 checkMicrosoft();
 // Coming back from Microsoft, supabase-js reads the session off the address bar while it starts;
 // getSession() waits for that. An error handed back instead is said on the sign-in card.
+// 15 Dec 2026: a sign-out in another tab arrives here as SIGNED_OUT (supabase-js passes it between tabs).
+sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT' && !SELF_SIGNOUT) authLost('the session ended'); });
 sb.auth.getSession().then(({ data: { session } }) => {
   if (session) return afterSignIn();
   if (OAUTH_ERR) { const err = $('loginErr'); err.textContent = oauthWords(OAUTH_ERR); err.classList.remove('hide'); }

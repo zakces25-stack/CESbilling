@@ -48,7 +48,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-11-09.1';
+  var VERSION = '2026-12-15.1';
   var PAGE = 50, BIG_PAGE = 100;
 
   var LIFE = {
@@ -2235,6 +2235,9 @@
         var up = Number(x.uplift != null ? x.uplift : inp.uplift) || 0, aq = Number(x.aq != null ? x.aq : inp.aq) || 0, per = up * aq / 100;
         var terms = (x.terms || inp.terms || []).slice().sort(function (a, b) { return a - b; });
         var cur = inp.current || null, ca = x.cur_annual != null ? Number(x.cur_annual) : null;
+        // 15 Dec 2026: priced against a renewal offer, the lines are measured against the offer, as on the customer's PDF.
+        var ren = inp.compare === 'renewal' && inp.renewal && inp.ren_annual != null ? inp.renewal : null;
+        var base = ren ? Number(inp.ren_annual) : ca;
         var st = SQ_STATUS[x.status] || [x.status, 'p-mute'];
         var kwh = inp.kwh || {};
         var split = kwh.regs && kwh.regs.length > 1 ? ' (' + ['day', 'night', 'ew'].filter(function (g) { return kwh.regs.indexOf(g) >= 0; })
@@ -2254,6 +2257,8 @@
           (x.updated_at && String(x.updated_at).slice(0, 16) !== String(x.created_at).slice(0, 16) ? ', last priced ' + uk(x.updated_at) : '') +
           (x.pdf_at ? ', customer PDF ' + uk(x.pdf_at) : '') +
           '<br>Now with <b>' + esc(x.cur_supplier || (cur && cur.supplier) || 'unknown') + '</b>' + (ca != null ? ', about <b>' + gbp(ca) + '</b> a year on this consumption' : '') +
+          (ren ? '<br>Compared to the renewal offer from <b>' + esc(ren.supplier || 'the current supplier') + '</b>' +
+            (ren.term_months ? ' (' + n0(ren.term_months) + ' months)' : '') + ', <b>' + gbp(inp.ren_annual) + '</b> a year' : '') +
           '</div></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
           '<div class="qd-st" role="group" aria-label="Status">' + ['open', 'sent', 'won', 'lost'].map(function (s) {
             return '<button data-st="' + s + '"' + (x.status === s ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + SQ_STATUS[s][0] + '</button>';
@@ -2264,9 +2269,9 @@
           (Qh.xlsx ? '<button class="act ghost sm" data-a="x">Excel</button><button class="act ghost sm" data-a="xc">Excel with commission</button>' : '') + '</div>' +
           '<div class="qd-comm">Commission at <b>' + up.toFixed(2) + ' p/kWh</b>: <b>' + gbp(per) + '</b> a year' +
           (terms.length ? ', ' + terms.map(function (t) { return gbp(per * t / 12) + ' over ' + t + ' months'; }).join(', ') : '') + '.</div>' +
-          (lines.length ? '<table class="qd-lines"><thead><tr><th></th><th>Supplier</th><th class="num">Term</th><th>Rates</th><th class="num">SC p/day</th><th class="num">A year</th><th class="num">Against now</th></tr></thead><tbody>' +
+          (lines.length ? '<table class="qd-lines"><thead><tr><th></th><th>Supplier</th><th class="num">Term</th><th>Rates</th><th class="num">SC p/day</th><th class="num">A year</th><th class="num">' + (ren ? 'Against offer' : 'Against now') + '</th></tr></thead><tbody>' +
             sorted.map(function (l) {
-              var d = ca != null && l.annual != null ? Number(l.annual) - ca : null;
+              var d = base != null && l.annual != null ? Number(l.annual) - base : null;
               return '<tr' + (picked[l.k] ? ' class="pk"' : '') + '><td>' + (picked[l.k] ? '<span title="Ticked for the customer">&#10003;</span>' : '') + '</td>' +
                 '<td>' + supName(l.name) + '<div class="crm-small ell" style="max-width:200px" title="' + esc(l.product || '') + '">' + esc(l.product || '') + '</div></td>' +
                 '<td class="num">' + n0(l.term) + 'm</td><td class="rates">' + rateTxt(l) + '</td><td class="num">' + n2(l.sc, 2) + '</td>' +

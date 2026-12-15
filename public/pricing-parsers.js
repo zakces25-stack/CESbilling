@@ -1778,8 +1778,8 @@
   // ── Adapter 10: SSE ──────────────────────────────────────────────────────────────────
   //
   // Power on sheet OutputFile, gas on sheet SSE Choice. Both carry an explicit Term, so no
-  // date arithmetic, and both give only the first day of the start window, so the ladder
-  // applies: power ships two windows six months apart, gas eight monthly ones.
+  // date arithmetic. The start date on a row is NOT the first day of its window: it is the
+  // LAST month that price covers (see sseWindows below, 15 Dec 2026).
   //
   // The five tariff structure codes are mapped from SSE's OWN descriptions and from which
   // rate columns each one actually fills, checked on the real file:
@@ -1808,6 +1808,36 @@
     off_peak:   'off_peak',
   };
 
+  /**
+   * SSE start-date label -> [first, last] day of the supply-start window it prices.
+   *
+   * SSE's start date is the LAST month a price covers, not the first. Their weekly email
+   * states the windows outright, and the 30 Nov and 14 Dec 2026 emails both say:
+   *
+   *   Electric January 2027   covers starts from December 2026 to January 2027
+   *   Electric April 2027     covers starts from February 2027 to April 2027
+   *   Gas matrices            cover starts from December 2026 to April 2027
+   *
+   * while the files carry 2027-01-01 and 2027-04-01 (power) and 2027-01-01 .. 2027-04-01
+   * monthly (gas). Read as the first day of a window (the old ladder), a December start got
+   * no SSE price at all, a February or March start got the January price instead of the
+   * April one, and a May or June start got the April price, which SSE does not offer.
+   *
+   * So: a label covers every month after the previous label up to and including its own
+   * month, and the first label also covers the month before it. That reproduces both
+   * published tables exactly, power and gas.
+   */
+  const firstOfMonth = (iso) => iso.slice(0, 7) + '-01';
+  function sseWindows(dates) {
+    const labels = [...new Set(dates.filter(Boolean).map(firstOfMonth))].sort();
+    const out = new Map();
+    for (let i = 0; i < labels.length; i++) {
+      const start = i === 0 ? addMonths(labels[0], -1) : addMonths(labels[i - 1], 1);
+      out.set(labels[i], [start, plusMonthsMinusDay(labels[i], 1)]);
+    }
+    return { get: (iso) => (iso ? out.get(firstOfMonth(iso)) : undefined), labels, map: out };
+  }
+
   function parseSse(rows, supplierKey, fuel, onRow, onRefuse, meta) {
     const header = rows[0];
     const A = accessor(header);
@@ -1827,10 +1857,10 @@
     for (let n = 1; n < rows.length; n++) {
       if (rows[n] && rows[n].length) starts.push(toDate(A.get(rows[n], dateKey)));
     }
-    const ladder = startWindowLadder(starts);
-    const sorted = [...new Set(starts.filter(Boolean))].sort();
-    meta.window_open = sorted[0] || null;
-    meta.window_close = sorted.length ? ladder.get(sorted[sorted.length - 1]) : null;
+    const windows = sseWindows(starts);
+    const labs = windows.labels;
+    meta.window_open = labs.length ? windows.map.get(labs[0])[0] : null;
+    meta.window_close = labs.length ? windows.map.get(labs[labs.length - 1])[1] : null;
 
     for (let n = 1; n < rows.length; n++) {
       const row = rows[n];
@@ -1845,10 +1875,10 @@
         r.term_months = Math.round(term);
 
         const from = toDate(g(dateKey));
-        if (from) {
-          r.start_date_min = from;
-          r.start_date_max = ladder.get(from) || plusMonthsMinusDay(from, 1);
-        }
+        if (!from) throw new Refuse('no start date');
+        const win = windows.get(from);
+        r.start_date_min = win[0];
+        r.start_date_max = win[1];
         // Quotation and Matrix are SSE's own reference ids, and a broker being able to quote
         // the matrix number back to them is worth keeping.
         r.product_code = [String(g('matrix') || '').trim(), String(g('reference') || '').trim()]
@@ -2136,6 +2166,167 @@
    * So: the header is the first row that names the columns this parser needs. Anything
    * above it is preamble and anything below is data.
    */
+  // -- Adapter 13: Dyce Energy -----------------------------------------------------------
+  //
+  // Dyce publish one flat file per product on their pricing documents page (public
+  // wp-content links). Their weekly "Price update" email carries no attachment, only a link
+  // to that page.
+  //
+  //   Electricity: sheet "Broker Flat-File", 20 columns, one row per start month x term x
+  //   distributor x profile class x rate structure x NDA band x EAC band.
+  //     Type            Acquisition (the only value)
+  //     Tariff ID       "Dec26-6M-Acq DY4 Gold Standard": month, term, sale, tier, product
+  //     ProfileClass    3 on the single-rate rows, 4 on every two- and three-rate row
+  //     Area Code       distributor id 10..23
+  //     ratestructure   Standard / Day Night / Evening And Weekend / Evening Weekend And Night
+  //     LLF_Band        "NDA Band 1".."NDA Band 4": the TCR residual band of a non-domestic
+  //                     aggregated (LV, no MIC) supply, whatever the column is called.
+  //                     Measured on the 14 Dec 2026 Gold book: the standing charge rises from a
+  //                     median 158.6 p/day on band 1 to 613.0 on band 4 and the unit rates
+  //                     differ by band on 18,793 of 22,400 price points, so it is a real
+  //                     pricing dimension and is kept as tcr_band.
+  //     EAC Min / Max   1,000 to 300,000 kWh; bigger sites are priced by tenders@
+  //     Tariff Code     DY4 SR / TR DN / TR DE / MR, then Standard or Green
+  //     Term            "6 Months".."36 Months"
+  //     Start Date / End Date   the supply-start window itself, explicit. No ladder needed.
+  //     Single / Day / Night / Evening/Weekend Rate   p/kWh; Standing charge electricity p/day
+  //     Capacity_Rate, Metering_Charge   empty on every row. Refused if a value ever appears,
+  //                     because nothing here would add it to a quote.
+  //     Green           Standard / Green (Silver ships both)
+  //
+  //   Gas: sheet "Gas Broker Pricing", 14 columns: Type, Tariff ID, Ldz, ContractDuration,
+  //   AQ Min / Max, Minimum/MaximumContractStartDate (the start window), Minimum/
+  //   MaximumValidQuoteDate (a COPY of the start window on every row, so it says nothing
+  //   about how long a quote stays good and is not read), Carbon_Offset, StandingCharge p/day,
+  //   UnitRate p/kWh, Version (the book date). LDZ only, no exit zone.
+  //
+  // Products, from Dyce's own note of 14 Dec 2026: Gold is the core fixed contract; Advanced
+  // Saver is the cheapest but takes one month's usage up front; Silver is for a Creditsafe
+  // score of 30 to 49, electricity only, and only once Dyce have confirmed the customer. The
+  // product comes from the Tariff ID, and a row naming none of the three is refused.
+
+  const DYCE_STRUCT = {
+    'standard':                  { rs: 'single',       regs: ['single'] },
+    'day night':                 { rs: 'day_night',    regs: ['day', 'night'] },
+    'evening and weekend':       { rs: 'eve_weekend',  regs: ['day', 'ew'] },
+    'evening weekend and night': { rs: 'day_night_ew', regs: ['day', 'night', 'ew'] },
+  };
+
+  function dyceProduct(tariffId) {
+    const s = ' ' + String(tariffId == null ? '' : tariffId).toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+    if (/ adv(anced)? ?saver /.test(s)) return 'Advanced Saver';
+    if (s.includes(' silver ')) return 'Silver';
+    if (s.includes(' gold ')) return 'Gold';
+    throw new Refuse(`cannot tell the Dyce product from the tariff id "${tariffId}"`);
+  }
+
+  function dyceGreen(v, what) {
+    const k = String(v == null ? '' : v).trim().toLowerCase();
+    if (k === 'standard' || k === '') return false;
+    if (k === 'green') return true;
+    throw new Refuse(`unmapped ${what} "${v}"`);
+  }
+
+  function parseDyce(rows, supplierKey, fuel, onRow, onRefuse, meta) {
+    const A = accessor(rows[0] || []);
+    const isGas = A.has('ldz') && A.has('contractduration');
+    const need = isGas
+      ? ['type', 'tariffid', 'ldz', 'contractduration', 'aqmin', 'aqmax', 'minimumcontractstartdate',
+         'maximumcontractstartdate', 'standingcharge', 'unitrate']
+      : ['type', 'tariffid', 'profileclass', 'areacode', 'ratestructure', 'llfband', 'eacmin', 'eacmax',
+         'term', 'startdate', 'enddate', 'singlerate', 'dayrate', 'nightrate', 'eveningweekendrate',
+         'standingchargeelectricity'];
+    for (const k of need) {
+      if (!A.has(k)) throw new Error(`not a Dyce ${isGas ? 'gas' : 'electricity'} flat file, missing ${k}`);
+    }
+    let open = null, close = null;
+    for (let n = 1; n < rows.length; n++) {
+      const row = rows[n];
+      if (!row || !row.some((c) => c !== null && c !== undefined && c !== '')) continue;
+      const g = (...names) => A.get(row, ...names);
+      try {
+        const r = blankRow(supplierKey, isGas ? 'gas' : 'electricity');
+        r.sale_type = saleType(g('type'));
+        const id = String(g('tariffid') || '').trim();
+        r.product_name = dyceProduct(id);
+        r.product_code = id || null;
+
+        const from = toDate(g(isGas ? 'minimumcontractstartdate' : 'startdate'));
+        const to = toDate(g(isGas ? 'maximumcontractstartdate' : 'enddate'));
+        if (!from || !to) throw new Refuse('no supply-start window on the row');
+        if (to < from) throw new Refuse(`start window ends (${to}) before it opens (${from})`);
+        r.start_date_min = from;
+        r.start_date_max = to;
+
+        const termTxt = isGas ? g('contractduration') : g('term');
+        const tm = String(termTxt == null ? '' : termTxt).match(/^\s*(\d{1,2})\s*(m|months?)?\s*$/i);
+        if (!tm) throw new Refuse(`cannot read a term from "${termTxt}"`);
+        r.term_months = Number(tm[1]);
+
+        r.standing_charge_p_day = sc(g(isGas ? 'standingcharge' : 'standingchargeelectricity'));
+        if (r.standing_charge_p_day == null) throw new Refuse('no standing charge on the row');
+
+        if (isGas) {
+          r.rate_structure = 'single';
+          r.ldz = String(g('ldz') || '').trim().toUpperCase() || null;
+          if (!r.ldz) throw new Refuse('no LDZ');
+          r.aq_min = toNum(g('aqmin'));
+          r.aq_max = toNum(g('aqmax'));
+          r.unit_rate_p_kwh = rate(g('unitrate'));
+          if (r.unit_rate_p_kwh == null) throw new Refuse('no unit rate on the row');
+          r.green = dyceGreen(g('carbonoffset'), 'Carbon_Offset value');
+        } else {
+          r.dno_id = dnoId(g('areacode'));
+          if (!r.dno_id) throw new Refuse('no distributor (Area Code)');
+          const pc = toNum(g('profileclass'));
+          if (pc == null) throw new Refuse('no profile class');
+          r.profile_class = Math.round(pc);
+          r.tcr_band = tcrBand(g('llfband'));
+          if (!r.tcr_band) throw new Refuse('no NDA band');
+          r.aq_min = toNum(g('eacmin'));
+          r.aq_max = toNum(g('eacmax'));
+          for (const k of ['capacityrate', 'meteringcharge']) {
+            const v = toNum(g(k));
+            if (v != null && v !== 0) throw new Refuse(`${k} carries ${v}, which nothing here would charge`);
+          }
+          const sKey = String(g('ratestructure') || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          const st = DYCE_STRUCT[sKey];
+          if (!st) throw new Refuse(`unmapped Dyce rate structure "${g('ratestructure')}"`);
+          const regs = {
+            single: rate(g('singlerate')), day: rate(g('dayrate')),
+            night: rate(g('nightrate')), ew: rate(g('eveningweekendrate')),
+          };
+          const filled = Object.keys(regs).filter((k) => regs[k] != null).sort().join('+');
+          if (filled !== [...st.regs].sort().join('+')) {
+            throw new Refuse(`structure ${sKey} expects ${st.regs.join('+')} but the row fills ${filled || 'nothing'}`);
+          }
+          r.rate_structure = st.rs;
+          if (st.rs === 'single') r.unit_rate_p_kwh = regs.single;
+          else {
+            r.day_rate_p_kwh = regs.day;
+            r.night_rate_p_kwh = regs.night;
+            r.eve_weekend_p_kwh = regs.ew;
+          }
+          r.green = dyceGreen(g('green'), 'Green value');
+        }
+        r.sc_type = r.standing_charge_p_day === 0 ? 'no_sc' : 'with_sc';
+        if (!open || from < open) open = from;
+        if (!close || to > close) close = to;
+        onRow(r);
+      } catch (e) {
+        if (e instanceof Refuse) onRefuse(n + 1, e.message); else throw e;
+      }
+    }
+    meta.window_open = open;
+    meta.window_close = close;
+    if (isGas) {
+      for (let n = 1; n < rows.length && !meta.version; n++) {
+        const v = toDate(A.get(rows[n] || [], 'version'));
+        if (v) meta.version = v;
+      }
+    }
+  }
+
   function headerRowIndex(parserKey, rows, sheetName) {
     if (parserKey === 'sefe') return sefeHeaderRow(rows);
     return 0;
@@ -2487,6 +2678,7 @@
           break;
         }
         case 'sse':          parseSse(sheet.rows, supplierKey, sheet.fuel || fuel, onRow, onRefuse, meta); break;
+        case 'dyce':         parseDyce(sheet.rows, supplierKey, sheet.fuel || fuel, onRow, onRefuse, meta); break;
         // SEFE's matrix file gives a BAND INDEX, not a consumption range: the ranges live
         // on their own "AQ bands" sheet. Without it every row would match every meter, so
         // the table is built first and the price sheet is skipped if it is missing.
@@ -2517,7 +2709,7 @@
      * re-upload wrote 8,916 rows with no selling days and the wrong rate kept winning.
      * Caching headers are the first line of defence and this is the second.
      */
-    VERSION: '2026-11-04.2',
+    VERSION: '2026-12-15.1',
     parse, normHeader, readZip, headerRowIndex, csvRows, CANON_FIELDS, P_KVA_DAY_TO_MONTH,
     // exported for the test suite
     _internals: { saleType, rateStructure, tcrBand, toNum, toDate, toBool, dnoId, rate, sc,
@@ -2525,7 +2717,7 @@
                   gspToDno, ldzOfZone, termFromDates, plusMonthsMinusDay, startWindowLadder,
                   dayBefore, monthsBetween, GSP_TO_DNO, ZONE_LDZ, SSE_STRUCT,
                   CORONA_PWR_STRUCT, TE_DNO_ABBR, TE_HORIZON_MONTHS, sefeShape, sefeHeaderRow,
-                  addMonths },
+                  addMonths, sseWindows, DYCE_STRUCT, dyceProduct },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
