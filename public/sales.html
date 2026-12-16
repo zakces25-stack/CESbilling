@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Readable in a plain fetch of the URL, so "which build is live" needs no login. Bump on every push. -->
-  <meta name="build" content="sales 2026-12-16b" />
+  <meta name="build" content="sales 2026-12-16c" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://api.simplylookupadmin.co.uk; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -8824,6 +8824,10 @@
       + '.mg-status{font-size:13px;line-height:1.55;color:#1f2a44;margin:0 0 12px;}'
       + '.mg-diff{color:#8a4b00;font-weight:800;}'
       + '.mg-days-input{width:84px;padding:6px 8px;border:1px solid #cfd4de;border-radius:6px;font:inherit;font-size:14px;text-align:right;}'
+      + '.pb-head{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-start;justify-content:space-between;margin-bottom:12px;}'
+      + '.pb-head .mg-note{margin:0;flex:1 1 420px;max-width:860px;}'
+      + '.pb-wrap{border-radius:12px;overflow:hidden;background:#0b1020;box-shadow:0 0 0 1px #232d48;}'
+      + '.pb-frame{display:block;width:100%;height:min(72vh,760px);min-height:420px;border:0;background:#0b1020;}'
       + '@media(max-width:600px){.mg-controls{flex-direction:column;align-items:stretch;}.mg-field input,.mg-field select{width:100%;}}';
 
     function _mgEnsureCss(){ if(document.getElementById('mgStyles')) return; var s = document.createElement('style'); s.id = 'mgStyles'; s.textContent = MG_CSS; document.head.appendChild(s); }
@@ -8895,8 +8899,9 @@
 
     // ── tabs ──
     function ceoTab(name){
+      if(name === 'presence' && !(currentUser && currentUser.execOnly)) name = 'figures';
       _MG.tab = name;
-      ['figures','activity','upload','feeds'].forEach(function(n){
+      ['figures','activity','upload','feeds','presence'].forEach(function(n){
         var pane = document.getElementById('ceoPane-' + n); if(pane) pane.classList.toggle('active', n === name);
         var btn = document.getElementById('ceoTabBtn-' + n);
         if(btn){ btn.classList.toggle('active', n === name); btn.setAttribute('aria-selected', n === name ? 'true' : 'false'); }
@@ -8904,14 +8909,92 @@
       if(name === 'activity') renderMgmtActivity();
       if(name === 'upload') renderMgmtUpload();
       if(name === 'feeds') renderMgmtFeeds();
+      if(name === 'presence') renderMgmtPresence(); else _pbStop();
     }
     function _mgTabsHtml(){
       var t = [['figures','Figures'],['activity','Emails &amp; calls'],['upload','Monthly upload'],['feeds','Data feeds']];
+      if(currentUser && currentUser.execOnly) t.push(['presence','Live remote worker tracking']);
       return '<div class="admin-tabs mg-tabs" role="tablist" aria-label="Management">' + t.map(function(x){
         return '<button type="button" class="admin-tab' + (x[0] === _MG.tab ? ' active' : '') + '" role="tab" id="ceoTabBtn-' + x[0] + '" aria-selected="' + (x[0] === _MG.tab ? 'true' : 'false') + '" onclick="ceoTab(\'' + x[0] + '\')">' + x[1]
           + (x[0] === 'feeds' ? '<span class="mg-badge" id="mgFeedBadge" hidden></span>' : '') + '</button>';
       }).join('') + '</div>';
     }
+
+    // ── Live remote worker tracking (16 Dec 2026, management login only) ──
+    // CES's Office TV presence board (presence-board.html) in a frame. This page asks the
+    // presence-board edge function every 30 seconds with the signed-in session and passes each
+    // answer into the frame by postMessage; the frame holds no session of its own. The function
+    // checks the login itself (presence_board_allowed(): exec_view, not a broker, not an admin),
+    // and the Microsoft 365 client secret never leaves Supabase Vault. It asks only while the tab
+    // is on screen: another tab, another view, a hidden browser tab or a sign-out stops it.
+    var PB_VERSION = '2026-12-16.1';   // must equal presence-board.html's build meta
+    var _PB = { timer:null, busy:false, last:null };
+    function _pbFrame(){ return document.getElementById('pbFrame'); }
+    function _pbOnScreen(){
+      var p = document.getElementById('ceoPane-presence');
+      return !!(p && p.classList.contains('active') && p.offsetParent !== null && !document.hidden && currentUser && currentUser.execOnly);
+    }
+    function _pbPost(msg){ var f = _pbFrame(); if(f && f.contentWindow) f.contentWindow.postMessage(msg, location.origin); }
+    function _pbStop(){ if(_PB.timer){ clearTimeout(_PB.timer); _PB.timer = null; } }
+    function _pbStart(){ _pbStop(); _pbPoll(); }
+    async function _pbPoll(){
+      _PB.timer = null;
+      if(_PB.busy || !_pbOnScreen()) return;
+      _PB.busy = true;
+      var msg, wait = 30000;
+      try {
+        var r = await sb.functions.invoke('presence-board', { body: {} });
+        if(r.error){
+          // supabase-js puts a non-2xx answer in error.context, not in data
+          var ctx = r.error.context, st = ctx && typeof ctx.status === 'number' ? ctx.status : 0;
+          msg = { type:'presence-error', status: st, at: Date.now() };
+          wait = 15000;
+        } else {
+          msg = { type:'presence-data', data: r.data, at: Date.now() };
+          if(r.data && r.data.poll_seconds) wait = Math.max(15, Number(r.data.poll_seconds) || 30) * 1000;
+        }
+      } catch(e){
+        msg = { type:'presence-error', status: 0, at: Date.now() };
+        wait = 15000;
+      }
+      _PB.busy = false;
+      _PB.last = msg;
+      _pbPost(msg);
+      if(msg.type === 'presence-error' && (msg.status === 401 || msg.status === 403)) return;   // asking again won't help
+      if(_pbOnScreen()) _PB.timer = setTimeout(_pbPoll, wait);
+    }
+    function renderMgmtPresence(){
+      _mgEnsureCss();
+      var pane = document.getElementById('ceoPane-presence'); if(!pane) return;
+      if(!_pbFrame()){
+        if(_PB.last && _PB.last.type !== 'presence-data') _PB.last = null;   // a new frame starts from statuses, never an old error
+        var full = document.fullscreenEnabled ? '<button type="button" class="mg-btn" id="pbFullBtn" onclick="pbFullScreen()">Full screen</button>' : '';
+        pane.innerHTML = '<div class="pb-head"><p class="mg-note">Microsoft Teams status for the remote team, updated every 30 seconds. '
+          + 'Teams shows Away after a few idle minutes, so read it as who is free for a call, not hours worked. '
+          + 'Calls on 8x8 don\'t show in Teams, so someone on an 8x8 call can still show as Available.</p>' + full + '</div>'
+          + '<div class="pb-wrap"><iframe id="pbFrame" class="pb-frame" src="/presence-board.html?v=' + PB_VERSION + '"'
+          + ' title="Live remote worker tracking: Microsoft Teams status of the remote team" allow="fullscreen; screen-wake-lock"></iframe></div>';
+      }
+      _pbStart();
+    }
+    function pbFullScreen(){
+      var f = _pbFrame(); if(!f || !f.requestFullscreen) return;
+      f.requestFullscreen().catch(function(e){ console.warn('Full screen refused:', e && e.message); });
+    }
+    window.addEventListener('message', function(ev){
+      var f = _pbFrame();
+      if(!f || ev.source !== f.contentWindow || ev.origin !== location.origin) return;   // our frame only
+      if(ev.data && ev.data.type === 'presence-ready'){
+        if(_PB.last) _pbPost(_PB.last);
+        _pbPost({ type:'presence-fullscreen', on: document.fullscreenElement === f });
+      }
+    });
+    document.addEventListener('fullscreenchange', function(){
+      var f = _pbFrame(); if(f) _pbPost({ type:'presence-fullscreen', on: document.fullscreenElement === f });
+    });
+    document.addEventListener('visibilitychange', function(){
+      if(!document.hidden && !_PB.timer && !_PB.busy && _pbOnScreen()) _pbPoll();
+    });
 
     // ── data ──
     async function _mgLoadDays(from, to){
@@ -9540,7 +9623,8 @@
         + '</div>'
         + '<div id="ceoBody"></div>'
         + '</div>'
-        + '<div class="bx-pane" id="ceoPane-activity"></div><div class="bx-pane" id="ceoPane-upload"></div><div class="bx-pane" id="ceoPane-feeds"></div>';
+        + '<div class="bx-pane" id="ceoPane-activity"></div><div class="bx-pane" id="ceoPane-upload"></div><div class="bx-pane" id="ceoPane-feeds"></div>'
+        + (currentUser && currentUser.execOnly ? '<div class="bx-pane" id="ceoPane-presence"></div>' : '');
       renderCeoBody();
       renderCeoReportStatus();
       _mgEnsureCss();

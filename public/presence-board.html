@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="build" content="presence-board 2026-12-16.1">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b1020">
+<title>Live remote worker tracking</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%235dd667'/%3E%3C/svg%3E">
+<!--
+  Live remote worker tracking (16 Dec 2026): CES's Office TV presence board (board.html), shown
+  inside the sales portal for the management login (Management > Live remote worker tracking).
+
+  This page holds no session and makes no requests. sales.html asks the presence-board edge
+  function every 30 seconds with the signed-in management session and passes each answer in by
+  postMessage (same origin, from the parent window only). The board itself is the TV board's:
+  same layout, same colours, same wording, same rule that old data must never look current.
+-->
+<style>
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("/fonts/atkinson-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("/fonts/atkinson-latin-ext.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* One dark theme on purpose: a wall screen reads better dark and lights the room less.
+   Status colours follow Teams so nobody has to learn a new code. */
+:root {
+  --bg: #0b1020;
+  --bg-raised: #151d33;
+  --rule: #232d48;
+  --ink: #eef2f8;
+  --ink-muted: #a7b1c6;
+  --ink-dim: #8b96ad;
+  --available: #5dd667;
+  --busy: #ff6b6b;
+  --away: #f6b93b;
+  --oof: #d78cf2;
+  --offline: #8b96ad;
+  --badge-ink: #0b1020;
+  --warn-bg: #f6b93b;
+  --warn-ink: #1a1405;
+  --row-h: 96px;
+  --col-w: 1800px;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+/* Only on the full-screen wall view, and only while nobody is moving the mouse. */
+body.no-cursor, body.no-cursor * { cursor: none; }
+:focus-visible { outline: 3px solid var(--away); outline-offset: 3px; }
+
+/* Header: title left, counts middle, clock right. Quieter than the board itself. The floors
+   keep it readable when the board sits in the portal page rather than filling a TV. */
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: 4vw;
+  padding: 3vh 3vw 2.2vh;
+  border-bottom: 1px solid var(--rule);
+}
+.top h1 { margin: 0; font-size: max(4.4vh, 22px); font-weight: 700; line-height: 1; letter-spacing: -0.01em; }
+.sub { margin: 1vh 0 0; font-size: max(2.1vh, 13px); color: var(--ink-muted); }
+
+.summary { list-style: none; margin: 0; padding: 0; display: flex; gap: 2.4vw; }
+.summary li { display: flex; align-items: baseline; gap: .55vw; font-size: max(2.1vh, 13px); color: var(--ink-muted); white-space: nowrap; }
+.summary b { font-size: max(4.4vh, 22px); line-height: 1; font-weight: 700; color: var(--ink); }
+.summary .dot { width: max(1.5vh, 9px); height: max(1.5vh, 9px); border-radius: 50%; background: var(--c); align-self: center; }
+.summary [data-state="available"] { --c: var(--available); }
+.summary [data-state="busy"] { --c: var(--busy); }
+.summary [data-state="away"] { --c: var(--away); }
+.summary [data-state="oof"] { --c: var(--oof); }
+.summary [data-state="offline"] { --c: var(--offline); }
+.summary .zero { opacity: .55; }
+
+.clock { text-align: right; }
+.clock time { display: block; font-size: max(6.4vh, 30px); font-weight: 700; line-height: .9; letter-spacing: -0.02em; }
+.clock span { display: block; margin-top: .9vh; font-size: max(2.1vh, 13px); color: var(--ink-muted); }
+
+/* Narrow frames: the counts take their own line under the title and the clock. */
+@media (max-width: 980px) {
+  .top { grid-template-columns: minmax(0, 1fr) auto; row-gap: 1.8vh; }
+  .summary { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 1vh 3.2vw; }
+  .summary li { gap: 6px; }
+}
+
+.banner { margin: 0; padding: 1.5vh 3vw; background: var(--warn-bg); color: var(--warn-ink); font-size: max(2.5vh, 14px); font-weight: 500; line-height: 1.35; }
+.banner strong { font-weight: 750; }
+.banner.info { background: var(--bg-raised); color: var(--ink); }
+.banner.info strong { font-weight: 500; }
+.banner[hidden] { display: none; }
+
+/* The board: one row per person, read like a departures board. Sizes come from --row-h,
+   which the script sets so everyone fits on screen without scrolling. */
+main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
+.board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  column-gap: 3.5vw;
+  align-content: start;
+}
+.row {
+  --c: var(--offline);
+  --name: min(calc(var(--row-h) * .40), calc(var(--col-w) * .058));
+  --status: min(calc(var(--row-h) * .27), calc(var(--col-w) * .040));
+  display: grid;
+  grid-template-columns: calc(var(--row-h) * .44) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: calc(var(--row-h) * .22);
+  min-width: 0;
+  padding: 0 calc(var(--row-h) * .14);
+  border-bottom: 1px solid var(--rule);
+}
+.row[data-state="available"] { --c: var(--available); background: rgba(93, 214, 103, .09); }
+.row[data-state="busy"] { --c: var(--busy); }
+.row[data-state="away"] { --c: var(--away); }
+.row[data-state="oof"] { --c: var(--oof); }
+
+.badge {
+  width: calc(var(--row-h) * .44);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--c);
+  display: grid;
+  place-items: center;
+}
+.badge svg { width: 66%; height: 66%; fill: none; stroke: var(--badge-ink); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.row[data-icon="offline"] .badge,
+.row[data-icon="unknown"] .badge { background: transparent; box-shadow: inset 0 0 0 calc(var(--row-h) * .045) var(--c); }
+.row[data-icon="offline"] .badge svg,
+.row[data-icon="unknown"] .badge svg { stroke: var(--c); }
+
+.who { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.name { font-size: var(--name); font-weight: 650; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note { margin-top: .2em; font-size: calc(var(--status) * .86); line-height: 1.2; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note:empty { display: none; }
+.status { font-size: var(--status); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--c); white-space: nowrap; }
+.row[data-state="offline"] .name,
+.row[data-state="unknown"] .name,
+.row[data-state="oof"] .name { color: var(--ink-muted); }
+
+/* Old data must never look current. */
+.board.stale .row { filter: grayscale(1); opacity: .5; }
+
+.empty { margin: 4vh 0 0; font-size: max(3vh, 15px); color: var(--ink-muted); }
+.empty[hidden] { display: none; }
+
+.foot { display: flex; justify-content: space-between; gap: 2vw; padding: 1.4vh 3vw 1.8vh; font-size: max(1.9vh, 12px); color: var(--ink-dim); }
+@media (max-width: 600px) { .foot { flex-direction: column; gap: 2px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1 id="title">Remote team</h1>
+    <p class="sub">Microsoft Teams status</p>
+  </div>
+  <ul id="summary" class="summary" aria-label="How many people are in each status"></ul>
+  <div class="clock"><time id="time"></time><span id="date"></span></div>
+</header>
+<p id="banner" class="banner info" role="status">Loading…</p>
+<main>
+  <ul id="board" class="board" aria-label="Teams status by person"></ul>
+  <p id="empty" class="empty" hidden>No one is on the board yet.</p>
+</main>
+<footer class="foot"><span id="updated">Waiting for the first update</span><span id="cadence"></span></footer>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const board = $("board");
+  const main = document.querySelector("main");
+  const SUMMARY = [["available", "Available"], ["busy", "Busy"], ["away", "Away"], ["oof", "Out of office"], ["offline", "Offline"]];
+  // Fixed icon markup (never built from data), drawn like the Teams status badges.
+  const ICONS = {
+    available: '<path d="M6.6 12.4l3.6 3.6 7.2-8"/>',
+    busy: "",
+    dnd: '<path d="M7 12h10"/>',
+    away: '<path d="M12 7.5V12l3.2 2.1"/>',
+    offline: '<path d="M8.6 8.6l6.8 6.8m0-6.8l-6.8 6.8"/>',
+    oof: '<path d="M16.5 12h-9m3.5-3.6L7.5 12l3.5 3.6"/>',
+    unknown: '<path d="M9.7 9.6a2.3 2.3 0 1 1 3.3 2.1c-.6.3-1 .8-1 1.4v.4"/><path d="M12 16.7v.1"/>',
+  };
+  const hhmm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const hhmmss = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const longDate = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+  const S = {
+    data: null,       // the last answer that carried statuses
+    goodAt: 0,        // when the portal received it (this device's clock, so no clock skew)
+    meta: null,       // title, poll_seconds and stale_after from the latest answer, good or not
+    problem: null,    // why the latest answer carried no statuses, in plain English
+    failures: 0,      // requests in a row that got no answer from the portal at all
+    failedSince: 0,
+    blocked: null,    // "direct" | "signed-out" | "not-allowed"
+  };
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;  // data only ever goes in as text
+    return e;
+  }
+
+  function rowFor(p) {
+    const li = el("li", "row");
+    li.dataset.state = String(p.state || "unknown");
+    li.dataset.icon = String(p.icon || "unknown");
+    const badge = el("span", "badge");
+    badge.setAttribute("aria-hidden", "true");
+    badge.innerHTML = '<svg viewBox="0 0 24 24">' + (ICONS[p.icon] || "") + "</svg>";
+    const who = el("span", "who");
+    who.append(el("span", "name", String(p.name || "")), el("span", "note", String(p.note || "")));
+    li.append(badge, who, el("span", "status", String(p.label || "")));
+    return li;
+  }
+
+  // headline: what the room needs to know. detail: the reason, for whoever fixes it.
+  function banner(headline, detail, isError) {
+    const b = $("banner");
+    b.hidden = !headline;
+    b.replaceChildren();
+    if (!headline) return;
+    b.append(el("strong", null, headline));
+    if (detail) b.append(" ", el("span", null, detail));
+    b.classList.toggle("info", !isError);
+  }
+
+  // Fit everyone on screen, choosing the column count that gives the biggest names.
+  function layout() {
+    const n = Math.max(1, board.children.length);
+    const cs = getComputedStyle(main);
+    const areaH = main.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const areaW = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const gap = parseFloat(getComputedStyle(board).columnGap) || 0;
+    const maxRow = window.innerHeight * 0.11;
+    let best = null;
+    for (let cols = 1; cols <= 4; cols += 1) {
+      const rows = Math.ceil(n / cols);
+      const rowH = Math.max(36, Math.min(maxRow, Math.floor(areaH / rows)));
+      const colW = (areaW - gap * (cols - 1)) / cols;
+      const nameSize = Math.min(rowH * 0.40, colW * 0.058);  // same maths as --name in the CSS
+      if (!best || nameSize > best.nameSize + 0.5) best = { cols, rows, rowH, colW, nameSize };
+    }
+    board.style.gridTemplateColumns = "repeat(" + best.cols + ", minmax(0, 1fr))";
+    board.style.gridTemplateRows = "repeat(" + best.rows + ", " + best.rowH + "px)";
+    document.documentElement.style.setProperty("--row-h", best.rowH + "px");
+    document.documentElement.style.setProperty("--col-w", best.colW + "px");
+  }
+
+  function renderRows() {
+    const people = S.data && Array.isArray(S.data.people) ? S.data.people : [];
+    board.replaceChildren(...people.map(rowFor));
+    $("empty").hidden = !(S.data && people.length === 0);
+    if (!S.data) {
+      $("summary").replaceChildren();
+    } else {
+      const counts = { available: 0, busy: 0, away: 0, oof: 0, offline: 0 };
+      for (const p of people) counts[p.state in counts ? p.state : "offline"] += 1;
+      $("summary").replaceChildren(...SUMMARY.map(([key, label]) => {
+        const li = el("li", counts[key] ? "" : "zero");
+        li.dataset.state = key;
+        li.append(el("span", "dot"), el("b", null, String(counts[key])), document.createTextNode(label));
+        return li;
+      }));
+    }
+    layout();
+  }
+
+  // The banner, the grey-out and the footer. Runs on every message and every 5 seconds, so data
+  // that stops arriving turns grey on time even when nothing else happens.
+  function renderState() {
+    const m = S.meta || {};
+    const title = m.title || "Remote team";
+    $("title").textContent = title;
+    document.title = title + " - Live remote worker tracking";
+    const staleAfter = Number(m.stale_after) || 90;
+    const stale = !!S.data && (Date.now() - S.goodAt) / 1000 > staleAfter;
+    const reason = S.problem ? "Reason: " + S.problem + "." : "";
+    let grey = stale;
+    if (S.blocked === "direct") {
+      banner("Open this from the sales portal.", "Sign in, then choose Management and Live remote worker tracking.", true);
+    } else if (S.blocked === "not-allowed") {
+      banner("Live remote worker tracking is for the management login only.", "", true);
+    } else if (S.blocked === "signed-out") {
+      banner("You're signed out of the sales portal.", "Sign in again to see Teams status.", true);
+      grey = true;
+    } else if (S.failures >= 2) {
+      banner("Can't reach the portal" + (S.failedSince ? " since " + hhmm.format(new Date(S.failedSince)) : "") + ".",
+             "If this doesn't clear in a few minutes, refresh the page.", true);
+      grey = true;
+    } else if (!S.data) {
+      if (S.problem) banner("Can't show Teams status yet.", reason, true);
+      else banner("Connecting to Microsoft 365…", "", false);
+    } else if (stale) {
+      banner("Not updated since " + hhmm.format(new Date(S.data.updated * 1000)) + ", so these statuses may be wrong.", reason, true);
+    } else {
+      banner(null);
+    }
+    board.classList.toggle("stale", grey);
+    $("updated").textContent = S.data ? "Updated " + hhmmss.format(new Date(S.data.updated * 1000)) : "Waiting for the first update";
+    $("cadence").textContent = "Status from Microsoft Teams, checked every " + (Number(m.poll_seconds) || 30) + " seconds";
+  }
+
+  function receive(msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "presence-data" && msg.data && typeof msg.data === "object") {
+      const d = msg.data;
+      S.blocked = null;
+      S.failures = 0;
+      S.failedSince = 0;
+      S.meta = { title: d.title, poll_seconds: d.poll_seconds, stale_after: d.stale_after };
+      if (d.ok === true && Array.isArray(d.people) && typeof d.updated === "number") {
+        S.data = d;
+        S.goodAt = Number(msg.at) || Date.now();
+        S.problem = null;
+        renderRows();
+      } else {
+        // Microsoft 365 had a problem: keep the last statuses, which turn grey when too old.
+        S.problem = typeof d.problem === "string" && d.problem ? d.problem : "the portal sent an answer this page couldn't read";
+      }
+      renderState();
+    } else if (msg.type === "presence-error") {
+      if (msg.status === 401) {
+        S.blocked = "signed-out";
+      } else if (msg.status === 403) {
+        S.blocked = "not-allowed";
+        S.data = null;
+        renderRows();
+      } else {
+        S.failures += 1;
+        if (!S.failedSince) S.failedSince = Number(msg.at) || Date.now();
+      }
+      renderState();
+    } else if (msg.type === "presence-fullscreen") {
+      setFullscreen(!!msg.on);
+    }
+  }
+
+  // Full screen is for putting the board on a wall: then the pointer hides when idle and the
+  // screen is kept awake. In the portal page neither happens.
+  let fullscreen = false, wake = null, idleTimer = 0;
+  function hideCursorSoon() {
+    document.body.classList.remove("no-cursor");
+    clearTimeout(idleTimer);
+    if (fullscreen) idleTimer = setTimeout(() => document.body.classList.add("no-cursor"), 3000);
+  }
+  async function keepScreenOn() {
+    if (!fullscreen || wake || document.visibilityState !== "visible" || !("wakeLock" in navigator)) return;
+    try {
+      wake = await navigator.wakeLock.request("screen");
+      wake.addEventListener("release", () => { wake = null; });
+    } catch (e) { /* not allowed here */ }
+  }
+  function setFullscreen(on) {
+    fullscreen = on;
+    hideCursorSoon();
+    if (on) keepScreenOn();
+    else if (wake) { wake.release().catch(() => {}); wake = null; }
+    layout();
+  }
+  document.addEventListener("visibilitychange", keepScreenOn);
+  document.addEventListener("mousemove", hideCursorSoon);
+
+  function tick() {
+    const now = new Date();
+    $("time").textContent = hhmm.format(now);
+    $("date").textContent = longDate.format(now);
+  }
+
+  window.addEventListener("resize", layout);
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window.parent || ev.origin !== location.origin) return;  // the sales portal page only
+    receive(ev.data);
+  });
+  tick();
+  setInterval(() => { tick(); renderState(); }, 5000);
+  renderRows();
+  if (window.parent === window) {
+    S.blocked = "direct";   // opened on its own: there is no portal page to pass the statuses in
+    renderState();
+    return;
+  }
+  renderState();
+  window.parent.postMessage({ type: "presence-ready" }, location.origin);
+})();
+</script>
+</body>
+</html>
