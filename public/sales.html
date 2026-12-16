@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Readable in a plain fetch of the URL, so "which build is live" needs no login. Bump on every push. -->
-  <meta name="build" content="sales 2026-12-16c" />
+  <meta name="build" content="sales 2026-12-16d" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://api.simplylookupadmin.co.uk; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -2765,6 +2765,7 @@
     }
     // Auto-logout after 30 minutes of no mouse/keyboard/scroll/touch, with a
     // 1-minute branded warning at 29 minutes so the user can extend the session.
+    // Not for the management login (16 Dec 2026): see loadProfileAndRoute.
     const IDLE_TIMEOUT_MS = 30 * 60 * 1000;  // hard sign-out
     const IDLE_WARN_MS    = 29 * 60 * 1000;  // warning modal appears
     let _idleCheckTimer = null;
@@ -3092,7 +3093,10 @@
         return;
       }
       showPage('brokerPage');
-      setupIdleTimeout();
+      // The management login never signs out for inactivity (Zak, 16 Dec 2026): it runs Live remote
+      // worker tracking on a wall screen. Every other login keeps the 30-minute rule. teardown, not
+      // just skipping setup, because a broker signed in earlier on this page may have left the timer.
+      if (currentUser.execOnly) teardownIdleTimeout(); else setupIdleTimeout();
       logAction('login', null, { role: currentUser.role, portal: 'sales' });
       if (currentUser.execOnly) loadExecOnly(); else loadBroker();
     }
