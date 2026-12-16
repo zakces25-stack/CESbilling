@@ -2,6 +2,7 @@
 <html lang="en"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="build" content="flex 2026-12-16a" /><!-- bump on every push -->
 <title>CES Flex Portal</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self';" />
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -18,6 +19,8 @@
 <script src="flex-accounts.js?v=2026-11-19"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Source+Sans+3:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<!-- 16 Dec 2026: Instrument Sans, the sign-in page's typeface (patch_flex_signin.py) -->
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet">
 <style>
 /* ═══ Phase 2: edit mode, modals, drawer, cursors ═══ */
 .fx-btn{display:inline-flex;align-items:center;gap:6px;border:1.5px solid #2f3d7e;background:#fff;color:#2f3d7e;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit}
@@ -1804,20 +1807,8 @@ button{transition:all .14s ease}
 </style>
 
 <style>
-#flexLogin{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;
-  background:radial-gradient(1100px 560px at 72% -8%,rgba(47,61,126,.35),transparent),linear-gradient(160deg,#0d1330 0%,#1a2350 55%,#0d1330 100%);font-family:inherit}
-#flexLogin .fl-card{width:100%;max-width:400px;background:#fff;border-radius:18px;box-shadow:0 26px 64px rgba(3,8,26,.45);padding:30px 32px 34px}
-#flexLogin .fl-logo{display:flex;align-items:center;gap:12px;margin-bottom:16px}
-#flexLogin .fl-logo img{height:44px;width:auto}
-#flexLogin h1{font-size:20px;margin:0;color:#141a3c}
-#flexLogin .fl-sub{color:#6b7280;font-size:12.5px}
-#flexLogin label{display:block;font-size:12px;font-weight:700;color:#374151;margin:12px 0 5px;text-transform:uppercase;letter-spacing:.4px}
-#flexLogin input{width:100%;box-sizing:border-box;border:1.5px solid #d8dbe4;border-radius:9px;padding:11px 12px;font-size:14px;font-family:inherit}
-#flexLogin input{transition:border-color .16s ease,box-shadow .16s ease}
-#flexLogin input:focus{outline:none;border-color:#9fbe1c;box-shadow:0 0 0 3px rgba(159,190,28,.18)}
-#flexBtn{width:100%;background:#2f3d7e;color:#fff;border:0;border-radius:9px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;margin-top:16px;font-family:inherit}
-#flexBtn:hover{background:#232e63} #flexBtn:disabled{opacity:.55;cursor:wait}
-#flexErr{display:none;background:rgba(139,32,21,.08);color:#8b2015;border:1px solid rgba(139,32,21,.25);padding:9px 11px;border-radius:8px;font-size:12.5px;margin-top:12px}
+/* Kept as they were (they share this block): the desk's floating chip and sidebar controls, the shake a failed
+   sign-in gives the form, and the policy footer rules the desk uses. */
 #flexChip{position:fixed;right:14px;bottom:14px;z-index:96000;display:none;align-items:center;gap:10px;background:#141a3c;color:#fff;border-radius:999px;padding:8px 9px 8px 16px;font-size:12px;box-shadow:0 8px 24px rgba(3,8,26,.35);font-family:inherit}
 #flexChip button{background:rgba(255,255,255,.14);border:0;color:#fff;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
 #flexChip button:hover{background:rgba(255,255,255,.28)}
@@ -1827,38 +1818,9 @@ button{transition:all .14s ease}
 #flexSideCtrls .fx-sidebtns{display:flex;gap:6px}
 #flexSideCtrls .fx-sidebtns button{flex:1;background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:8px;padding:6px 8px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
 #flexSideCtrls .fx-sidebtns button:hover{background:rgba(255,255,255,.24)}
-.fl-turnstile{margin-top:16px;min-height:66px}
-#flexBtn{transition:background .15s ease,transform .1s ease,box-shadow .15s ease}
-#flexBtn:hover{box-shadow:0 6px 18px rgba(47,61,126,.45)}
-#flexBtn:active{transform:translateY(1px) scale(.995)}
+
 .fl-shake{animation:flshake .45s ease}
 @keyframes flshake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-7px)}40%,60%{transform:translateX(7px)}}
-.fl-bg{position:absolute;inset:0;overflow:hidden;z-index:0;pointer-events:none}
-.fl-bg svg{width:100%;height:100%;display:block}
-.fl-curve{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.fl-flow{stroke-dasharray:5 11;animation:flflow 30s linear infinite}
-@keyframes flflow{to{stroke-dashoffset:-1600}}
-#flexLogin .fl-card{position:relative;z-index:2}
-.fl-top{position:absolute;top:20px;right:26px;display:flex;gap:12px;align-items:center;z-index:2}
-.fl-clock{font-family:'IBM Plex Mono',ui-monospace,monospace;color:#cdd6ea;font-size:13px;letter-spacing:.6px}
-.fl-desk{display:inline-flex;gap:8px;align-items:center;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13);border-radius:999px;padding:5px 13px;color:#cdd6ea;font-size:11.5px;font-weight:600}
-.fl-top{top:auto;bottom:20px;right:26px}
-.fl-banner{position:absolute;top:0;left:0;right:0;z-index:2;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);display:flex;align-items:center;gap:18px;padding:0 0 0 26px;height:58px;box-shadow:0 6px 24px rgba(3,8,26,.28)}
-.fl-banner-cap{flex-shrink:0;font-size:10.5px;font-weight:800;letter-spacing:.9px;text-transform:uppercase;color:#3a4667;max-width:190px;line-height:1.35}
-.fl-marquee{flex:1;overflow:hidden;height:100%;position:relative;
-  -webkit-mask-image:linear-gradient(90deg,transparent,#000 60px,#000 calc(100% - 60px),transparent);
-  mask-image:linear-gradient(90deg,transparent,#000 60px,#000 calc(100% - 60px),transparent)}
-.fl-track{display:flex;align-items:center;gap:64px;height:100%;width:max-content;padding:0 32px;animation:flmarq 36s linear infinite}
-.fl-banner:hover .fl-track{animation-play-state:paused}
-@keyframes flmarq{to{transform:translateX(-25%)}}
-.fl-lg{display:inline-flex;align-items:center;height:100%}
-.fl-lg img{height:26px;width:auto;display:block}
-.fl-lg img[src*="totalenergies"]{height:44px}
-.fl-lg img[src*="brookgreen"]{height:21px}
-.fl-lg img[src*="corona"]{height:22px}
-.fl-lg img[src*="shellenergy"]{height:22px}
-.fl-lg i{display:none;font-style:normal;font-weight:800;font-size:14px;color:#1f2d4d;letter-spacing:.3px;white-space:nowrap}
-.fl-lg.txt i{display:inline}
 
 /* 16 Dec 2026: the policy footer (patch_footers.py). Privacy Policy for everyone, the Data
    Protection Policy for staff logins. It sits in the page's own layout, never over it. */
@@ -1867,102 +1829,301 @@ button{transition:all .14s ease}
 .ces-legal nav{display:flex;flex-wrap:wrap;gap:2px 16px}
 .ces-legal a{font-weight:700;text-decoration:none}
 .ces-legal a:hover,.ces-legal a:focus-visible{text-decoration:underline}
-/* Sign-in (clients sign in here too, so the Privacy Policy only): bottom left, opposite the clock. */
-#flexLogin .fl-legal{position:absolute;left:26px;bottom:18px;z-index:2;color:#cdd6ea;max-width:calc(100% - 190px);justify-content:flex-start}
-#flexLogin .fl-legal a{color:#ffffff}
+
 /* The desk: #main is a full-height column whose inner part scrolls, so the footer is its last
    row: always on screen, never over a table. */
 #main > .fx-legal{flex:0 0 auto;padding:7px 28px;background:#fff;border-top:1px solid var(--grey-200);color:var(--grey-700)}
 #main > .fx-legal a{color:var(--navy-800)}
-@media (max-width:700px){ #flexLogin .fl-legal{left:14px;right:14px;bottom:52px;max-width:none;justify-content:center;text-align:center} #flexLogin .fl-legal nav{justify-content:center} }
+
+/* ───── FLEX SIGN-IN ───── */
+/* 16 Dec 2026: the sign-in redesigned from CES's "Flex sign in - desktop" design (patch_flex_signin.py). #flexLogin
+   is the overlay flexStart() hides once signed in; every rule below is scoped to it, so nothing reaches the desk. */
+#flexLogin{position:fixed;inset:0;z-index:99999;display:block;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  background:#0E1336;color:#FFFFFF;color-scheme:dark;font-family:'Instrument Sans','Helvetica Neue',Arial,sans-serif;
+  font-size:16px;line-height:normal;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* :where() keeps these at the weight of #flexLogin alone, so every class rule below still wins over them */
+#flexLogin :where(*,*::before,*::after){box-sizing:border-box}
+#flexLogin :where(a){color:#DDE1F3}
+#flexLogin :where(a:hover){color:#FFFFFF}
+#flexLogin .fs-page{min-height:100%;display:flex;flex-direction:column}
+
+/* header: the CES logo, the product name, the portals */
+#flexLogin .fs-header{position:relative;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;
+  min-height:64px;padding:8px 32px;border-bottom:1px solid #232A55}
+#flexLogin .fs-brand{display:flex;align-items:center;gap:16px;min-width:0}
+/* The CES logo is navy and grey with a photographed globe, on a transparent background: on this navy it all but
+   vanishes, and a recoloured white version turns the globe into a white disc. So it sits on a white chip, as it is. */
+#flexLogin .fs-logo-chip{flex:none;display:flex;align-items:center;justify-content:center;height:46px;padding:3px 9px;
+  background:#FFFFFF;border-radius:10px}
+#flexLogin .fs-logo{display:block;width:108px;height:40px;object-fit:contain}
+#flexLogin .fs-divider{flex:none;width:1px;height:24px;background:#2E3566}
+#flexLogin .fs-brandname{font-size:15px;font-weight:600;letter-spacing:-0.01em;color:#FFFFFF;white-space:nowrap}
+#flexLogin .fs-nav{display:flex;align-items:center;gap:4px}
+#flexLogin .fs-navlink{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:0;border-radius:8px;
+  background:transparent;font:inherit;font-size:14px;font-weight:500;line-height:1.2;color:#E6E8F2;text-decoration:none;
+  white-space:nowrap;cursor:pointer}
+#flexLogin .fs-navlink:hover,#flexLogin .fs-menu[open] > summary{background:rgba(255,255,255,.07);color:#FFFFFF}
+#flexLogin .fs-navlink svg{flex:none}
+/* the menus are details/summary: they open with no script; the script only closes them on an outside click or Esc */
+#flexLogin .fs-menu{position:relative}
+#flexLogin .fs-menu > summary{list-style:none;-webkit-user-select:none;user-select:none}
+#flexLogin .fs-menu > summary::-webkit-details-marker{display:none}
+#flexLogin .fs-menu > summary::marker{content:""}
+#flexLogin .fs-menu[open] > summary svg{transform:rotate(180deg)}
+#flexLogin .fs-menu-list{position:absolute;right:0;top:calc(100% + 6px);z-index:60;width:232px;display:flex;flex-direction:column;
+  gap:2px;padding:6px;background:#1A2152;border:1px solid #2E3666;border-radius:12px;box-shadow:0 18px 40px -12px rgba(0,0,0,.55)}
+#flexLogin .fs-menu-m{display:none}
+#flexLogin .fs-menu-m .fs-menu-list{width:248px}
+#flexLogin .fs-menu-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0 12px;
+  border-radius:8px;font-size:14px;font-weight:400;line-height:1.3;color:#E6E8F2;text-decoration:none}
+#flexLogin .fs-menu-item:hover{background:rgba(255,255,255,.06);color:#FFFFFF}
+#flexLogin .fs-menu-item-strong{font-weight:500}
+#flexLogin .fs-menu-rule{height:1px;margin:4px 8px;background:#2E3666}
+#flexLogin .fs-menu-label{margin:0;padding:6px 12px 2px;font-size:12px;font-weight:600;color:#8C92B3}
+
+/* supplier logos: the strip's eight files, drawn white (Zak, 16 Dec 19:20: the white version looked better; half of them
+   are navy or black and vanish on this band in their own colours). The filter leaves the files as they are; npower's
+   own file has a white fill, so its copy without the fill is used (/flex-logos/npower-nobg.png). 5 identical
+   copies slide by one copy (20% of the track), a steady 40px/s: the script sets the exact time from the track's
+   width; the figure here is the same sum, worked out when the page was built. 5 copies keep the band full on
+   screens up to about 4400px wide. Margins, not gap, so one copy is exactly 20% of the track and the loop
+   never jumps. */
+#flexLogin .fs-band{display:flex;align-items:center;gap:20px;min-height:52px;padding:0 32px;background:#141A45;
+  border-bottom:1px solid #232A55}
+#flexLogin .fs-band-label{margin:0;flex:none;font-size:12.5px;line-height:1.35;font-weight:500;color:#8C92B3;white-space:nowrap}
+#flexLogin .fs-marquee{flex:1;min-width:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 48px,#000 calc(100% - 48px),transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 48px,#000 calc(100% - 48px),transparent 100%)}
+#flexLogin .fs-track{display:flex;align-items:center;height:50px;width:max-content;animation:fsMarquee 25.9s linear infinite}
+#flexLogin .fs-marquee:hover .fs-track{animation-play-state:paused}
+#flexLogin .fs-sup{flex:none;display:flex;align-items:center;height:50px;margin:0 24px}
+#flexLogin .fs-sup img{display:block;flex:none;filter:brightness(0) invert(1);opacity:.8}
+#flexLogin .fs-sup i{display:none;font-style:normal;font-size:15px;font-weight:600;color:#A4AAC8;white-space:nowrap}
+#flexLogin .fs-sup.fs-sup-txt i{display:inline}
+@keyframes fsMarquee{from{transform:translateX(0)}to{transform:translateX(-20%)}}
+
+/* sign-in on the left, the market chart on the right */
+#flexLogin .fs-main{position:relative;flex:1;display:grid;grid-template-columns:minmax(440px,4fr) minmax(0,7fr);gap:16px;padding:16px}
+#flexLogin .fs-signin{display:flex;align-items:center;justify-content:center;padding:48px 32px}
+#flexLogin .fs-signin-inner{width:100%;max-width:400px;display:flex;flex-direction:column;gap:32px}
+#flexLogin .fs-head{display:flex;flex-direction:column;gap:8px}
+#flexLogin .fs-title{margin:0;font-size:36px;line-height:1.1;font-weight:600;letter-spacing:-0.025em;color:#FFFFFF}
+#flexLogin .fs-lede{margin:0;font-size:16px;line-height:1.5;color:#A9AECB}
+#flexLogin .fs-form{display:flex;flex-direction:column;gap:20px}
+#flexLogin .fs-field{display:flex;flex-direction:column;gap:8px}
+#flexLogin .fs-label{font-size:14px;line-height:1.4;font-weight:500;color:#E6E8F2}
+#flexLogin .fs-input{width:100%;height:48px;padding:0 14px;font:inherit;font-size:16px;line-height:normal;color:#FFFFFF;
+  background:#161D4C;border:1px solid #6A72A3;border-radius:10px;outline:none;transition:border-color .16s ease,box-shadow .16s ease}
+#flexLogin .fs-input:hover{border-color:#8D94C2}
+#flexLogin .fs-input:focus{outline:none;border-color:#A3D45B;box-shadow:0 0 0 3px rgba(163,212,91,.28)}
+#flexLogin .fs-input:-webkit-autofill,#flexLogin .fs-input:-webkit-autofill:hover{-webkit-box-shadow:0 0 0 48px #161D4C inset;
+  -webkit-text-fill-color:#FFFFFF;caret-color:#FFFFFF}
+#flexLogin .fs-input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 48px #161D4C inset,0 0 0 3px rgba(163,212,91,.28);
+  -webkit-text-fill-color:#FFFFFF;caret-color:#FFFFFF}
+#flexLogin .fs-pw{position:relative}
+#flexLogin .fs-input-pw{padding-right:80px}
+#flexLogin .fs-show{position:absolute;top:2px;right:2px;min-width:64px;height:44px;padding:0 12px;border:0;border-radius:8px;
+  background:transparent;font:inherit;font-size:14px;font-weight:600;color:#A3D45B;cursor:pointer}
+#flexLogin .fs-show:hover{background:rgba(255,255,255,.06)}
+/* Cloudflare's check, dark to match the page, the form's full width */
+#flexLogin .fs-turnstile{display:block;width:100%;min-height:65px}
+/* flexLogin() swaps the button's words for "Signing in..." and back, so the button holds words only */
+#flexLogin .fs-btn{width:100%;height:48px;border:0;border-radius:10px;background:#A3D45B;color:#0E1336;font:inherit;font-size:16px;
+  font-weight:600;cursor:pointer;transition:background-color .15s ease}
+#flexLogin .fs-btn:hover{background:#B5E070}
+#flexLogin .fs-btn:disabled{opacity:.6;cursor:wait}
+#flexLogin .fs-btn:disabled:hover{background:#A3D45B}
+/* the sign-in error: flexLogin() shows it under the button with style.display */
+#flexLogin #flexErr{display:none;padding:12px 14px;border-radius:8px;background:#3B1630;border:1px solid #9A4456;color:#FFD0CA;
+  font-size:14px;line-height:1.45;font-weight:500}
+/* "Signing you in..." and the no-access note replace the form in the same place */
+#flexLogin .fs-loading{padding:16px 0 4px;text-align:center}
+#flexLogin .fl-spin{border-color:rgba(255,255,255,.18);border-top-color:#A3D45B}
+#flexLogin .fs-load-txt{margin-top:14px;font-size:15px;line-height:1.4;font-weight:600;color:#E6E8F2}
+#flexLogin .fs-load-sub{margin-top:8px;min-height:16px;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11.5px;color:#A9AECB}
+#flexLogin .fs-noaccess{font-size:15px;line-height:1.55;color:#E6E8F2}
+#flexLogin .fs-noaccess p{margin:0 0 14px}
+#flexLogin .fs-noaccess p:last-child{margin-bottom:0}
+#flexLogin .fs-noaccess a{color:#A3D45B;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+#flexLogin .fs-noaccess a:hover{color:#B5E070}
+#flexLogin .fs-navlink:focus-visible,#flexLogin .fs-menu-item:focus-visible,#flexLogin .fs-btn:focus-visible,
+#flexLogin .fs-show:focus-visible,#flexLogin .fs-foot-link:focus-visible,#flexLogin .fs-noaccess a:focus-visible{outline:2px solid #FFFFFF;outline-offset:2px}
+
+/* the market chart: an illustration, labelled as one; two lines that climb and loop, 50 seconds a lap */
+#flexLogin .fs-panel{position:relative;min-height:360px;background:#141B48;border:1px solid rgba(255,255,255,.07);border-radius:20px;overflow:hidden}
+#flexLogin .fs-legend{position:absolute;top:28px;left:32px;right:32px;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px}
+#flexLogin .fs-legend-title{font-size:13px;font-weight:600;color:#FFFFFF}
+#flexLogin .fs-key{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:#E6E8F2}
+#flexLogin .fs-key i{flex:none;width:18px;height:2px;border-radius:2px}
+#flexLogin .fs-key-power i{background:#A3D45B}
+#flexLogin .fs-key-gas i{background:#7B93F0}
+#flexLogin .fs-illus{padding:3px 8px;border:1px solid rgba(255,255,255,.2);border-radius:999px;font-size:11.5px;font-weight:500;color:#A9AECB}
+#flexLogin .fs-chart{position:absolute;left:0;right:0;top:24%;bottom:16%;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%)}
+#flexLogin .fs-grid{position:absolute;left:0;right:0;height:1px;background:rgba(255,255,255,.06)}
+#flexLogin .fs-grid-1{top:0}
+#flexLogin .fs-grid-2{top:33.33%}
+#flexLogin .fs-grid-3{top:66.66%}
+#flexLogin .fs-grid-4{bottom:0}
+#flexLogin .fs-chartmove{position:absolute;left:0;top:-100%;width:200%;height:200%;animation:fsClimb 50s linear infinite}
+#flexLogin .fs-chartmove svg{display:block;width:100%;height:100%}
+@keyframes fsClimb{from{transform:translate(-50%,17.5%)}to{transform:translate(0,0)}}
+
+/* the page's own footer row: the policy links and the UK clock (_flDesk() writes the time) */
+#flexLogin .fs-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 24px;padding:6px 32px;
+  border-top:1px solid #232A55}
+#flexLogin .fs-foot-left{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px}
+#flexLogin .fs-foot-text{margin:0;font-size:13px;line-height:1.5;color:#8C92B3}
+#flexLogin .fs-foot-nav{display:flex;align-items:center;gap:20px}
+#flexLogin .fs-foot-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px;font-weight:500;color:#DDE1F3;text-decoration:none}
+#flexLogin .fs-foot-link:hover{color:#FFFFFF;text-decoration:underline;text-underline-offset:3px}
+#flexLogin .fs-clock{margin:0;display:flex;align-items:baseline;gap:6px;font-size:13px;line-height:1.5;color:#8C92B3}
+#flexLogin .fs-clock time{font-weight:600;color:#FFFFFF;font-variant-numeric:tabular-nums}
+
+/* the design's breakpoints */
+@media (max-width:960px){
+  #flexLogin .fs-main{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:640px){
+  #flexLogin .fs-header{padding:8px 16px}
+  #flexLogin .fs-nav{display:none}
+  #flexLogin .fs-menu-m{display:block}
+  #flexLogin .fs-band{flex-wrap:wrap;padding:10px 16px 2px;gap:0 12px}
+  #flexLogin .fs-band-label{width:100%;white-space:normal}
+  #flexLogin .fs-main{padding:12px;gap:12px}
+  #flexLogin .fs-signin{padding:24px 12px 32px}
+  #flexLogin .fs-legend{top:20px;left:20px;right:20px}
+  #flexLogin .fs-foot{padding:8px 16px 16px}
+}
+@media (max-width:420px){
+  #flexLogin .fs-brandname,#flexLogin .fs-divider{display:none}
+}
+/* narrow phones (up to 347px, where 12px + 12px padding a side would leave the form under 300px): the form stays
+   300px wide, because Cloudflare's check is never narrower */
+@media (max-width:347px){
+  #flexLogin .fs-main{padding:8px}
+  #flexLogin .fs-signin{padding-left:2px;padding-right:2px}
+}
+@media (prefers-reduced-motion:reduce){
+  #flexLogin .fs-track,#flexLogin .fs-chartmove{animation:none !important}
+}
 </style>
 <div id="flexLogin">
-  <div class="fl-banner" aria-hidden="true">
-    <div class="fl-banner-cap">Suppliers we procure flexible energy with</div>
-    <div class="fl-marquee"><div class="fl-track"><span class="fl-lg"><img src="/flex-logos/sefe.png" alt="SEFE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SEFE</i></span><span class="fl-lg"><img src="/flex-logos/brookgreen.png" alt="brook green supply" onerror="this.parentNode.classList.add('txt');this.remove()"><i>brook green supply</i></span><span class="fl-lg"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" onerror="this.parentNode.classList.add('txt');this.remove()"><i>TotalEnergies</i></span><span class="fl-lg"><img src="/supplier-logos/edf.png" alt="EDF" onerror="this.parentNode.classList.add('txt');this.remove()"><i>EDF</i></span><span class="fl-lg"><img src="/supplier-logos/npower.png" alt="npower" onerror="this.parentNode.classList.add('txt');this.remove()"><i>npower</i></span><span class="fl-lg"><img src="/supplier-logos/corona.png" alt="Corona Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Corona Energy</i></span><span class="fl-lg"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Shell Energy</i></span><span class="fl-lg"><img src="/supplier-logos/sse.png" alt="SSE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SSE</i></span><span class="fl-lg"><img src="/flex-logos/sefe.png" alt="SEFE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SEFE</i></span><span class="fl-lg"><img src="/flex-logos/brookgreen.png" alt="brook green supply" onerror="this.parentNode.classList.add('txt');this.remove()"><i>brook green supply</i></span><span class="fl-lg"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" onerror="this.parentNode.classList.add('txt');this.remove()"><i>TotalEnergies</i></span><span class="fl-lg"><img src="/supplier-logos/edf.png" alt="EDF" onerror="this.parentNode.classList.add('txt');this.remove()"><i>EDF</i></span><span class="fl-lg"><img src="/supplier-logos/npower.png" alt="npower" onerror="this.parentNode.classList.add('txt');this.remove()"><i>npower</i></span><span class="fl-lg"><img src="/supplier-logos/corona.png" alt="Corona Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Corona Energy</i></span><span class="fl-lg"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Shell Energy</i></span><span class="fl-lg"><img src="/supplier-logos/sse.png" alt="SSE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SSE</i></span><span class="fl-lg"><img src="/flex-logos/sefe.png" alt="SEFE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SEFE</i></span><span class="fl-lg"><img src="/flex-logos/brookgreen.png" alt="brook green supply" onerror="this.parentNode.classList.add('txt');this.remove()"><i>brook green supply</i></span><span class="fl-lg"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" onerror="this.parentNode.classList.add('txt');this.remove()"><i>TotalEnergies</i></span><span class="fl-lg"><img src="/supplier-logos/edf.png" alt="EDF" onerror="this.parentNode.classList.add('txt');this.remove()"><i>EDF</i></span><span class="fl-lg"><img src="/supplier-logos/npower.png" alt="npower" onerror="this.parentNode.classList.add('txt');this.remove()"><i>npower</i></span><span class="fl-lg"><img src="/supplier-logos/corona.png" alt="Corona Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Corona Energy</i></span><span class="fl-lg"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Shell Energy</i></span><span class="fl-lg"><img src="/supplier-logos/sse.png" alt="SSE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SSE</i></span><span class="fl-lg"><img src="/flex-logos/sefe.png" alt="SEFE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SEFE</i></span><span class="fl-lg"><img src="/flex-logos/brookgreen.png" alt="brook green supply" onerror="this.parentNode.classList.add('txt');this.remove()"><i>brook green supply</i></span><span class="fl-lg"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" onerror="this.parentNode.classList.add('txt');this.remove()"><i>TotalEnergies</i></span><span class="fl-lg"><img src="/supplier-logos/edf.png" alt="EDF" onerror="this.parentNode.classList.add('txt');this.remove()"><i>EDF</i></span><span class="fl-lg"><img src="/supplier-logos/npower.png" alt="npower" onerror="this.parentNode.classList.add('txt');this.remove()"><i>npower</i></span><span class="fl-lg"><img src="/supplier-logos/corona.png" alt="Corona Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Corona Energy</i></span><span class="fl-lg"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" onerror="this.parentNode.classList.add('txt');this.remove()"><i>Shell Energy</i></span><span class="fl-lg"><img src="/supplier-logos/sse.png" alt="SSE" onerror="this.parentNode.classList.add('txt');this.remove()"><i>SSE</i></span></div></div>
-  </div>
-  <div class="fl-bg" aria-hidden="true">
-    <svg viewBox="0 0 1440 760" preserveAspectRatio="xMidYMid slice">
-      <g stroke="rgba(255,255,255,.045)" stroke-width="1">
-        <line x1="0" y1="120" x2="1440" y2="120"/><line x1="0" y1="240" x2="1440" y2="240"/>
-        <line x1="0" y1="360" x2="1440" y2="360"/><line x1="0" y1="480" x2="1440" y2="480"/>
-        <line x1="0" y1="600" x2="1440" y2="600"/>
-        <line x1="200" y1="0" x2="200" y2="760"/><line x1="440" y1="0" x2="440" y2="760"/>
-        <line x1="680" y1="0" x2="680" y2="760"/><line x1="920" y1="0" x2="920" y2="760"/>
-        <line x1="1160" y1="0" x2="1160" y2="760"/><line x1="1400" y1="0" x2="1400" y2="760"/>
-      </g>
-      <path class="fl-curve" stroke="#9fbe1c" opacity=".15" d="M-40,330 L60,318 130,342 210,300 280,314 360,278 430,292 510,256 580,270 660,240 730,254 810,222 880,238 960,208 1030,224 1110,196 1180,212 1260,186 1330,200 1480,178"/>
-      <path class="fl-curve fl-flow" stroke="#9fbe1c" opacity=".38" d="M-40,330 L60,318 130,342 210,300 280,314 360,278 430,292 510,256 580,270 660,240 730,254 810,222 880,238 960,208 1030,224 1110,196 1180,212 1260,186 1330,200 1480,178"/>
-      <path class="fl-curve" stroke="#4aa3c9" opacity=".13" d="M-40,470 L70,482 150,452 230,468 310,432 390,450 470,414 550,430 630,398 710,416 790,382 870,400 950,368 1030,386 1110,354 1190,372 1270,342 1350,358 1480,332"/>
-      <path class="fl-curve fl-flow" stroke="#4aa3c9" opacity=".3" style="animation-duration:38s" d="M-40,470 L70,482 150,452 230,468 310,432 390,450 470,414 550,430 630,398 710,416 790,382 870,400 950,368 1030,386 1110,354 1190,372 1270,342 1350,358 1480,332"/>
-    </svg>
-  </div>
-  <div class="fl-top">
-    <div class="fl-clock" id="flClock">UK --:--:--</div>
-  </div>
-  <style>#flexLogin .fl-ptab{position:absolute;top:74px;right:26px;z-index:5}
-    @media (max-width:700px){ #flexLogin .fl-ptab{top:70px;right:14px} }</style>
-  <div class="fl-ptab">
-  <style>
-    /* 16 Dec 2026: the billing portal's "Internal portals" tab (patch_portal_tabs.py). */
-    details.ces-ptab{position:relative;display:inline-block;margin:0;padding:0;font-family:inherit;line-height:1.2;text-align:left}
-    details.ces-ptab > summary{list-style:none;display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;
-      background:#e8eaf6;border:1px solid #2f3d7e;color:#232e63;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap;
-      -webkit-user-select:none;user-select:none}
-    details.ces-ptab > summary::-webkit-details-marker{display:none}
-    details.ces-ptab > summary::marker{content:""}
-    details.ces-ptab[open] > summary{background:#2f3d7e;color:#fff}
-    details.ces-ptab > summary:focus-visible{outline:3px solid #93c43a;outline-offset:2px}
-    details.ces-ptab .ces-ptab-dot{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
-    details.ces-ptab .ces-ptab-caret{display:inline-block;width:0;height:0;margin-left:2px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor}
-    details.ces-ptab .ces-ptab-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:1000;background:#fff;border:1px solid #d7dbe8;
-      border-radius:10px;box-shadow:0 10px 30px rgba(20,29,69,0.18);padding:6px;min-width:172px}
-    details.ces-ptab.ces-ptab-right .ces-ptab-menu{left:auto;right:0}
-    details.ces-ptab .ces-ptab-menu a{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;color:#232e63;
-      font-weight:700;font-size:13px;line-height:1.2;text-decoration:none;white-space:nowrap}
-    details.ces-ptab .ces-ptab-menu a:hover,details.ces-ptab .ces-ptab-menu a:focus-visible{background:#eef1fb;outline:none}
-    details.ces-ptab .ces-ptab-menu a i{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
-  </style>
-  <details class="ces-ptab ces-ptab-right">
-    <summary title="CES internal portals"><span class="ces-ptab-dot" aria-hidden="true"></span>Internal&nbsp;portals<span class="ces-ptab-caret" aria-hidden="true"></span></summary>
-    <div class="ces-ptab-menu">
-      <a href="/" title="Open the CES Billing portal"><i style="background:#93c43a" aria-hidden="true"></i>Billing&nbsp;portal</a>
-      <a href="/sales" title="Open the CES Sales performance portal"><i style="background:#1d9e75" aria-hidden="true"></i>Sales&nbsp;portal</a>
-      <a href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and customer records)"><i style="background:#0f766e" aria-hidden="true"></i>Pricing&nbsp;portal</a>
-      <a href="/cot.html" title="Open the CES COT desk (change of tenancy)"><i style="background:#0891b2" aria-hidden="true"></i>COT&nbsp;desk</a>
-    </div>
-  </details>
-  </div>
-  <footer class="ces-legal fl-legal">
-    <span>&copy; 2026 Commercial Energy Solutions Ltd &middot; Company Reg. 06257655</span>
-    <nav aria-label="Policies"><a href="/privacy-policy.html" target="_blank" rel="noopener">Privacy Policy</a><a href="https://cesgb.com" target="_blank" rel="noopener">cesgb.com</a></nav>
-  </footer>
-  <div class="fl-card">
-    <div class="fl-logo"><img src="https://niadffxpxdohglcyagau.supabase.co/storage/v1/object/public/public-docs/ces_logo.png" alt="CES" onerror="this.style.display='none'">
-      <div><h1>CES Flex Portal</h1><div class="fl-sub">Flex team &amp; client sign in</div></div>
-    </div>
-    <div id="flexLoginForm">
-      <label>Username</label>
-      <input type="text" id="flexUser" placeholder="Username" autocomplete="username" />
-      <label>Password</label>
-      <input type="password" id="flexPass" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;" autocomplete="current-password" />
-      <div class="fl-turnstile"><div class="cf-turnstile" data-sitekey="0x4AAAAAADVk1PbXl4rZN4aL" data-theme="light" data-callback="_flexTsOk" data-expired-callback="_flexTsExp"></div></div>
-      <button id="flexBtn" onclick="flexLogin()">Sign in</button>
-      <div id="flexErr"></div>
-    </div>
-    <div id="flexLoading" style="display:none;text-align:center;padding:10px 0 4px">
-      <div class="fl-spin"></div>
-      <div id="flexLoadTxt" style="font-size:13px;color:#374151;font-weight:600;margin-top:12px">Signing you in&hellip;</div>
-      <div id="flexLoadSub" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:#6b7280;margin-top:7px;min-height:14px"></div>
-    </div>
-    <div id="flexNoAccess" style="display:none;font-size:13.5px;color:#374151;line-height:1.55">
-      You're signed in, but this account has no flex access &mdash; neither team
-      access nor any baskets shared with it.<br><br>
-      If you're CES staff, ask an admin to enable the <b>flex</b> role on your
-      profile. If you're a client, contact your CES account manager. Then
-      <a href="#" onclick="location.reload();return false">reload</a>.
-      <br><br><a href="#" onclick="FLEX.sb.auth.signOut().then(()=>location.reload());return false">Sign out</a>
-    </div>
+  <!-- 16 Dec 2026: the sign-in redesigned from CES's "Flex sign in - desktop" design (patch_flex_signin.py).
+       Every id the sign-in script uses is kept: flexLoginForm, flexUser, flexPass, flexBtn, flexErr, flexLoading,
+       flexLoadTxt, flexLoadSub, flexNoAccess and flClock, and .fl-card takes the shake when a sign-in fails.
+       flexStart() hides #flexLogin once signed in; flexLogin() is unchanged. -->
+  <div class="fs-page">
+    <header class="fs-header">
+      <div class="fs-brand">
+        <span class="fs-logo-chip"><img class="fs-logo" src="/ces_logo.png" alt="CES" width="108" height="40" onerror="this.parentNode.style.display='none'"></span>
+        <span class="fs-divider" aria-hidden="true"></span>
+        <span class="fs-brandname">Flex Portal</span>
+      </div>
+      <nav class="fs-nav" aria-label="Other portals">
+        <a class="fs-navlink" href="/" title="Open the CES Billing portal">Billing Portal<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"></path><path d="M8 7h9v9"></path></svg></a>
+        <details class="fs-menu internal-portals">
+          <summary class="fs-navlink" title="CES internal portals">Internal portals<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+          <div class="fs-menu-list">
+            <a class="fs-menu-item" href="/carbon" title="Open the CES Carbon reporting portal">Carbon portal</a>
+            <a class="fs-menu-item" href="/sales" title="Open the CES Sales performance portal">Sales portal</a>
+            <a class="fs-menu-item" href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and customer records)">Pricing portal</a>
+            <a class="fs-menu-item" href="/cot.html" title="Open the CES COT desk (change of tenancy)">COT desk</a>
+          </div>
+        </details>
+      </nav>
+      <!-- phones (640px and below): one Portals menu holds the Billing portal and the internal portals -->
+      <details class="fs-menu fs-menu-m">
+        <summary class="fs-navlink" title="CES portals">Portals<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+        <div class="fs-menu-list">
+          <a class="fs-menu-item fs-menu-item-strong" href="/" title="Open the CES Billing portal">Billing Portal<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"></path><path d="M8 7h9v9"></path></svg></a>
+          <div class="fs-menu-rule" aria-hidden="true"></div>
+          <p class="fs-menu-label">Internal portals</p>
+          <a class="fs-menu-item" href="/carbon" title="Open the CES Carbon reporting portal">Carbon portal</a>
+          <a class="fs-menu-item" href="/sales" title="Open the CES Sales performance portal">Sales portal</a>
+          <a class="fs-menu-item" href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and customer records)">Pricing portal</a>
+          <a class="fs-menu-item" href="/cot.html" title="Open the CES COT desk (change of tenancy)">COT desk</a>
+        </div>
+      </details>
+    </header>
+
+    <!-- supplier logos, moving as before: decorative, so hidden from screen readers like the old strip -->
+    <section class="fs-band" aria-hidden="true">
+      <p class="fs-band-label">Suppliers we procure flexible energy with</p>
+      <div class="fs-marquee">
+        <div class="fs-track"><span class="fs-sup"><img src="/flex-logos/sefe.png" alt="SEFE" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SEFE</i></span><span class="fs-sup"><img src="/flex-logos/brookgreen.png" alt="brook green supply" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>brook green supply</i></span><span class="fs-sup"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" width="55" height="40" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>TotalEnergies</i></span><span class="fs-sup"><img src="/supplier-logos/edf.png" alt="EDF" width="61" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>EDF</i></span><span class="fs-sup"><img src="/flex-logos/npower-nobg.png" alt="npower" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>npower</i></span><span class="fs-sup"><img src="/supplier-logos/corona.png" alt="Corona Energy" width="95" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Corona Energy</i></span><span class="fs-sup"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" width="93" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Shell Energy</i></span><span class="fs-sup"><img src="/supplier-logos/sse.png" alt="SSE" width="55" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SSE</i></span><span class="fs-sup"><img src="/flex-logos/sefe.png" alt="SEFE" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SEFE</i></span><span class="fs-sup"><img src="/flex-logos/brookgreen.png" alt="brook green supply" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>brook green supply</i></span><span class="fs-sup"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" width="55" height="40" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>TotalEnergies</i></span><span class="fs-sup"><img src="/supplier-logos/edf.png" alt="EDF" width="61" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>EDF</i></span><span class="fs-sup"><img src="/flex-logos/npower-nobg.png" alt="npower" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>npower</i></span><span class="fs-sup"><img src="/supplier-logos/corona.png" alt="Corona Energy" width="95" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Corona Energy</i></span><span class="fs-sup"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" width="93" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Shell Energy</i></span><span class="fs-sup"><img src="/supplier-logos/sse.png" alt="SSE" width="55" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SSE</i></span><span class="fs-sup"><img src="/flex-logos/sefe.png" alt="SEFE" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SEFE</i></span><span class="fs-sup"><img src="/flex-logos/brookgreen.png" alt="brook green supply" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>brook green supply</i></span><span class="fs-sup"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" width="55" height="40" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>TotalEnergies</i></span><span class="fs-sup"><img src="/supplier-logos/edf.png" alt="EDF" width="61" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>EDF</i></span><span class="fs-sup"><img src="/flex-logos/npower-nobg.png" alt="npower" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>npower</i></span><span class="fs-sup"><img src="/supplier-logos/corona.png" alt="Corona Energy" width="95" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Corona Energy</i></span><span class="fs-sup"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" width="93" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Shell Energy</i></span><span class="fs-sup"><img src="/supplier-logos/sse.png" alt="SSE" width="55" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SSE</i></span><span class="fs-sup"><img src="/flex-logos/sefe.png" alt="SEFE" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SEFE</i></span><span class="fs-sup"><img src="/flex-logos/brookgreen.png" alt="brook green supply" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>brook green supply</i></span><span class="fs-sup"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" width="55" height="40" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>TotalEnergies</i></span><span class="fs-sup"><img src="/supplier-logos/edf.png" alt="EDF" width="61" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>EDF</i></span><span class="fs-sup"><img src="/flex-logos/npower-nobg.png" alt="npower" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>npower</i></span><span class="fs-sup"><img src="/supplier-logos/corona.png" alt="Corona Energy" width="95" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Corona Energy</i></span><span class="fs-sup"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" width="93" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Shell Energy</i></span><span class="fs-sup"><img src="/supplier-logos/sse.png" alt="SSE" width="55" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SSE</i></span><span class="fs-sup"><img src="/flex-logos/sefe.png" alt="SEFE" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SEFE</i></span><span class="fs-sup"><img src="/flex-logos/brookgreen.png" alt="brook green supply" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>brook green supply</i></span><span class="fs-sup"><img src="/flex-logos/totalenergies.png" alt="TotalEnergies" width="55" height="40" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>TotalEnergies</i></span><span class="fs-sup"><img src="/supplier-logos/edf.png" alt="EDF" width="61" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>EDF</i></span><span class="fs-sup"><img src="/flex-logos/npower-nobg.png" alt="npower" width="74" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>npower</i></span><span class="fs-sup"><img src="/supplier-logos/corona.png" alt="Corona Energy" width="95" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Corona Energy</i></span><span class="fs-sup"><img src="/supplier-logos/shellenergy.png" alt="Shell Energy" width="93" height="22" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>Shell Energy</i></span><span class="fs-sup"><img src="/supplier-logos/sse.png" alt="SSE" width="55" height="26" decoding="async" fetchpriority="low" onerror="this.parentNode.classList.add('fs-sup-txt');this.remove()"><i>SSE</i></span></div>
+      </div>
+    </section>
+
+    <main class="fs-main">
+      <section class="fs-signin" aria-labelledby="fsTitle">
+        <div class="fs-signin-inner fl-card">
+          <div class="fs-head">
+            <h1 class="fs-title" id="fsTitle">Welcome back</h1>
+            <p class="fs-lede">Flex team &amp; client sign in.</p>
+          </div>
+          <div id="flexLoginForm" class="fs-form">
+            <div class="fs-field">
+              <label class="fs-label" for="flexUser">Username</label>
+              <input class="fs-input" type="text" id="flexUser" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            </div>
+            <div class="fs-field">
+              <label class="fs-label" for="flexPass">Password</label>
+              <div class="fs-pw">
+                <input class="fs-input fs-input-pw" type="password" id="flexPass" name="password" autocomplete="current-password" />
+                <button type="button" class="fs-show" id="fsShowPw" aria-controls="flexPass" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <!-- Cloudflare Turnstile: verifies a human before the Supabase auth call. Dark, the form's full width. -->
+            <div class="cf-turnstile fs-turnstile" data-sitekey="0x4AAAAAADVk1PbXl4rZN4aL" data-theme="dark" data-size="flexible" data-callback="_flexTsOk" data-expired-callback="_flexTsExp"></div>
+            <button type="button" class="fs-btn" id="flexBtn" onclick="flexLogin()">Sign in</button>
+            <div id="flexErr" role="alert"></div>
+          </div>
+          <div id="flexLoading" class="fs-loading" style="display:none">
+            <div class="fl-spin"></div>
+            <div id="flexLoadTxt" class="fs-load-txt">Signing you in&hellip;</div>
+            <div id="flexLoadSub" class="fs-load-sub"></div>
+          </div>
+          <div id="flexNoAccess" class="fs-noaccess" style="display:none">
+            <p>You're signed in, but this account has no flex access: neither team access nor any baskets shared with it.</p>
+            <p>If you're CES staff, ask an admin to enable the <b>flex</b> role on your profile. If you're a client, contact your
+              CES account manager. Then <a href="#" onclick="location.reload();return false">reload</a>.</p>
+            <p><a href="#" onclick="FLEX.sb.auth.signOut().then(()=>location.reload());return false">Sign out</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="fs-panel" aria-label="Illustrative wholesale price chart">
+        <div class="fs-legend">
+          <span class="fs-legend-title">Wholesale prices</span>
+          <span class="fs-key fs-key-power"><i aria-hidden="true"></i>Power</span>
+          <span class="fs-key fs-key-gas"><i aria-hidden="true"></i>Gas</span>
+          <span class="fs-illus">Illustrative</span>
+        </div>
+        <div class="fs-chart" aria-hidden="true">
+          <div class="fs-grid fs-grid-1"></div>
+          <div class="fs-grid fs-grid-2"></div>
+          <div class="fs-grid fs-grid-3"></div>
+          <div class="fs-grid fs-grid-4"></div>
+          <div class="fs-chartmove">
+            <svg viewBox="0 0 2000 1200" preserveAspectRatio="none" focusable="false"><path d="M0,1119.7 L20.8,1123.8 L41.7,1126.2 L62.5,1131.2 L83.3,1107.6 L104.2,1094 L125,1078.9 L145.8,1067.6 L166.7,1051.2 L187.5,1050.6 L208.3,1054.1 L229.2,1053.1 L250,1069.5 L270.8,1072.2 L291.7,1059.6 L312.5,1041.1 L333.3,1028 L354.2,1024.6 L375,1030.8 L395.8,1022.7 L416.7,1033.3 L437.5,1036.7 L458.3,1018.3 L479.2,1014 L500,1002.1 L520.8,998.8 L541.7,992.7 L562.5,993.7 L583.3,995.9 L604.2,974.8 L625,971.1 L645.8,969.2 L666.7,971.1 L687.5,947.4 L708.3,960.4 L729.2,963 L750,969.9 L770.8,967.8 L791.7,973.2 L812.5,976.8 L833.3,987 L854.2,980.9 L875,973 L895.8,968.3 L916.7,957.5 L937.5,956.6 L958.3,945.4 L979.2,920.3 L1000,909.7 L1020.8,913.8 L1041.7,916.2 L1062.5,921.2 L1083.3,897.6 L1104.2,884 L1125,868.9 L1145.8,857.6 L1166.7,841.2 L1187.5,840.6 L1208.3,844.1 L1229.2,843.1 L1250,859.5 L1270.8,862.2 L1291.7,849.6 L1312.5,831.1 L1333.3,818 L1354.2,814.6 L1375,820.8 L1395.8,812.7 L1416.7,823.3 L1437.5,826.7 L1458.3,808.3 L1479.2,804 L1500,792.1 L1520.8,788.8 L1541.7,782.7 L1562.5,783.7 L1583.3,785.9 L1604.2,764.8 L1625,761.1 L1645.8,759.2 L1666.7,761.1 L1687.5,737.4 L1708.3,750.4 L1729.2,753 L1750,759.9 L1770.8,757.8 L1791.7,763.2 L1812.5,766.8 L1833.3,777 L1854.2,770.9 L1875,763 L1895.8,758.3 L1916.7,747.5 L1937.5,746.6 L1958.3,735.4 L1979.2,710.3 L2000,699.7" fill="none" stroke="#7B93F0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path><path d="M0,1001.1 L20.8,1016.9 L41.7,1007.6 L62.5,1005 L83.3,1004.7 L104.2,992.4 L125,971.9 L145.8,963.3 L166.7,963.7 L187.5,967.6 L208.3,962.4 L229.2,964.6 L250,967.5 L270.8,950.9 L291.7,944.4 L312.5,923.4 L333.3,901.7 L354.2,896.7 L375,915.4 L395.8,919.5 L416.7,923 L437.5,937.8 L458.3,921.5 L479.2,901.2 L500,866 L520.8,883 L541.7,861.2 L562.5,838.8 L583.3,825.4 L604.2,814.6 L625,803.8 L645.8,814 L666.7,819.6 L687.5,806.3 L708.3,814.7 L729.2,801.3 L750,798.6 L770.8,815 L791.7,801.8 L812.5,807.8 L833.3,820.5 L854.2,817.8 L875,809.9 L895.8,798.9 L916.7,798.8 L937.5,807.6 L958.3,818.1 L979.2,806.2 L1000,791.1 L1020.8,806.9 L1041.7,797.6 L1062.5,795 L1083.3,794.7 L1104.2,782.4 L1125,761.9 L1145.8,753.3 L1166.7,753.7 L1187.5,757.6 L1208.3,752.4 L1229.2,754.6 L1250,757.5 L1270.8,740.9 L1291.7,734.4 L1312.5,713.4 L1333.3,691.7 L1354.2,686.7 L1375,705.4 L1395.8,709.5 L1416.7,713 L1437.5,727.8 L1458.3,711.5 L1479.2,691.2 L1500,656 L1520.8,673 L1541.7,651.2 L1562.5,628.8 L1583.3,615.4 L1604.2,604.6 L1625,593.8 L1645.8,604 L1666.7,609.6 L1687.5,596.3 L1708.3,604.7 L1729.2,591.3 L1750,588.6 L1770.8,605 L1791.7,591.8 L1812.5,597.8 L1833.3,610.5 L1854.2,607.8 L1875,599.9 L1895.8,588.9 L1916.7,588.8 L1937.5,597.6 L1958.3,608.1 L1979.2,596.2 L2000,581.1" fill="none" stroke="#A3D45B" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path></svg>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- the sign-in page's own footer row (clients sign in here too, so the Privacy Policy, not the staff policy) -->
+    <footer class="fs-foot">
+      <div class="fs-foot-left">
+        <p class="fs-foot-text">&copy; 2026 Commercial Energy Solutions Ltd &middot; Company Reg. 06257655</p>
+        <nav class="fs-foot-nav" aria-label="Policies">
+          <a class="fs-foot-link" href="/privacy-policy.html" target="_blank" rel="noopener">Privacy Policy</a>
+          <a class="fs-foot-link" href="https://cesgb.com" target="_blank" rel="noopener">cesgb.com</a>
+        </nav>
+      </div>
+      <p class="fs-clock">UK <time id="flClock">--:--:--</time></p>
+    </footer>
   </div>
 </div>
 <div id="fxModalWrap"><div id="fxModal"></div></div>
@@ -10208,7 +10369,8 @@ function _flDesk(){
     hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false }).formatToParts(now);
   const get = k => (parts.find(p => p.type === k) || {}).value || '';
   const clock = document.getElementById('flClock');
-  if (clock) clock.textContent = 'UK ' + get('hour') + ':' + get('minute') + ':' + get('second');
+  // the sign-in footer reads "UK <time>": the label is in the page, this writes the time (16 Dec 2026)
+  if (clock) clock.textContent = get('hour') + ':' + get('minute') + ':' + get('second');
 }
 setInterval(_flDesk, 1000); _flDesk();
 
@@ -10293,17 +10455,65 @@ async function FLEEX_SAFE(){ try { return await FLEX.sb.auth.getSession(); } cat
 
 
 <script>
-/* Marquee speed sync — same 40px/s as the billing portal banner */
-(function(){
-  function sync(){
-    var t=document.querySelector('.fl-track');
-    if(!t||!t.scrollWidth) return;
-    var d=(t.scrollWidth/4)/40;
-    if(d>1) t.style.animationDuration=d.toFixed(1)+'s';
+/* Flex sign-in page (16 Dec 2026, patch_flex_signin.py): the supplier logos at a steady 40px/s, show/hide password,
+   and the portal menus closing on an outside click or Esc. Signing in itself is flexLogin(), unchanged; the clock
+   in the footer is _flDesk(). */
+(function () {
+  var root = document.getElementById('flexLogin');
+  if (!root || !root.querySelector('.fs-page')) return;
+
+  // Supplier logos: 5 identical copies, so sliding by one copy is exactly one loop. Every logo has its width and
+  // height written in, so the track is its full width before a single image arrives; the time is set again once
+  // they have all loaded, in case one failed and its name shows instead.
+  var COPIES = 5;
+  var track = root.querySelector('.fs-track');
+  function syncTrack() {
+    if (!track || !track.scrollWidth) return;
+    var d = (track.scrollWidth / COPIES) / 40;
+    if (d > 1) track.style.animationDuration = d.toFixed(1) + 's';
   }
-  if(document.readyState==='complete'){ setTimeout(sync,300); }
-  else{ addEventListener('load',function(){ setTimeout(sync,300); }); }
-  setTimeout(sync,2500);
+  syncTrack();
+  window.addEventListener('load', syncTrack);
+
+  // Show / hide the password. It goes back to hidden the moment a sign-in starts (the button, or Enter in either
+  // box), so a shown password is never left on screen behind "Signing in...".
+  var pw = document.getElementById('flexPass'), show = document.getElementById('fsShowPw');
+  function setShown(on) {
+    if (!pw || !show) return;
+    pw.type = on ? 'text' : 'password';
+    show.textContent = on ? 'Hide' : 'Show';
+    show.setAttribute('aria-label', on ? 'Hide password' : 'Show password');
+  }
+  if (pw && show) {
+    show.addEventListener('mousedown', function (e) { e.preventDefault(); });   // keep the caret in the field
+    show.addEventListener('click', function () { setShown(pw.type === 'password'); });
+    var btn = document.getElementById('flexBtn');
+    if (btn) btn.addEventListener('click', function () { setShown(false); }, true);
+    ['flexUser', 'flexPass'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('keydown', function (e) { if (e.key === 'Enter') setShown(false); });
+    });
+  }
+
+  // Portal menus: one open at a time; an outside click or Esc closes them.
+  var menus = [].slice.call(root.querySelectorAll('details.fs-menu'));
+  menus.forEach(function (m) {
+    m.addEventListener('toggle', function () {
+      if (m.open) menus.forEach(function (o) { if (o !== m) o.open = false; });
+    });
+  });
+  document.addEventListener('click', function (e) {
+    menus.forEach(function (m) { if (m.open && !m.contains(e.target)) m.open = false; });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    menus.forEach(function (m) {
+      if (!m.open) return;
+      var inside = m.contains(document.activeElement);
+      m.open = false;
+      if (inside) { var s = m.querySelector('summary'); if (s) s.focus(); }
+    });
+  });
 })();
 </script>
 <script src="/portal-switch.js?v=2026-11-08.1" data-portal="flex"></script>
