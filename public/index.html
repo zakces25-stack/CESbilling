@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#2f3d7e">
-  <meta name="build" content="index 2026-12-16b" /><!-- bump on every push -->
+  <meta name="build" content="index 2026-12-16c" /><!-- bump on every push -->
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -36,6 +36,8 @@
   <!-- Cloudflare Turnstile — human verification on the login form -->
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <!-- 16 Dec 2026: Instrument Sans, the sign-in page's typeface (patch_billing_signin.py) -->
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -123,62 +125,199 @@
     .page { display: none; }
     .page.active { display: block; }
     /* ───── LOGIN ───── */
+    /* 16 Dec 2026: the sign-in page redesigned from CES's "Sign in - desktop" design (patch_billing_signin.py).
+       Every rule is scoped to #loginPage so it beats this file's global h1/h2/p/label/span sizes. */
     #loginPage { display: none; }
     #loginPage.active { display: flex; flex-direction: column; min-height: 100vh; }
-    .login-header {
-      background: var(--bg); border-bottom: 3px solid var(--lime);
-      padding: 0 48px; height: 78px; display: flex; align-items: center;
-      justify-content: space-between;
-      box-shadow: 0 2px 10px rgba(28,31,42,0.07); flex-shrink: 0;
+    /* The signed-in app is drawn at 85% on desktop (body zoom, further down). The sign-in page is drawn 1:1,
+       as designed; the global fixed footer gives way to the page's own footer row. Browsers without :has()
+       keep the 85% page and both footers, which still works. */
+    @media (min-width: 769px) {
+      body:has(> #loginPage.active) { zoom: 1; }
+      body:has(> #loginPage.active) > #loginPage.active { min-height: 100vh; }
     }
-    .login-header-title { display: flex; flex-direction: column; gap: 3px; }
-    .login-header-logo { height: 56px; width: auto; max-width: 160px; object-fit: contain; display: block; }
-    .lht-main { font-size: 24px; font-weight: 800; color: var(--navy); letter-spacing: -0.4px; line-height: 1.1; white-space: nowrap; }
-    .lht-sub { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.9px; }
-    .login-panels { display: grid; grid-template-columns: 1fr 1fr; flex: 1; }
-    .login-left {
-      background: var(--navy); display: flex; flex-direction: column;
-      justify-content: center; align-items: center;
-      padding: 52px; position: relative; overflow: hidden;
+    body:has(> #loginPage.active) > .portal-footer { display: none; }
+
+    #loginPage .bs-page { flex: 1; display: flex; flex-direction: column; background: #F6F4EF; color: #1A2152;
+      font-family: 'Instrument Sans', 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+    /* :where() keeps these at the weight of #loginPage alone, so every class rule below still wins over them */
+    #loginPage :where(.bs-page *, .bs-page *::before, .bs-page *::after) { box-sizing: border-box; }
+    #loginPage :where(.bs-page p, .bs-page label, .bs-page span) { font-size: inherit; }
+    #loginPage :where(.bs-page a) { color: #2B3878; }
+    #loginPage :where(.bs-page a:hover) { color: #1A2152; }
+
+    /* header: logo, product name, portals */
+    #loginPage .bs-header { position: relative; z-index: 5; display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; min-height: 64px; padding: 8px 32px; border-bottom: 1px solid #E3DFD5; }
+    #loginPage .bs-brand { display: flex; align-items: center; gap: 16px; min-width: 0; }
+    #loginPage .bs-logo { flex: none; display: block; width: 104px; height: 40px; object-fit: contain; }
+    #loginPage .bs-rule { flex: none; width: 1px; height: 24px; background: #D6D2C7; }
+    #loginPage .bs-product { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: #1A2152; white-space: nowrap; }
+    #loginPage .bs-nav { display: flex; align-items: center; gap: 4px; }
+    #loginPage .bs-navlink { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 0;
+      border-radius: 8px; background: transparent; font: inherit; font-size: 14px; font-weight: 500; line-height: 1.2;
+      color: #1A2152; text-decoration: none; white-space: nowrap; cursor: pointer; }
+    #loginPage .bs-navlink:hover, #loginPage .bs-menu[open] > summary { background: #ECE9E1; color: #1A2152; }
+    #loginPage .bs-navlink svg { flex: none; }
+    /* the menus are details/summary: they open with no script; the script only closes them on an outside click or Esc */
+    #loginPage .bs-menu { position: relative; }
+    #loginPage .bs-menu > summary { list-style: none; -webkit-user-select: none; user-select: none; }
+    #loginPage .bs-menu > summary::-webkit-details-marker { display: none; }
+    #loginPage .bs-menu > summary::marker { content: ""; }
+    #loginPage .bs-menu[open] > summary svg { transform: rotate(180deg); }
+    #loginPage .bs-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: 232px; display: flex;
+      flex-direction: column; gap: 2px; padding: 6px; background: #FFFFFF; border: 1px solid #E3DFD5; border-radius: 12px;
+      box-shadow: 0 18px 40px -16px rgba(26, 33, 82, 0.28); }
+    #loginPage .bs-menu-m { display: none; }
+    #loginPage .bs-menu-m .bs-menu-list { width: 248px; }
+    #loginPage .bs-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px;
+      padding: 0 12px; border-radius: 8px; font-size: 14px; font-weight: 400; line-height: 1.3; color: #1A2152; text-decoration: none; }
+    #loginPage .bs-menu-item:hover { background: #F3F1EB; color: #1A2152; }
+    #loginPage .bs-menu-item-strong { font-weight: 500; }
+    #loginPage .bs-menu-rule { height: 1px; margin: 4px 8px; background: #EEEBE3; }
+    #loginPage .bs-menu-label { margin: 0; padding: 6px 12px 2px; font-size: 12px; font-weight: 600; color: #666B7E; }
+
+    /* supplier logos: two identical copies sliding by half the track, a steady 40px/s (the script sets the
+       exact time from the track's width; the figure here is the same sum, worked out when the page was built) */
+    #loginPage .bs-band { display: flex; align-items: center; gap: 20px; min-height: 52px; padding: 0 32px; background: #F1EEE7;
+      border-bottom: 1px solid #E3DFD5; }
+    #loginPage .bs-band-label { margin: 0; flex: none; font-size: 12.5px; line-height: 1.35; font-weight: 500; color: #565C73; white-space: nowrap; }
+    #loginPage .bs-marquee { flex: 1; min-width: 0; overflow: hidden;
+      -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%);
+      mask-image: linear-gradient(90deg, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%); }
+    #loginPage .bs-track { display: flex; align-items: center; height: 50px; width: max-content; animation: bsMarquee 88.8s linear infinite; }
+    #loginPage .bs-marquee:hover .bs-track { animation-play-state: paused; }
+    #loginPage .bs-track img { flex: none; display: block; margin: 0 24px; }
+    @keyframes bsMarquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+    /* sign-in on the left, the blue panel on the right */
+    #loginPage .bs-main { flex: 1; display: grid; grid-template-columns: minmax(440px, 4fr) minmax(0, 7fr); gap: 16px; padding: 16px; }
+    #loginPage .bs-signin { display: flex; align-items: center; justify-content: center; padding: 48px 32px; }
+    #loginPage .bs-signin-inner { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 32px; }
+    #loginPage .bs-head { display: flex; flex-direction: column; gap: 8px; }
+    #loginPage .bs-title { margin: 0; font-size: 36px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; color: #1A2152; }
+    #loginPage .bs-lede { margin: 0; font-size: 16px; line-height: 1.5; color: #565C73; }
+    #loginPage .bs-form { display: flex; flex-direction: column; gap: 20px; }
+    #loginPage .bs-form .session-banner, #loginPage .bs-form .error-box { margin: 0; }
+    #loginPage .bs-form .error-box { padding: 12px 14px; border-radius: 8px; background: #FBE3E0; border: 1px solid #F1B8B1;
+      color: #A3231B; font-size: 14px; line-height: 1.45; font-weight: 500; }
+    #loginPage .bs-field { display: flex; flex-direction: column; gap: 8px; }
+    #loginPage .bs-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    #loginPage .bs-label { font-size: 14px; line-height: 1.4; font-weight: 500; color: #1A2152; }
+    #loginPage .bs-link { padding: 2px 0; border: 0; background: none; font: inherit; font-size: 14px; line-height: 1.4; font-weight: 500;
+      color: #2B3878; text-decoration: none; cursor: pointer; }
+    #loginPage .bs-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+    #loginPage .bs-input { width: 100%; height: 48px; padding: 0 14px; font: inherit; font-size: 16px; color: #1A2152; background: #FFFFFF;
+      border: 1px solid #878B9B; border-radius: 10px; outline: none; }
+    #loginPage .bs-input:hover { border-color: #5F6478; }
+    #loginPage .bs-input:focus { outline: none; border-color: #2B3878; box-shadow: 0 0 0 3px rgba(43, 56, 120, 0.2); }
+    #loginPage .bs-input:-webkit-autofill, #loginPage .bs-input:-webkit-autofill:hover { -webkit-box-shadow: 0 0 0 48px #FFFFFF inset; -webkit-text-fill-color: #1A2152; }
+    #loginPage .bs-input:-webkit-autofill:focus { -webkit-box-shadow: 0 0 0 48px #FFFFFF inset, 0 0 0 3px rgba(43, 56, 120, 0.2); -webkit-text-fill-color: #1A2152; }
+    #loginPage .bs-pw { position: relative; }
+    #loginPage .bs-input-pw { padding-right: 80px; }
+    #loginPage .bs-show { position: absolute; top: 2px; right: 2px; min-width: 64px; height: 44px; padding: 0 12px; border: 0; border-radius: 8px;
+      background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: #2B3878; cursor: pointer; }
+    #loginPage .bs-show:hover { background: #F1EFE9; }
+    #loginPage .bs-reset { margin-top: 4px; padding: 12px 14px; background: #FFFFFF; border: 1px solid #DEDAD0; border-left: 3px solid #2B3878;
+      border-radius: 8px; font-size: 14px; line-height: 1.5; color: #1A2152; }
+    #loginPage .bs-reset a { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+    #loginPage .bs-turnstile { display: block; width: 100%; min-height: 65px; }
+    #loginPage .bs-hint { margin-top: -8px; font-size: 13px; line-height: 1.5; color: #A3231B; text-align: center; }
+    #loginPage .bs-btn { width: 100%; height: 48px; border: 0; border-radius: 10px; background: #2B3878; color: #FFFFFF; font: inherit;
+      font-size: 16px; font-weight: 600; cursor: pointer; }
+    #loginPage .bs-btn:hover { background: #222C63; }
+    #loginPage .bs-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    #loginPage .bs-btn:disabled:hover { background: #2B3878; }
+    #loginPage .bs-navlink:focus-visible, #loginPage .bs-menu-item:focus-visible, #loginPage .bs-btn:focus-visible,
+    #loginPage .bs-show:focus-visible, #loginPage .bs-link:focus-visible, #loginPage .bs-foot-link:focus-visible,
+    #loginPage .bs-reset a:focus-visible { outline: 2px solid #2B3878; outline-offset: 2px; }
+
+    #loginPage .bs-panel { display: flex; align-items: center; justify-content: center; padding: 48px; background: #2B3878; color: #FFFFFF;
+      border-radius: 20px; overflow: hidden; }
+    #loginPage .bs-panel-grid { width: 100%; max-width: 760px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 336px); gap: 40px; align-items: center; }
+    #loginPage .bs-pitch { display: flex; flex-direction: column; gap: 28px; }
+    #loginPage .bs-pitch-head { display: flex; flex-direction: column; gap: 16px; }
+    #loginPage .bs-h2 { margin: 0; font-size: 52px; line-height: 1.02; font-weight: 600; letter-spacing: -0.035em; color: #FFFFFF; text-wrap: balance; }
+    #loginPage .bs-pitch-text { margin: 0; font-size: 17px; line-height: 1.55; color: #C8CCE0; text-wrap: pretty; }
+    #loginPage .bs-ticks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+    #loginPage .bs-ticks li { display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; border-top: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 15px; line-height: 1.45; color: #E7E9F3; }
+    #loginPage .bs-ticks svg { flex: none; margin-top: 4px; }
+
+    /* the example report: its chips change every 2 seconds (the script); it stops while the pointer is over it */
+    #loginPage .bs-report { width: 100%; background: #FFFFFF; color: #1A2152; border-radius: 14px; overflow: hidden; font-variant-numeric: tabular-nums;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 30px 60px -24px rgba(8, 12, 40, 0.6); }
+    #loginPage .bs-report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; }
+    #loginPage .bs-report-titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    #loginPage .bs-report-title { font-size: 15px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; color: #1A2152; }
+    #loginPage .bs-report-sub { font-size: 13px; line-height: 1.3; color: #666B7E; }
+    #loginPage #bsReportMonth { white-space: nowrap; }
+    #loginPage .bs-report-sum { flex: none; width: 84px; display: grid; justify-items: end; }
+    #loginPage .bs-report-rows { margin: 0; padding: 0 0 4px; list-style: none; }
+    #loginPage .bs-report-rows li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 20px; border-top: 1px solid #EEEBE3; }
+    #loginPage .bs-row-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    #loginPage .bs-row-label { font-size: 14px; line-height: 1.4; font-weight: 500; color: #1A2152; }
+    #loginPage .bs-row-unit { font-size: 12.5px; line-height: 1.4; color: #666B7E; }
+    #loginPage .bs-row-chip { flex: none; display: grid; justify-items: end; }
+    #loginPage .bs-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12.5px;
+      font-weight: 600; white-space: nowrap; transition: background-color 0.25s ease, color 0.25s ease; animation: bsPopA 0.4s ease-out; }
+    #loginPage .bs-chip.bs-pop-b { animation-name: bsPopB; }
+    #loginPage .bs-chip[data-state="pass"] { background: #E7F2DC; color: #2D6A2F; }
+    #loginPage .bs-chip[data-state="query"] { background: #FBEAD2; color: #8A4B00; }
+    #loginPage .bs-chip[data-state="fail"] { background: #FBE3E0; color: #A3231B; }
+    #loginPage .bs-chip svg { flex: none; }
+    @keyframes bsPopA { from { transform: scale(0.86); opacity: 0.35; } to { transform: none; opacity: 1; } }
+    @keyframes bsPopB { from { transform: scale(0.86); opacity: 0.35; } to { transform: none; opacity: 1; } }
+
+    #loginPage .bs-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px; padding: 6px 32px;
+      border-top: 1px solid #E3DFD5; }
+    #loginPage .bs-foot-text { margin: 0; font-size: 13px; line-height: 1.5; color: #565C73; }
+    #loginPage .bs-foot-nav { display: flex; align-items: center; gap: 20px; }
+    #loginPage .bs-foot-link { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; font-weight: 500; color: #2B3878; text-decoration: none; }
+    #loginPage .bs-foot-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* the design's breakpoints */
+    @media (max-width: 1320px) and (min-width: 961px) {
+      #loginPage .bs-report { display: none; }
+      #loginPage .bs-panel-grid { grid-template-columns: minmax(0, 1fr); max-width: 520px; }
     }
-    .login-left::before { content: ''; position: absolute; top: -100px; right: -100px;
-      width: 420px; height: 420px; border-radius: 50%; background: rgba(147,196,58,0.10);
-      animation: lbubA 26s ease-in-out infinite alternate; will-change: transform; }
-    .login-left::after { content: ''; position: absolute; bottom: -100px; left: -80px;
-      width: 320px; height: 320px; border-radius: 50%; background: rgba(255,255,255,0.05);
-      animation: lbubB 34s ease-in-out infinite alternate; will-change: transform; }
-    .hero-bubble { position: absolute; top: 52%; left: 58%; width: 170px; height: 170px;
-      border-radius: 50%; background: rgba(147,196,58,0.07); pointer-events: none;
-      animation: lbubC 22s ease-in-out infinite alternate; will-change: transform; }
-    @keyframes lbubA { 0% { transform: translate(0,0) scale(1); } 50% { transform: translate(-70px,45px) scale(1.07); } 100% { transform: translate(35px,90px) scale(0.95); } }
-    @keyframes lbubB { 0% { transform: translate(0,0) scale(1); } 50% { transform: translate(55px,-50px) scale(1.1); } 100% { transform: translate(-35px,-80px) scale(0.93); } }
-    @keyframes lbubC { 0% { transform: translate(0,0); } 50% { transform: translate(-45px,-60px) scale(1.15); } 100% { transform: translate(50px,35px) scale(0.9); } }
-    @media (prefers-reduced-motion: reduce) { .login-left::before, .login-left::after, .hero-bubble, .lh-track { animation: none !important; } }
-    .lh-suppliers { flex: 1 1 auto; min-width: 140px; align-self: stretch; display: flex; flex-direction: column;
-      justify-content: center; gap: 4px; margin: 6px 16px; padding: 0 12px; overflow: hidden;
-      border-left: 1.5px solid #dfe3ec; border-right: 1.5px solid #dfe3ec; }
-    .lh-cap { font-size: 9.5px; font-weight: 800; letter-spacing: .9px; text-transform: uppercase; color: #8a92a6; text-align: center; white-space: nowrap; }
-    .lh-marquee { overflow: hidden;
-      -webkit-mask-image: linear-gradient(90deg, transparent, #000 46px, #000 calc(100% - 46px), transparent);
-      mask-image: linear-gradient(90deg, transparent, #000 46px, #000 calc(100% - 46px), transparent); }
-    .lh-track { display: flex; align-items: center; gap: 46px; width: max-content; animation: lhmarq 80s linear infinite; }
-    .lh-suppliers:hover .lh-track { animation-play-state: paused; }
-    @keyframes lhmarq { to { transform: translateX(-50%); } }
-    .lh-track img { width: auto; display: block; }
-    @media (max-width: 1100px) { .lh-suppliers { display: none; } }
-    .hero { position: relative; z-index: 1; max-width: 380px; width: 100%; }
-    .hero-accent { width: 40px; height: 3px; background: var(--lime); border-radius: 2px; margin-bottom: 22px; }
-    .hero h1 { font-size: 36px; font-weight: 800; color: #fff; line-height: 1.15; letter-spacing: -0.8px; margin-bottom: 18px; }
-    .hero h1 span { color: var(--lime); }
-    .hero p { font-size: 15px; color: rgba(255,255,255,0.6); line-height: 1.65; }
-    .feature-list { list-style: none; display: flex; flex-direction: column; gap: 12px; margin-top: 32px; }
-    .feature-list li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: rgba(255,255,255,0.7); }
-    .fdot { width: 6px; height: 6px; border-radius: 50%; background: var(--lime); flex-shrink: 0; }
-    .login-footer { font-size: 12px; color: rgba(255,255,255,0.3); position: absolute; bottom: 28px; left: 0; right: 0; text-align: center; z-index: 1; }
-    .login-right { background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 48px 52px; }
-    .login-box { width: 100%; max-width: 400px; }
-    .login-box h2 { font-size: 26px; font-weight: 800; color: var(--text); letter-spacing: -0.5px; margin-bottom: 6px; }
-    .login-box .sub { font-size: 14px; color: var(--muted); margin-bottom: 32px; }
+    @media (max-width: 960px) {
+      #loginPage .bs-main { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 840px) {
+      #loginPage .bs-panel-grid { grid-template-columns: minmax(0, 1fr); }
+      #loginPage .bs-panel { padding: 36px 24px; }
+      #loginPage .bs-h2 { font-size: 40px; }
+    }
+    @media (max-width: 640px) {
+      #loginPage .bs-header { padding: 8px 16px; }
+      #loginPage .bs-nav { display: none; }
+      #loginPage .bs-menu-m { display: block; }
+      #loginPage .bs-main { padding: 12px; gap: 12px; }
+      #loginPage .bs-signin { padding: 24px 12px 32px; }
+      #loginPage .bs-band { flex-wrap: wrap; padding: 10px 16px 2px; gap: 0 12px; }
+      #loginPage .bs-band-label { width: 100%; white-space: normal; }
+      #loginPage .bs-foot { padding: 8px 16px 16px; }
+    }
+    /* small phones: the example report's rows keep each label on one line; a unit that will not fit goes under it */
+    @media (max-width: 400px) {
+      #loginPage .bs-report-head, #loginPage .bs-report-rows li { padding-left: 16px; padding-right: 16px; }
+      #loginPage .bs-row-name { flex-wrap: wrap; row-gap: 0; }
+      #loginPage .bs-row-label { white-space: nowrap; }
+    }
+    /* a 320px phone (measured: the design's header fits down to 360px): a smaller logo and no divider so the
+       Portals menu keeps its room, and the form 300px wide, because Cloudflare's check is never narrower */
+    @media (max-width: 340px) {
+      #loginPage .bs-brand { gap: 10px; }
+      #loginPage .bs-logo { width: 80px; height: 31px; }
+      #loginPage .bs-rule { display: none; }
+      #loginPage .bs-product { font-size: 14px; }
+      #loginPage .bs-main { padding: 8px; }
+      #loginPage .bs-signin { padding-left: 2px; padding-right: 2px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #loginPage .bs-track, #loginPage .bs-chip { animation: none !important; transition: none !important; }
+    }
     .form-group { margin-bottom: 20px; }
     .form-group label { display: block; font-size: 12.5px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
     .form-group input, .form-group select {
@@ -685,18 +824,6 @@
     @media (max-width: 768px) {
       body { -webkit-text-size-adjust: 100%; }
 
-      /* ── LOGIN ── */
-      .login-panels { grid-template-columns: 1fr; }
-      .login-left { padding: 28px 22px; min-height: 200px; }
-      .login-left .hero h1 { font-size: 24px; }
-      .login-left .feature-list { display: none; }
-      .login-left .login-footer { display: none; }
-      .login-right { padding: 28px 22px; }
-      .login-header { padding: 0 18px; height: 64px; }
-      .login-header-logo { height: 38px; max-width: 90px; }
-      .lht-main { font-size: 18px; }
-      .lht-sub { font-size: 10px; }
-
       /* ── DASHBOARD WRAPPER ── */
       .dash-wrap { display: block; }
 
@@ -854,10 +981,6 @@
       .admin-tabs { gap: 2px; }
       .admin-tab { padding: 8px 12px; font-size: 12.5px; }
       .form-card { padding: 16px; }
-      .login-header { padding: 0 14px; height: 58px; }
-      .lht-main { font-size: 16px; }
-      .lht-sub { font-size: 9.5px; }
-      .hero h1 { font-size: 20px; }
     }
     /* ── Larger phones (401-768px) — fine-tune hero ── */
     @media (min-width: 401px) and (max-width: 768px) {
@@ -1241,129 +1364,145 @@
        LOGIN PAGE
   ════════════════════════════════════ -->
   <div id="loginPage" class="page active">
-    <div class="login-header">
-      <div style="display:flex;align-items:center;gap:20px;">
-        <div class="login-header-title">
-          <span class="lht-main">CES Billing Portal</span>
+    <!-- 16 Dec 2026: sign-in page redesigned from CES's "Sign in - desktop" design (patch_billing_signin.py).
+         Every id the sign-in script uses is kept: loginFormMain, loginEmail, loginPass, loginBtn, loginErr,
+         sessionBanner, turnstileHint, resetPanel. -->
+    <div class="bs-page">
+      <header class="bs-header">
+        <div class="bs-brand">
+          <img class="bs-logo" src="/ces_logo.png" alt="CES" width="104" height="40" onerror="this.style.visibility='hidden'" />
+          <span class="bs-rule" aria-hidden="true"></span>
+          <span class="bs-product">Billing Portal</span>
         </div>
-        <!-- Carbon portal gateway → served at /carbon -->
-        <a href="/carbon" title="Open the CES Carbon reporting portal"
-           style="display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;background:#e1f5ee;border:1px solid #1d9e75;color:#0f6e56;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap;transition:background .15s ease,color .15s ease;"
-           onmouseover="this.style.background='#1d9e75';this.style.color='#fff';"
-           onmouseout="this.style.background='#e1f5ee';this.style.color='#0f6e56';">
-          <span style="width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;"></span>
-          Carbon&nbsp;portal
-        </a>
-        <!-- Internal portals dropdown → Flex + Sales (served at /flex and /sales) + Pricing (/pricing.html, own sign-in since 3 Nov 2026) -->
-        <style>
-          details.internal-portals > summary::-webkit-details-marker{display:none}
-          details.internal-portals > summary::marker{content:""}
-          details.internal-portals[open] > summary{background:#2f3d7e;color:#fff}
-          /* 16 Dec 2026: on a phone the portal buttons wrap under the title instead of pushing the page sideways. */
-          @media (max-width: 768px) {
-            .login-header { height: auto; min-height: 64px; padding-top: 10px; padding-bottom: 10px; align-items: flex-start; }
-            .login-header > div:first-child { flex-wrap: wrap; gap: 8px 10px !important; }
-            .login-header > div:first-child > .login-header-title { flex-basis: 100%; }
-          }
-        </style>
-        <details class="internal-portals" style="position:relative;">
-          <summary title="CES internal portals"
-            style="list-style:none;display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;background:#e8eaf6;border:1px solid #2f3d7e;color:#232e63;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap;user-select:none;">
-            <span style="width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;"></span>
-            Internal&nbsp;portals
-            <span aria-hidden="true" style="font-size:10px;margin-left:1px;">&#9662;</span>
-          </summary>
-          <div style="position:absolute;top:calc(100% + 6px);left:0;z-index:60;background:#fff;border:1px solid #d7dbe8;border-radius:10px;box-shadow:0 10px 30px rgba(20,29,69,0.18);padding:6px;min-width:172px;">
-            <a href="/flex" title="Open the CES Flex trading portal (FDB)"
-               style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;color:#232e63;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap;"
-               onmouseover="this.style.background='#eef1fb';" onmouseout="this.style.background='transparent';">
-              <span style="width:8px;height:8px;border-radius:50%;background:#2f3d7e;display:inline-block;"></span>Flex&nbsp;portal
-            </a>
-            <a href="/sales" title="Open the CES Sales performance portal"
-               style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;color:#232e63;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap;"
-               onmouseover="this.style.background='#eef1fb';" onmouseout="this.style.background='transparent';">
-              <span style="width:8px;height:8px;border-radius:50%;background:#1d9e75;display:inline-block;"></span>Sales&nbsp;portal
-            </a>
-            <a href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and the UtilityClick customer data)"
-               style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;color:#232e63;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap;"
-               onmouseover="this.style.background='#eef1fb';" onmouseout="this.style.background='transparent';">
-              <span style="width:8px;height:8px;border-radius:50%;background:#0f766e;display:inline-block;"></span>Pricing&nbsp;portal
-            </a>
-            <!-- 16 Dec 2026: the COT desk, so the tab reaches every portal (the same list now sits on every portal's sign-in). -->
-            <a href="/cot.html" title="Open the CES COT desk (change of tenancy)"
-               style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;color:#232e63;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap;"
-               onmouseover="this.style.background='#eef1fb';" onmouseout="this.style.background='transparent';">
-              <span style="width:8px;height:8px;border-radius:50%;background:#0891b2;display:inline-block;"></span>COT&nbsp;desk
-            </a>
+        <nav class="bs-nav" aria-label="Other portals">
+          <a class="bs-navlink" href="/carbon" title="Open the CES Carbon reporting portal">Carbon portal<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"></path><path d="M8 7h9v9"></path></svg></a>
+          <details class="bs-menu internal-portals">
+            <summary class="bs-navlink" title="CES internal portals">Internal portals<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+            <div class="bs-menu-list">
+              <a class="bs-menu-item" href="/flex" title="Open the CES Flex trading portal (FDB)">Flex portal</a>
+              <a class="bs-menu-item" href="/sales" title="Open the CES Sales performance portal">Sales portal</a>
+              <a class="bs-menu-item" href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and customer records)">Pricing portal</a>
+              <a class="bs-menu-item" href="/cot.html" title="Open the CES COT desk (change of tenancy)">COT desk</a>
+            </div>
+          </details>
+        </nav>
+        <!-- phones (640px and below): one Portals menu holds the carbon portal and the internal portals -->
+        <details class="bs-menu bs-menu-m">
+          <summary class="bs-navlink" title="CES portals">Portals<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+          <div class="bs-menu-list">
+            <a class="bs-menu-item bs-menu-item-strong" href="/carbon" title="Open the CES Carbon reporting portal">Carbon portal<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"></path><path d="M8 7h9v9"></path></svg></a>
+            <div class="bs-menu-rule" aria-hidden="true"></div>
+            <p class="bs-menu-label">Internal portals</p>
+            <a class="bs-menu-item" href="/flex" title="Open the CES Flex trading portal (FDB)">Flex portal</a>
+            <a class="bs-menu-item" href="/sales" title="Open the CES Sales performance portal">Sales portal</a>
+            <a class="bs-menu-item" href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and customer records)">Pricing portal</a>
+            <a class="bs-menu-item" href="/cot.html" title="Open the CES COT desk (change of tenancy)">COT desk</a>
           </div>
         </details>
-      </div>
-      <div class="lh-suppliers" aria-hidden="true">
-        <div class="lh-cap">Suppliers we have direct agreements with:</div>
-        <div class="lh-marquee"><div class="lh-track"><img src="/supplier-logos/Water2Business.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/bg.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/bgl.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/brookgreen.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/castlewater.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/corona.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/crown.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/drax.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/ecotricity.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/edf.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/eonnext.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/goodenergy.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/marblepower.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/npower.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/pe.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/regent.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/scottishpower.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/sefe.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/shellenergy.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/smartestenergy.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/sse.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/tem.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/totalenergies.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/ugp.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/utilita.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/waterplus.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/wave.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/yuenergy.webp" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/Water2Business.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/bg.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/bgl.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/brookgreen.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/castlewater.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/corona.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/crown.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/drax.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/ecotricity.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/edf.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/eonnext.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/goodenergy.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/marblepower.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/npower.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/pe.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/regent.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/scottishpower.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/sefe.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/shellenergy.png" alt="" style="height:25px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/smartestenergy.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/sse.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/tem.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/totalenergies.png" alt="" style="height:38px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/ugp.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/utilita.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/waterplus.png" alt="" style="height:21px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/wave.png" alt="" style="height:30px" loading="lazy" onerror="this.remove()"><img src="/supplier-logos/yuenergy.webp" alt="" style="height:30px" loading="lazy" onerror="this.remove()"></div></div>
-      </div>
-      <img class="login-header-logo" src="https://niadffxpxdohglcyagau.supabase.co/storage/v1/object/public/public-docs/ces_logo.png" alt="CES" onerror="this.style.display='none'" />
-    </div>
-    <div class="login-panels">
-      <div class="login-left">
-        <span class="hero-bubble" aria-hidden="true"></span>
-        <div class="hero">
-          <div class="hero-accent"></div>
-          <h1>Your bills,<br><span>validated.</span></h1>
-          <p>Monthly bill validation reports and occupancy analysis for every site. View, audit, and download — anytime.</p>
-          <ul class="feature-list">
-            <li><span class="fdot"></span>Rate, arithmetic, and consumption verification</li>
-            <li><span class="fdot"></span>Carbon reporting done for you — ESOS and SECR ready</li>
-            <li><span class="fdot"></span>Rank every site in a live league table</li>
-            <li><span class="fdot"></span>Compare any two periods side by side</li>
-            <li><span class="fdot"></span>Every invoice in one place — download anytime</li>
-            <li><span class="fdot"></span>BillWise AI agent — ready to help with any query, 24/7</li>
-          </ul>
+      </header>
+
+      <!-- supplier logos, moving as before: decorative, so hidden from screen readers like the old strip -->
+      <section class="bs-band" aria-hidden="true">
+        <p class="bs-band-label">Suppliers we have direct agreements with</p>
+        <div class="bs-marquee">
+          <div class="bs-track"><img src="/supplier-logos/Water2Business.png" alt="" width="55" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/bg.png" alt="" width="77" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/bgl.png" alt="" width="82" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/brookgreen.png" alt="" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/castlewater.png" alt="" width="33" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/corona.png" alt="" width="108" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/crown.png" alt="" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/drax.png" alt="" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/ecotricity.png" alt="" width="41" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/edf.png" alt="" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/eonnext.png" alt="" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/goodenergy.png" alt="" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/marblepower.png" alt="" width="83" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/npower.png" alt="" width="85" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/pe.png" alt="" width="53" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/regent.png" alt="" width="125" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/scottishpower.png" alt="" width="121" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/sefe.png" alt="" width="86" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/shellenergy.png" alt="" width="105" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/smartestenergy.png" alt="" width="156" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/sse.png" alt="" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/tem.png" alt="" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/totalenergies.png" alt="" width="52" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/ugp.png" alt="" width="52" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/utilita.png" alt="" width="66" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/waterplus.png" alt="" width="116" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/wave.png" alt="" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/yuenergy.webp" alt="" width="83" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/Water2Business.png" alt="" width="55" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/bg.png" alt="" width="77" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/bgl.png" alt="" width="82" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/brookgreen.png" alt="" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/castlewater.png" alt="" width="33" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/corona.png" alt="" width="108" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/crown.png" alt="" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/drax.png" alt="" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/ecotricity.png" alt="" width="41" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/edf.png" alt="" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/eonnext.png" alt="" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/goodenergy.png" alt="" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/marblepower.png" alt="" width="83" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/npower.png" alt="" width="85" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/pe.png" alt="" width="53" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/regent.png" alt="" width="125" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/scottishpower.png" alt="" width="121" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/sefe.png" alt="" width="86" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/shellenergy.png" alt="" width="105" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/smartestenergy.png" alt="" width="156" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/sse.png" alt="" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/tem.png" alt="" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/totalenergies.png" alt="" width="52" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/ugp.png" alt="" width="52" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/utilita.png" alt="" width="66" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/waterplus.png" alt="" width="116" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/wave.png" alt="" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /><img src="/supplier-logos/yuenergy.webp" alt="" width="83" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></div>
         </div>
-        <div class="login-footer">© Commercial Energy Solutions — cesgb.com</div>
-      </div>
-      <div class="login-right">
-        <div class="login-box">
-          <h2>Welcome back</h2>
-          <p class="sub">Sign in to view your validation reports.</p>
-          <div class="session-banner" id="sessionBanner" role="status" aria-live="polite">
-            <span class="session-banner__dot"></span>
-            <div class="session-banner__text">
-              <strong>You were signed out due to inactivity</strong>
-              Please sign in again to continue.
+      </section>
+
+      <main class="bs-main">
+        <section class="bs-signin" aria-labelledby="bsTitle">
+          <div class="bs-signin-inner">
+            <div class="bs-head">
+              <h1 class="bs-title" id="bsTitle">Welcome back</h1>
+              <p class="bs-lede">Sign in to view your validation reports.</p>
             </div>
-            <button type="button" class="session-banner__close" aria-label="Dismiss" onclick="dismissSessionBanner()">&times;</button>
+            <form id="loginFormMain" class="bs-form" autocomplete="on" onsubmit="doLogin(); return false;">
+              <div class="session-banner" id="sessionBanner" role="status" aria-live="polite">
+                <span class="session-banner__dot"></span>
+                <div class="session-banner__text">
+                  <strong>You were signed out due to inactivity</strong>
+                  Please sign in again to continue.
+                </div>
+                <button type="button" class="session-banner__close" aria-label="Dismiss" onclick="dismissSessionBanner()">&times;</button>
+              </div>
+              <div class="error-box" id="loginErr" role="alert"></div>
+              <div class="bs-field">
+                <label class="bs-label" for="loginEmail">Username</label>
+                <input class="bs-input" type="text" id="loginEmail" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />
+              </div>
+              <div class="bs-field">
+                <div class="bs-label-row">
+                  <label class="bs-label" for="loginPass">Password</label>
+                  <button type="button" class="bs-link" id="bsForgot" aria-controls="resetPanel" aria-expanded="false" onclick="doReset(event)">Forgot password?</button>
+                </div>
+                <div class="bs-pw">
+                  <input class="bs-input bs-input-pw" type="password" id="loginPass" name="password" autocomplete="current-password" />
+                  <button type="button" class="bs-show" id="bsShowPw" aria-controls="loginPass" aria-label="Show password">Show</button>
+                </div>
+                <div id="resetPanel" class="bs-reset" style="display:none;">
+                  Email <a href="mailto:info@cesgb.com">info@cesgb.com</a> from your registered work email address and the CES team will send you a new temporary password within one business day.
+                </div>
+              </div>
+              <!-- Cloudflare Turnstile widget: verifies a human before the Supabase auth call. Flexible = the form's full width. -->
+              <div class="cf-turnstile bs-turnstile"
+                   data-sitekey="0x4AAAAAADVk1PbXl4rZN4aL"
+                   data-theme="light"
+                   data-size="flexible"
+                   data-callback="onTurnstileSuccess"
+                   data-error-callback="onTurnstileError"
+                   data-expired-callback="onTurnstileExpired"></div>
+              <div id="turnstileHint" class="bs-hint" style="display:none;">The security check hasn't loaded. If nothing appears above, turn off ad or privacy blockers for this site and reload the page.</div>
+              <button class="bs-btn" id="loginBtn" type="submit" disabled>Sign in</button>
+            </form>
           </div>
-          <div class="error-box" id="loginErr"></div>
-          <form id="loginFormMain" autocomplete="on" onsubmit="doLogin(); return false;">
-          <div class="form-group">
-            <label>Username</label>
-            <input type="text" id="loginEmail" placeholder="Username" autocomplete="username" />
+        </section>
+
+        <section class="bs-panel" aria-labelledby="bsPanelTitle">
+          <div class="bs-panel-grid">
+            <div class="bs-pitch">
+              <div class="bs-pitch-head">
+                <h2 class="bs-h2" id="bsPanelTitle">Your bills,<br>validated.</h2>
+                <p class="bs-pitch-text">Monthly bill validation reports and occupancy analysis for every site. View, audit and download them any time.</p>
+              </div>
+              <ul class="bs-ticks">
+                <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Rate, arithmetic and consumption checks</span></li>
+                <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Carbon reporting, ESOS and SECR ready</span></li>
+                <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Rank every site in a live league table</span></li>
+                <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Compare any two periods side by side</span></li>
+                <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Every invoice in one place</span></li>
+                <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>BillWise AI agent for any query, 24/7</span></li>
+              </ul>
+            </div>
+            <!-- an example report, for show: decorative, so hidden from screen readers; the list beside it says the same -->
+            <div class="bs-report" id="bsReport" aria-hidden="true">
+              <div class="bs-report-head">
+                <div class="bs-report-titles">
+                  <span class="bs-report-title">Validation report</span>
+                  <span class="bs-report-sub">Example site &middot; <span id="bsReportMonth">November 2026</span></span>
+                </div>
+                <div class="bs-report-sum"><span class="bs-chip" id="bsReportSum" data-state="query">1 query</span></div>
+              </div>
+              <ul class="bs-report-rows">
+                <li><span class="bs-row-name"><span class="bs-row-label">Unit rates</span><span class="bs-row-unit">p/kWh</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Standing charge</span><span class="bs-row-unit">p/day</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Capacity charge</span><span class="bs-row-unit">p/kVA/month</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Invoice arithmetic</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Consumption</span><span class="bs-row-unit">vs HH data</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="query"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5v7M12 17.5v0.01"></path></svg><span class="bs-chip-text">Query</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">VAT and CCL</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
+              </ul>
+            </div>
           </div>
-          <div class="form-group">
-            <label>Password</label>
-            <input type="password" id="loginPass" placeholder="••••••••" autocomplete="current-password" />
-          </div>
-          <!-- Cloudflare Turnstile widget — verifies human before the Supabase auth call -->
-          <div class="cf-turnstile"
-               data-sitekey="0x4AAAAAADVk1PbXl4rZN4aL"
-               data-theme="light"
-               data-callback="onTurnstileSuccess"
-               data-error-callback="onTurnstileError"
-               data-expired-callback="onTurnstileExpired"
-               style="margin: 6px 0 16px; display: flex; justify-content: center;"></div>
-          <div id="turnstileHint" style="display:none;font-size:12px;color:#b5340f;margin:-8px 0 14px;text-align:center;line-height:1.5;">The security check hasn't loaded. If nothing appears above, turn off ad or privacy blockers for this site and reload the page.</div>
-          <button class="btn-primary" id="loginBtn" type="submit" disabled>Sign in</button>
-          </form>
-          <p class="form-help" style="margin-top:16px;text-align:center;">
-            Forgot your password?
-            <a href="#" onclick="doReset(event)" style="color:var(--navy);text-decoration:underline;font-weight:600;">Contact us to reset it.</a>
-          </p>
-          <div id="resetPanel" style="display:none;margin-top:12px;padding:12px 14px;border:1.5px solid var(--border);border-left:4px solid var(--navy);border-radius:8px;background:#f7f8fc;font-size:12.5px;line-height:1.55;">
-            Email <a href="mailto:info@cesgb.com" style="color:var(--navy);font-weight:700;">info@cesgb.com</a> from your registered work email address and the CES team will send you a new temporary password within one business day.
-          </div>
-        </div>
-      </div>
+        </section>
+      </main>
+
+      <!-- the sign-in page's own footer row; the global fixed footer is hidden while this page shows -->
+      <footer class="bs-foot">
+        <p class="bs-foot-text">&copy; 2026 Commercial Energy Solutions Ltd &middot; Company Reg. 06257655</p>
+        <nav class="bs-foot-nav" aria-label="Legal">
+          <a class="bs-foot-link" href="/privacy-policy.html" target="_blank" rel="noopener">Privacy Policy</a>
+          <a class="bs-foot-link" href="https://cesgb.com" target="_blank" rel="noopener">cesgb.com</a>
+        </nav>
+      </footer>
     </div>
   </div>
   <!-- ═══════════════════════════════════
@@ -14486,20 +14625,129 @@
     </div>
   </div>
 
-<script>
-/* Marquee speed sync — constant 40px/s, matches the flex portal banner */
-(function(){
-  function sync(){
-    var t=document.querySelector('.lh-track');
-    if(!t||!t.scrollWidth) return;
-    var d=(t.scrollWidth/2)/40;
-    if(d>1) t.style.animationDuration=d.toFixed(1)+'s';
-  }
-  if(document.readyState==='complete'){ setTimeout(sync,300); }
-  else{ addEventListener('load',function(){ setTimeout(sync,300); }); }
-  setTimeout(sync,2500);
-})();
-</script>
   <script src="/portal-switch.js?v=2026-11-29.1" data-portal="billing"></script>
   <script src="/admin-logins.js?v=2026-11-22.1"></script>
+<script>
+/* Billing sign-in page (16 Dec 2026, patch_billing_signin.py): the supplier logos at a steady 40px/s, the example
+   report's chips changing every 2 seconds, show/hide password, the portal menus closing on an outside click or Esc,
+   and the example report's month. Signing in itself is doLogin(), unchanged. */
+(function () {
+  var page = document.getElementById('loginPage');
+  if (!page || !page.querySelector('.bs-page')) return;
+  var reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+
+  // Supplier logos: two identical copies, so sliding by half the track is exactly one loop. Every logo has its
+  // width and height written in, so the track is its full width before a single image arrives.
+  var track = page.querySelector('.bs-track');
+  function syncTrack() {
+    if (!track || !track.scrollWidth) return;
+    var d = (track.scrollWidth / 2) / 40;
+    if (d > 1) track.style.animationDuration = d.toFixed(1) + 's';
+  }
+  syncTrack();
+  window.addEventListener('load', syncTrack);
+
+  // The example report: a new set of results every 2 seconds, as in the design. It rests while the pointer is
+  // over it, while the tab is in the background, when the card is not shown (signed in, or a width that hides
+  // it), and for anyone who has asked their system for less motion.
+  var LOOK = {
+    pass: { text: 'Pass', icon: 'M5 12.5l4.5 4.5L19 7.5' },
+    query: { text: 'Query', icon: 'M12 6.5v7M12 17.5v0.01' },
+    fail: { text: 'Fail', icon: 'M7.5 7.5l9 9M16.5 7.5l-9 9' }
+  };
+  var report = document.getElementById('bsReport');
+  var sum = document.getElementById('bsReportSum');
+  var chips = report ? [].slice.call(report.querySelectorAll('.bs-report-rows .bs-chip')) : [];
+  var results = chips.map(function (c) { return c.getAttribute('data-state'); });
+  var over = false;
+  if (report) {
+    report.addEventListener('mouseenter', function () { over = true; });
+    report.addEventListener('mouseleave', function () { over = false; });
+  }
+  function pick() { var n = Math.random(); return n < 0.6 ? 'pass' : (n < 0.85 ? 'query' : 'fail'); }
+  function summary(r) {
+    var f = r.filter(function (x) { return x === 'fail'; }).length;
+    var q = r.filter(function (x) { return x === 'query'; }).length;
+    if (f) return { state: 'fail', text: f + (f === 1 ? ' fail' : ' fails') };
+    if (q) return { state: 'query', text: q + (q === 1 ? ' query' : ' queries') };
+    return { state: 'pass', text: 'All passed' };
+  }
+  function pop(el) { el.classList.toggle('bs-pop-b'); }   // a new animation name restarts the pop
+  function paint(el, st) {
+    el.setAttribute('data-state', st);
+    var p = el.querySelector('path'); if (p) p.setAttribute('d', LOOK[st].icon);
+    var t = el.querySelector('.bs-chip-text'); if (t) t.textContent = LOOK[st].text;
+    pop(el);
+  }
+  function roll() {
+    if (over || reduce.matches || document.hidden) return;
+    if (!page.classList.contains('active') || !report.offsetParent) return;
+    var next = results;
+    for (var i = 0; i < 12 && next.join() === results.join(); i++) next = results.map(pick);
+    var was = summary(results), now = summary(next);
+    next.forEach(function (st, k) { if (st !== results[k]) paint(chips[k], st); });
+    if (sum && now.text !== was.text) { sum.setAttribute('data-state', now.state); sum.textContent = now.text; pop(sum); }
+    results = next;
+  }
+  if (report && chips.length === 6) setInterval(roll, 2000);
+
+  // "Example site - <last month>", so the example never looks stale.
+  var month = document.getElementById('bsReportMonth');
+  if (month) {
+    try {
+      var d = new Date(), prev = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+      month.textContent = prev.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    } catch (e) { /* keep the month written in the page */ }
+  }
+
+  // Show / hide the password. The field goes back to hidden whenever a sign-in starts and whenever the
+  // sign-in page comes back (after a sign-out), so a shown password never waits for the next person.
+  var pw = document.getElementById('loginPass'), show = document.getElementById('bsShowPw');
+  function setShown(on) {
+    if (!pw || !show) return;
+    pw.type = on ? 'text' : 'password';
+    show.textContent = on ? 'Hide' : 'Show';
+    show.setAttribute('aria-label', on ? 'Hide password' : 'Show password');
+  }
+  if (pw && show) {
+    show.addEventListener('mousedown', function (e) { e.preventDefault(); });   // keep the caret in the field
+    show.addEventListener('click', function () { setShown(pw.type === 'password'); });
+    pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') setShown(false); });
+    var form = document.getElementById('loginFormMain');
+    if (form) form.addEventListener('submit', function () { setShown(false); });
+    if (window.MutationObserver) {
+      new MutationObserver(function () { if (page.classList.contains('active')) setShown(false); })
+        .observe(page, { attributes: true, attributeFilter: ['class'] });
+    }
+  }
+
+  // "Forgot password?" opens the reset note (doReset, unchanged); this keeps aria-expanded true to it.
+  var forgot = document.getElementById('bsForgot'), resetPanel = document.getElementById('resetPanel');
+  if (forgot && resetPanel) {
+    forgot.addEventListener('click', function () {
+      forgot.setAttribute('aria-expanded', resetPanel.style.display === 'block' ? 'true' : 'false');
+    });
+  }
+
+  // Portal menus: one open at a time; an outside click or Esc closes them.
+  var menus = [].slice.call(page.querySelectorAll('details.bs-menu'));
+  menus.forEach(function (m) {
+    m.addEventListener('toggle', function () {
+      if (m.open) menus.forEach(function (o) { if (o !== m) o.open = false; });
+    });
+  });
+  document.addEventListener('click', function (e) {
+    menus.forEach(function (m) { if (m.open && !m.contains(e.target)) m.open = false; });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    menus.forEach(function (m) {
+      if (!m.open) return;
+      var inside = m.contains(document.activeElement);
+      m.open = false;
+      if (inside) { var s = m.querySelector('summary'); if (s) s.focus(); }
+    });
+  });
+})();
+</script>
 </body></html>
