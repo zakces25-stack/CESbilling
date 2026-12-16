@@ -39,6 +39,9 @@
  *   opts.readOnly        7 Nov 2026: a broker's view. Every customer, site, meter and contract can
  *                        be read and its files opened, but nothing is priced, fixed, uploaded or
  *                        marked here (the database refuses those writes for a broker anyway).
+ *   opts.can             16 Dec 2026: { renewals, requests, nocontract }, each true unless the desk took that
+ *                        section off this login (Ben Lawson's desk). Nothing here then leads to it: its Today
+ *                        tiles and links go, and the company page's "no contract uploaded" count is plain text.
  *
  * 7 Nov 2026 (07b): the company page's account manager can be changed by the pricing team
  * (crm_set_account_manager), shown "set on the desk" with what UtilityClick says.
@@ -48,7 +51,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-12-15.1';
+  var VERSION = '2026-12-16.1';
   var PAGE = 50, BIG_PAGE = 100;
 
   var LIFE = {
@@ -387,6 +390,9 @@
     var who = opts.who || function () { return ''; };
     var docs = opts.docs || null;
     var RO = !!opts.readOnly;     // a broker: read everything, change nothing (7 Nov 2026)
+    // The desk's sections this login has (16 Dec 2026): a page that is not there is never linked to.
+    var CAN = { renewals: true, requests: true, nocontract: true };
+    if (opts.can) Object.keys(CAN).forEach(function (k) { if (opts.can[k] === false) CAN[k] = false; });
     // 8 Nov 2026 (08a): brokers price meters and keep their own quotes (CES: "Brokers should also
     // have the option to price meters"). Pricing is its own permission; fixing and filing stay RO.
     var CAN_PRICE = opts.canPrice != null ? !!opts.canPrice : !RO;
@@ -798,9 +804,12 @@
           body.innerHTML = '<div class="card fillcard"><div class="fc-head">' +
             '<button class="crm-back" id="crmPfBack">&larr; All portfolios</button>' +
             '<div class="fc-title pf-head"><h2>' + title + '</h2>' +
-            (pf ? '<div class="pf-strip" style="margin:0"><span><b>' + n0(pf.customers) + '</b>customers</span><span><b>' + n0(pf.live_contracts) + '</b>live contracts</span>' +
-              '<span><b>' + n0(pf.renewals_90) + '</b>renewals due in 90 days</span><span><b>' + n0(pf.out_of_contract) + '</b>meters with no contract</span>' +
-              (Number(pf.leads) ? '<span><b>' + n0(pf.leads) + '</b>leads</span>' : '') + '</div>' : '') + '</div>' +
+            // One of each reads "1 customer", not "1 customers" (16 Dec 2026: Zak Ilic's book is one school).
+            (pf ? '<div class="pf-strip" style="margin:0"><span><b>' + n0(pf.customers) + '</b>customer' + (Number(pf.customers) === 1 ? '' : 's') + '</span>' +
+              '<span><b>' + n0(pf.live_contracts) + '</b>live contract' + (Number(pf.live_contracts) === 1 ? '' : 's') + '</span>' +
+              '<span><b>' + n0(pf.renewals_90) + '</b>renewal' + (Number(pf.renewals_90) === 1 ? '' : 's') + ' due in 90 days</span>' +
+              '<span><b>' + n0(pf.out_of_contract) + '</b>meter' + (Number(pf.out_of_contract) === 1 ? '' : 's') + ' with no contract</span>' +
+              (Number(pf.leads) ? '<span><b>' + n0(pf.leads) + '</b>lead' + (Number(pf.leads) === 1 ? '' : 's') + '</span>' : '') + '</div>' : '') + '</div>' +
             '<div class="toolbar">' +
             '<input id="crmCq" class="tb-q" value="' + esc(f.q) + '" placeholder="' + (f.am ? 'Find in this portfolio' : 'Name, postcode, company number or MPAN') + '" aria-label="Search">' +
             sel('crmCs', 'Show', [['customers', 'Active customers'], ['loa_expired', 'LOA expired, live contracts'], ['inactive', 'Inactive customers'], ['leads', 'Leads'], ['all', 'Everyone']], f.status) +
@@ -972,7 +981,7 @@
           stat(c.next_ced ? uk(c.next_ced) : 'none', 'next contract end') +
           (commLive ? stat(gbp(commLive), 'a year commission on live contracts') : '') +
           (docs && dealList.length ? stat(n0(onFile) + ' of ' + n0(dealList.length), 'signed contracts on file') : '') +
-          (docs && missing ? (RO ? stat(n0(missing), 'with no contract uploaded', 'warn')
+          (docs && missing ? (RO || !CAN.nocontract ? stat(n0(missing), 'with no contract uploaded', 'warn')
             : stat(n0(missing), 'with no contract uploaded &rarr;', 'warn', ' id="coMissing" title="Open them on No contract uploaded"')) : '') +
           '</div>' +
           '<div class="co-tabs" id="coTabs" role="tablist">' + tabs.map(function (t) {
@@ -1705,8 +1714,8 @@
       if (!docs) { body.innerHTML = '<div class="note bad">The signed contracts module did not load (pricing-docs.js). Hold Shift and reload.</div>'; return Promise.resolve(); }
       return docs.renderLibrary(body, {
         openCustomer: function (id) { go('customer', id); },
-        // The live contracts with nothing on file are their own page now (6 Nov 2026).
-        openMissing: function () {
+        // The live contracts with nothing on file are their own page now (6 Nov 2026), when this login has it.
+        openMissing: !CAN.nocontract ? null : function () {
           if (opts.openNoContract) return opts.openNoContract('');
           S.nc = { kind: '', state: '', am: '', q: '', sort: 'customer', page: 0 };
           return go('nocontract');
@@ -2528,17 +2537,21 @@
         { id: 'nc', k: 'No contract uploaded', s: 'live contracts with no signed contract here', go: function () { if (opts.openNoContract) opts.openNoContract(''); else go('nocontract'); } },
         { id: 'loa', k: 'LOAs expired', s: 'customers with live contracts', go: function () { S.cust = Object.assign({}, S.cust, { status: 'loa_expired', q: '', am: '', page: 0 }); go('customers'); } },
         { id: 'pb', k: 'Pricebooks', s: 'out of date or missing', go: function () { if (opts.open) opts.open('books', 'books:live'); } },
-      ];
+      ].filter(function (t) {
+        // 16 Dec 2026: a section taken off this login takes its tile with it (and its count is not run)
+        return !((t.id === 'ren' && !CAN.renewals) || (t.id === 'req' && !CAN.requests) || (t.id === 'nc' && !CAN.nocontract));
+      });
+      var has = function (id) { return tiles.some(function (t) { return t.id === id; }); };
       body.innerHTML = '<div class="card fillcard td"><div class="fc-head">' +
         '<div class="td-tiles" id="tdTiles">' + tiles.map(function (t) {
           return '<button class="td-tile" data-t="' + t.id + '"><span class="k">' + t.k + '</span><span class="v" id="tdv-' + t.id + '">&hellip;</span><span class="s" id="tds-' + t.id + '">' + t.s + '</span></button>';
         }).join('') + '</div></div>' +
-        '<div class="td-cols"><div class="td-col"><h3>Renewals due soonest <button class="crm-link" id="tdAllRen">All renewals &rarr;</button></h3><div class="grid" id="tdRen"><div class="note" style="margin:10px">Loading&hellip;</div></div></div>' +
+        '<div class="td-cols"><div class="td-col"><h3>Renewals due soonest' + (CAN.renewals ? ' <button class="crm-link" id="tdAllRen">All renewals &rarr;</button>' : '') + '</h3><div class="grid" id="tdRen"><div class="note" style="margin:10px">Loading&hellip;</div></div></div>' +
         '<div class="td-col"><h3>Quotes waiting for an answer <button class="crm-link" id="tdAllQ">All saved quotes &rarr;</button></h3><div class="grid" id="tdQ"><div class="note" style="margin:10px">Loading&hellip;</div></div></div></div></div>';
       [].forEach.call(body.querySelectorAll('#tdTiles [data-t]'), function (b) {
         b.addEventListener('click', function () { var t = tiles.filter(function (x) { return x.id === b.getAttribute('data-t'); })[0]; if (t) t.go(); });
       });
-      body.querySelector('#tdAllRen').addEventListener('click', function () { go('renewals'); });
+      if (body.querySelector('#tdAllRen')) body.querySelector('#tdAllRen').addEventListener('click', function () { go('renewals'); });
       body.querySelector('#tdAllQ').addEventListener('click', function () { go('saved', { status: 'waiting' }); });
       var set = function (id, v, sub, cls) {
         var el = body.querySelector('#tdv-' + id); if (!el) return;
@@ -2549,11 +2562,11 @@
       var count = function (b) { return Promise.resolve(b).then(function (r) { if (r.error) throw new Error(r.error.message); return r.count || 0; }); };
       var base = { fuel: '', am: '', ces: '', q: '' };
       var jobs = [
-        Promise.all([count(rnQuery(base, true, '30')), count(rnQuery(base, true, '90'))]).then(function (n) {
+        !has('ren') ? null : Promise.all([count(rnQuery(base, true, '30')), count(rnQuery(base, true, '90'))]).then(function (n) {
           if (opts.onRenewalsCount) opts.onRenewalsCount(n[0]);
           set('ren', n0(n[0]), n0(n[1]) + ' within 90 days, nothing lined up', n[0] ? 'warn' : 'good');
         }).catch(miss('ren')),
-        q(sb.rpc('requests_summary'), 'requests').then(function (r) {
+        !has('req') ? null : q(sb.rpc('requests_summary'), 'requests').then(function (r) {
           var s = r.data || {}, n = Number(s['new']) || 0, h = s.oldest_new_hours;
           set('req', n0(n), n ? 'the oldest ' + (h >= 48 ? n0(Math.round(h / 24)) + ' days' : n0(h) + ' h') + ' old; ' + n0(s.mine_open || 0) + ' taken by you, not done'
             : n0(s.mine_open || 0) + ' taken by you, not done', n ? (h > 4 ? 'bad' : 'warn') : 'good');
@@ -2561,7 +2574,7 @@
         Promise.all([count(sb.from('pricing_quotes').select('id', { count: 'exact', head: true }).in('status', ['open', 'sent'])),
                      me ? count(sb.from('pricing_quotes').select('id', { count: 'exact', head: true }).in('status', ['open', 'sent']).ilike('desk_user', me)) : Promise.resolve(null)])
           .then(function (n) { set('qw', n0(n[0]), n[1] != null ? n0(n[1]) + ' of them yours' : null, n[0] ? 'warn' : ''); }).catch(miss('qw')),
-        q(sb.rpc('crm_no_contract', { p_limit: 1, p_offset: 0 }), 'no contract').then(function (r) {
+        !has('nc') ? null : q(sb.rpc('crm_no_contract', { p_limit: 1, p_offset: 0 }), 'no contract').then(function (r) {
           var t = (r.data && r.data.total) || {};
           set('nc', n0(t.deals || 0), n0(t.customers || 0) + ' customers, placed by CES', Number(t.deals) ? 'bad' : 'good');
         }).catch(miss('nc')),

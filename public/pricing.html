@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-15e" />
+  <meta name="build" content="pricing 2026-12-16a" />
   <title>CES Pricing Portal</title>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -1321,7 +1321,7 @@
 <script src="/pricing-7z.js?v=2026-11-18.1"></script>
 <script src="/pricing-crm-import.js?v=2026-11-09.1"></script>
 <script src="/pricing-docs.js?v=2026-11-09.1"></script>
-<script src="/pricing-crm.js?v=2026-12-15.1"></script>
+<script src="/pricing-crm.js?v=2026-12-16.1"></script>
 <script src="/pricing-loa.js?v=2026-11-09.1"></script>
 <script src="/pricing-team.js?v=2026-11-09.1"></script>
 <script src="/pricing-contracts.js?v=2026-09-13.1"></script>
@@ -1561,7 +1561,13 @@ const SIMPLE_SECS = new Set(['pricing', 'customers', 'books']);
 const SIMPLE_SUBS = new Set(['price', 'crm:saved', 'aq', 'quotes', 'contracts',
                              'books:live', 'crm:portfolios', 'crm:contracts', 'crm:services',
                              'crm:documents', 'crm:tenders', 'crm:loas', 'crm:customer']);
-const HOME = () => (isSimple() ? 'pricing' : isPricing() ? 'today' : 'mine');
+// 16 Dec 2026 (CES): sections taken off one login (profiles.pricing_hide; staff_whoami says hide). Ben Lawson's desk
+// keeps Today, Pricing, Customers, Pricebooks and Reference, with no Requests, Renewals to price, Upload contract or
+// No contract uploaded. A menu, not a permission: the database decides what any login reads, as before.
+const isHidden = (sec) => !!(ME && Array.isArray(ME.hide) && ME.hide.indexOf(sec) >= 0);
+/** The section a page belongs to (SECTIONS, below), so a section's pages go with it. */
+function sectionOfSub(sub) { for (const k in SECTIONS) if (SECTIONS[k].subs.some(x => x[0] === sub)) return k; return null; }
+const HOME = () => (isSimple() ? 'pricing' : isPricing() ? (isHidden('today') ? 'pricing' : 'today') : 'mine');
 
 /** Any error Microsoft or Supabase handed back on the address bar, read once and cleared. */
 const OAUTH_ERR = (() => {
@@ -1698,6 +1704,7 @@ const BROKER_SUBS = new Set(['team:mine', 'team:mybook', 'crm:loas', 'crm:portfo
                              'price', 'crm:saved']);
 function secAllowed(sec) {
   if (!ME) return false;
+  if (isHidden(sec)) return false;
   if (isSimple()) return SIMPLE_SECS.has(sec);
   // An admin has it too, to see anyone's page as they see it (07b).
   if (sec === 'mine') return !!(ME.broker || (ME.staff && ME.staff.uc_name) || ME.admin);
@@ -1705,6 +1712,9 @@ function secAllowed(sec) {
   return isPricing();
 }
 function subAllowed(sub) {
+  // A page of a section taken off this login (16 Dec 2026) is gone with it, whatever else would allow it.
+  const owner = sectionOfSub(sub);
+  if (owner && isHidden(owner)) return false;
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". Before every other rule, the simplified desk's included.
   if (sub === 'multisite') return isMultisiteUser();
   if (isSimple()) return SIMPLE_SUBS.has(sub); return isPricing() || BROKER_SUBS.has(sub);
@@ -1717,8 +1727,9 @@ function applyRoles() {
         'tab-crm': true, 'tab-upload': false, 'tab-nc': false, 'tab-books': true, 'tab-ref': false }
     : { 'tab-mine': secAllowed('mine'), 'tab-today': P, 'tab-req': P, 'tab-price': secAllowed('pricing'), 'tab-ren': P,
         'tab-crm': true, 'tab-upload': P, 'tab-nc': P, 'tab-books': P, 'tab-ref': P };
+  for (const k in SIDE_ID) if (isHidden(k)) show[SIDE_ID[k]] = false;
   for (const id in show) { const el = $(id); if (el) el.classList.toggle('hide', !show[id]); }
-  $('gearBtn').classList.toggle('hide', !P || SIMPLE);
+  $('gearBtn').classList.toggle('hide', !P || SIMPLE || isHidden('settings'));
   document.body.classList.toggle('desk-simple', SIMPLE);
   if (!P) $('sideStatus').classList.add('hide');
   const shared = !!(ME && ME.shared);
@@ -1755,10 +1766,13 @@ function startDesk() {
     openSection(HOME());
     return;
   }
-  loadNoContractBadge();
-  loadRenewalsBadge();
-  loadRequestsBadge();
-  if (!window.__REQ_TIMER) window.__REQ_TIMER = setInterval(() => { if (!document.hidden) loadRequestsBadge(); }, 3 * 60 * 1000);
+  // the side counts of the sections this login has (16 Dec 2026: none for a section taken off it)
+  if (!isHidden('nocontract')) loadNoContractBadge();
+  if (!isHidden('renewals')) loadRenewalsBadge();
+  if (!isHidden('requests')) {
+    loadRequestsBadge();
+    if (!window.__REQ_TIMER) window.__REQ_TIMER = setInterval(() => { if (!document.hidden) loadRequestsBadge(); }, 3 * 60 * 1000);
+  }
   const mismatch = parserMismatch();
   if (mismatch) {
     // Loud, and on the page they land on, because every quote is wrong until it is fixed.
@@ -2080,7 +2094,9 @@ function crmInit(view, explicit, arg) {
                                             docs: DOCS_API, loa: LOA_API, nav: false, onView: crmOnView, start: false,
                                             scroller: deskScroller, onCompany: crmOnCompany,
                                             openNoContract: (term) => openSection('nocontract', 'crm:nocontract', { search: term || '' }),
-                                            onDocsChanged: () => loadNoContractBadge(),
+                                            onDocsChanged: () => { if (!isHidden('nocontract')) loadNoContractBadge(); },
+                                            // 16 Dec 2026: nothing on these pages links to a section taken off this login
+                                            can: { renewals: !isHidden('renewals'), requests: !isHidden('requests'), nocontract: !isHidden('nocontract') },
                                             // 6 Nov 2026: logos, saved quotes, and the pages Today opens.
                                             logo: crmLogo,
                                             quotes: { reopen: reopenSavedQuote,
