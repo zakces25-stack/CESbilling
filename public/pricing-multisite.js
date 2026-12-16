@@ -28,20 +28,18 @@
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
  *        (normRegs / energyCost are passed in from pricing.html, not copied).
  *
- * Only Zak's login sees the page (isOwner). It reads nothing a pricing login cannot already read.
+ * Only the logins switched on for it see the page (isOwner). It reads nothing a pricing login cannot already read.
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-15.2';
-  // 15 Dec 2026 (CES): "only add this to my account 'zak'". zak@portal.cesgb.com.
-  var OWNER_IDS = ['37182b3c-aff6-480a-991d-f6f2b0a6d8be'];
-  var OWNER_EMAILS = ['zak@portal.cesgb.com'];
+  var VERSION = '2026-12-16.1';
   var NO_PRICE = 'No price';
 
+  // 15 Dec 2026 (CES): "only add this to my account 'zak'". 16 Dec 2026: "please add the NHH multisite and gas
+  // generator to Ben's account". Who has it is a switch on the login now: profiles.pricing_multisite, which
+  // staff_whoami() returns as multisite (Zak and Ben). The next person is a database change, not a deploy.
   function isOwner(me) {
-    if (!me) return false;
-    return OWNER_IDS.indexOf(String(me.user_id || '')) >= 0
-        || OWNER_EMAILS.indexOf(String(me.email || '').trim().toLowerCase()) >= 0;
+    return !!(me && me.multisite === true);
   }
 
   // ═════════════════════════════════════════════════════════════════════════════════════════
@@ -1189,7 +1187,7 @@
       + '<div class="sub keep">Tick the meters, check each one\'s start date and consumption, then build CES\'s own multisite sheet '
       + '(HH Multi site v3 for NHH electricity; Elec Multisite 3 rates when any meter on the list is evening / weekend; '
       + 'Gas Multisite v3 for gas) from the live pricebooks, separated by supplier and term. '
-      + 'Every meter is priced the way Price a meter prices it. One workbook per fuel. Only your login sees this page.</div></div>'
+      + 'Every meter is priced the way Price a meter prices it. One workbook per fuel. Only the logins switched on for it see this page.</div></div>'
       + '<div class="card"><div class="ms-h3">1. Find meters</div>'
       + '<div class="ms-bar"><input id="msQ" type="search" placeholder="MPAN / MPRN, customer, site or postcode" autocomplete="off">'
       + '<button id="msGo" class="act">Search</button></div>'
