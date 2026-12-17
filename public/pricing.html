@@ -13,8 +13,12 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-16e" />
+  <meta name="build" content="pricing 2026-12-17a" />
   <title>CES Pricing Portal</title>
+  <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
+       read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
+       under it. Chrome and Edge only; other browsers ignore it. Keep the marker straight after that script. -->
+  <link rel="expect" href="#siSkyDrawn" blocking="render" />
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -243,8 +247,9 @@
     .si-sky{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:-1;overflow:hidden;
       pointer-events:none;background:linear-gradient(180deg,#0a1750 0%,#15277a 17%,#283184 28%,#3d3482 37%,
       #5b4384 43%,#2b2556 47%,#141638 52%,#0a0d27 75%,#070a1f 100%)}
-    .si-sky > *{position:absolute;left:0;top:0;opacity:0;transition:opacity .9s ease}
-    .si-sky.sk-ready > *{opacity:1}
+    /* 17 Dec 2026: no fade-in. The script draws the whole sky in one pass before the first paint (it is no
+       longer deferred), so there is nothing to fade from: the 0.9 s fade only stretched the soft gradient. */
+    .si-sky > *{position:absolute;left:0;top:0}
     .si-sky .sk-clouds,.si-sky .sk-avs{width:100%;height:100%;overflow:hidden}
     .si-sky::after{content:"";position:absolute;inset:0;
       background:radial-gradient(ellipse 75% 70% at 50% 46%,rgba(3,7,26,0) 55%,rgba(3,7,26,.42) 100%)}
@@ -259,7 +264,6 @@
     @media (prefers-reduced-motion:reduce){
       .sk-cloud{animation:none!important;transform:translate3d(var(--still),0,0)}
       .sk-av{animation:none!important}
-      .si-sky > *{transition:none}
     }
     .si-brand{position:absolute;left:clamp(24px,4vw,64px);top:clamp(20px,5vh,56px);z-index:1;
       width:min(410px,28vw);padding:30px 32px 24px;border-radius:14px;color:var(--text);
@@ -549,8 +553,12 @@
     </footer>
   </div>
 </div>
-<!-- 16 Dec 2026: the skyline runs only while the sign-in is on screen, and frees its canvases when the desk opens. -->
-<script src="/pricing-skyline.js?v=2026-12-16.1" defer></script>
+<!-- 16 Dec 2026: the skyline runs only while the sign-in is on screen, and frees its canvases when the desk opens.
+     17 Dec 2026: not deferred. It draws the sky as soon as the sign-in exists, ahead of the desk's twenty scripts
+     below, so the first paint already shows the skyline. Deferred, it waited about 1.5 s behind them, then 0.3 s,
+     then faded in over 0.9 s, and the sign-in showed only the soft gradient under it ("blurry for circa 2 seconds"). -->
+<script src="/pricing-skyline.js?v=2026-12-17.1"></script>
+<span id="siSkyDrawn" hidden></span>
 
 <!--
   Who is at the keyboard?

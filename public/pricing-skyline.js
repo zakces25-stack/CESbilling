@@ -12,10 +12,15 @@
 
    pricing.html holds <div class="si-sky" id="siSky" aria-hidden="true"> as the first child of
    #signin, and the CSS (.si-sky, .sk-*). Test hook: window.__skyline.
+
+   17 Dec 2026: drawn at once. pricing.html runs this straight after the sign-in markup (no longer deferred behind
+   the desk's scripts) and holds its first paint until it has run; the sky is drawn right then, with no delay,
+   and shown the moment it is drawn (no fade-in), so the first paint already holds the whole skyline. The same
+   when the sign-in comes back without a reload. STAT.buildMs says what a build costs.
 */
 (function () {
   'use strict';
-  var VERSION = '2026-12-16.1';
+  var VERSION = '2026-12-17.1';
   var host = document.getElementById('siSky');
   var signin = document.getElementById('signin');
   var probe = document.createElement('canvas');
@@ -25,7 +30,7 @@
   var STAT = window.__skyline = { VERSION: VERSION, built: 0, released: 0, running: false, frames: 0,
     drawMs: 0, changed: 0, reduced: false, size: '' };
   var reduceQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-  var scene = null, raf = 0, lastT = 0, timer = 0;
+  var scene = null, raf = 0, lastT = 0;
 
   // -- the district, laid out on a 1440 x 900 sheet and stretched to the screen -----------------
   // x: left edge of the tower's front, w: its width, top: its roof, side: the width of the face
@@ -95,6 +100,7 @@
     };
   }
   function reduced() { return !!(reduceQ && reduceQ.matches); }
+  function now() { return window.performance && performance.now ? performance.now() : Date.now(); }
   function onScreen() {
     return !document.hidden && !signin.classList.contains('hide') && signin.getClientRects().length > 0;
   }
@@ -430,6 +436,7 @@
 
   // -- build the scene for this screen size -----------------------------------------------------
   function build() {
+    var t0 = now();
     release();
     var W = Math.max(320, Math.round(host.clientWidth)), H = Math.max(320, Math.round(host.clientHeight));
     var dpr = window.devicePixelRatio || 1;
@@ -485,7 +492,8 @@
     STAT.built++;
     STAT.size = W + 'x' + H;
     STAT.windows = sc.wins.length;
-    requestAnimationFrame(function () { host.classList.add('sk-ready'); });
+    host.classList.add('sk-ready');                 // shown as drawn: no fade-in (17 Dec)
+    STAT.buildMs = Math.round(now() - t0);
   }
 
   function release() {
@@ -718,8 +726,7 @@
   }
 
   function check() {
-    clearTimeout(timer);
-    if (onScreen()) timer = setTimeout(start, scene ? 0 : 300);   // a returning desk user rarely sees the sign-in for that long
+    if (onScreen()) start();   // 17 Dec: at once, before the next frame (a 300 ms timer left the bare gradient on screen)
     else stop(!document.hidden);                                  // the desk opened: give the memory back
   }
 
@@ -737,5 +744,7 @@
     var onReduce = function () { if (scene && onScreen()) { stop(false); start(); } };
     if (reduceQ.addEventListener) reduceQ.addEventListener('change', onReduce); else if (reduceQ.addListener) reduceQ.addListener(onReduce);
   }
-  check();
+  check();   // the sign-in is on screen as this runs, so this draws the sky before the first paint (17 Dec)
+  // the panels settle once the web fonts are in: aim the window flicker at what is really uncovered
+  window.addEventListener('load', function () { if (scene && onScreen()) choosePool(); });
 })();
