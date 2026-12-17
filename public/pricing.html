@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-17b" />
+  <meta name="build" content="pricing 2026-12-17c" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -183,6 +183,9 @@
       margin-bottom:18px;box-shadow:var(--shadow)}
     .card h2{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--text-2);margin-bottom:4px}
     .card .sub{font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5;max-width:76ch}
+    /* 17 Dec 2026: the Reset button in a card's top right corner (Price a meter). It comes before the h2 so the
+       "h2 + .sub" one-line help below the title keeps working. */
+    .card > .card-reset{float:right;margin:-3px 0 4px 12px}
 
     label{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:5px}
     input,select,textarea{width:100%;background:#fff;border:1px solid var(--line-2);border-radius:8px;
@@ -845,6 +848,9 @@
     <!-- ══════════════════════════════════════════════════════════════════ PRICE -->
     <section id="pane-price">
       <div class="card">
+        <!-- 17 Dec 2026 (Zak): Reset puts this page back as a fresh load leaves it (resetPricing) -->
+        <button type="button" class="act ghost sm card-reset" id="priceReset" onclick="resetPricing()"
+                title="Start again: clears the meter, the search, the consumption, the current contract and the results. Quotes already priced stay in Saved quotes.">Reset</button>
         <h2>Find a meter</h2>
         <div class="sub">
           Every broker's portfolio, not just yours. Search by MPAN, MPRN, customer or site.
@@ -1446,7 +1452,7 @@
      and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
-<script src="/pricing-multisite.js?v=2026-12-17.1"></script>
+<script src="/pricing-multisite.js?v=2026-12-17.2"></script>
 <script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -1791,7 +1797,6 @@ async function afterSignIn() {
     return;
   }
   ME = me;
-  $('qStart').value = new Date(Date.now() + 30*864e5).toISOString().slice(0,10);
   if (me.shared) {
     // The shared desk login: who is at the keyboard is a pick, remembered on this computer.
     $('acctLabel').textContent = '(pricing login)';
@@ -5287,12 +5292,133 @@ function chooseMeter(i) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
+// 17 Dec 2026, Zak: "can we add a reset button at the top of the pricing section, ive noticed earlier i was
+// pricing a meter, changed the mpan to price another and it kept the details from the previous meter and mixed
+// some things up."
+//
+// What a new meter inherited from the last one (each shown on the 17b build by tests/reset_test.js):
+//   - the kWh of every register but the first: an Economy 7 meter was priced on its own day kWh and the LAST
+//     meter's night kWh;
+//   - the quotes ticked for the customer PDF, wherever the new meter's results had the same lines, and so its
+//     saved quote;
+//   - the last run, so a renewal offer typed for the new meter was costed on the last meter's consumption;
+//   - on a meter typed in by hand, the last meter's start date;
+//   - whatever was still being looked up for the meter just left: its current contract, its account manager, its
+//     start date and lined-up supplier (so the wrong supplier quoted the renewal), UtilityClick's meter type, and
+//     its price run, which was drawn and SAVED as a quote for the new meter.
+// DRAW_GEN counts the draws (showMeter) and Resets: an answer for an older one is dropped. DRAWN_KEY is the meter
+// the card was last drawn for: a different one starts from a clean card (freshMeterState).
+// ═══════════════════════════════════════════════════════════════════════════════════════
+let DRAW_GEN = 0;
+let DRAWN_KEY = null;
+const DEFAULT_TERMS = [12, 24, 36];      // the terms ticked when the page opens (TERMS)
+
+/** What belongs to one meter only, cleared before a different meter is drawn. */
+function freshMeterState() {
+  QUOTE = null; QUOTE_TERM = null;
+  PICKED = new Set();
+  INCUMBENT_KEY = null;
+  KWH_SOURCE = null; KWH_AUTO = null;
+  START_AUTO = null; START_WHY = ''; START_SUPPLIER = null;
+  const set = (id, f) => { const el = $(id); if (el) f(el); };
+  set('kwhRow', (el) => { el.innerHTML = ''; });          // paintKwhBoxes keeps what a box held: no box, nothing kept
+  set('kwhNote', (el) => { el.textContent = ''; });
+  set('qStart', (el) => { el.value = ''; });              // a typed-in meter kept the last one's date
+  set('startNote', (el) => { el.className = 'hide'; el.innerHTML = ''; });
+  set('sscNote', (el) => { el.className = 'hide'; el.innerHTML = ''; });
+  set('saleNote', (el) => { el.className = 'note'; el.innerHTML = ''; });
+  set('meterFacts', (el) => { el.innerHTML = ''; });       // drawn again when the meter's facts are in
+  set('currentBox', (el) => { el.innerHTML = ''; });
+  set('priceMsg', (el) => { el.textContent = ''; });
+  set('priceBtn', (el) => { el.disabled = false; });
+  for (const id of ['termTabs', 'pickBar', 'quoteTables', 'quoteAssumptions']) set(id, (el) => { el.innerHTML = ''; });
+  set('quoteCard', (el) => el.classList.add('hide'));
+}
+
+/** A form field back to what the page's own markup says: its value attribute, its selected option. */
+function fieldToMarkup(el) {
+  if (el.type === 'file') { el.value = ''; return; }
+  if (el.type === 'checkbox' || el.type === 'radio') { el.checked = el.defaultChecked; return; }
+  if (el.tagName === 'SELECT') {
+    const o = [...el.options].find((x) => x.defaultSelected) || el.options[0];
+    el.value = o ? o.value : '';
+    return;
+  }
+  el.value = el.defaultValue;
+}
+
+/**
+ * The ticks and the comparison reach the saved quote half a second after the last change (savePicked,
+ * saveComparison). Reset writes anything still waiting, then lets the next run start a new saved quote, as a
+ * reload does. Queued on SAVE_CHAIN, so the run's own save, if still on its way, goes first.
+ */
+function flushQuoteSaves() {
+  if (PICK_TIMER) {
+    clearTimeout(PICK_TIMER); PICK_TIMER = null;
+    const picked = [...PICKED];
+    SAVE_CHAIN = SAVE_CHAIN.then(async () => {
+      if (SAVED.id) await q(sb.from('pricing_quotes').update({ picked }).eq('id', SAVED.id).select('id'), 'save the ticks');
+    }).catch((e) => console.warn('ticks:', e.message));
+  }
+  if (CMP_TIMER) {
+    clearTimeout(CMP_TIMER); CMP_TIMER = null;
+    if (QUOTE && METER) {
+      const key = meterKeyOf(METER);
+      const row = { inputs: quoteInputs(QUOTE, METER), cur_annual: r2(currentAnnual(QUOTE.kwh)),
+                    cur_supplier: (CURRENT && CURRENT.supplier) || METER.supplier || null };
+      SAVE_CHAIN = SAVE_CHAIN.then(async () => {
+        if (!SAVED.id || SAVED.key !== key || SAVED.pdf) return;
+        await q(sb.from('pricing_quotes').update(row).eq('id', SAVED.id).select('id'), 'save the comparison');
+      }).catch((e) => console.warn('comparison:', e.message));
+    }
+  }
+  SAVE_CHAIN = SAVE_CHAIN.then(() => { SAVED = { id: null, key: null, pdf: false }; });
+}
+
+/**
+ * 17 Dec 2026 (Zak): Reset, at the top of Price a meter. The page goes back to how a fresh load leaves it: no
+ * meter, no search, nothing typed (in "Price a meter that is not in the portfolio" too), the terms and the uplift
+ * at their defaults, no results. Every run already priced stays in Saved quotes, and a tick or a comparison typed
+ * a moment before is written to it first. Anything still being looked up for the old meter is dropped.
+ */
+function resetPricing() {
+  flushQuoteSaves();
+  DRAW_GEN++;
+  if (MSUGGEST) MSUGGEST.cancel();
+  METER = null; CURRENT = null; RENEWAL = null; PENDING_CRM = null; QCUST_FOR = null; DRAWN_KEY = null; XTE = null;
+  freshMeterState();
+  if (typeof QuoteExtras !== 'undefined' && QuoteExtras.restoreManual) QuoteExtras.restoreManual([]);   // its "+ Quote" lines
+  TERMS = DEFAULT_TERMS.slice();
+  paintTermLabel();
+  const menu = $('qTermsMenu');
+  if (menu) { menu.classList.add('hide'); menu.innerHTML = ''; }
+  window.__FOUND = []; window.__CRMFOUND = [];
+  $('mResults').innerHTML = '';
+  manualTeClear();
+  ZONE_LOOKUP++;                         // a postcode lookup still on its way fills nothing
+  $('qManager').innerHTML = '';
+  document.querySelectorAll('#mSearch, #manualWrap input, #manualWrap select, #priceCard input, #priceCard select')
+    .forEach(fieldToMarkup);
+  $('xDno').dataset.typed = '';
+  manualFuelChanged();
+  if (typeof QuoteExtras !== 'undefined' && QuoteExtras.syncManualSupplier) QuoteExtras.syncManualSupplier();
+  $('xZoneNote').textContent = 'Type the full postcode and the LDZ and exit zone fill themselves.';
+  $('manualWrap').open = false;
+  $('priceCard').classList.add('hide');
+  SAVE_STATE = { state: 'idle', msg: '' };
+  const sc = deskScroller();
+  if (sc && sc.scrollTop) sc.scrollTop = 0;
+  if (window.scrollY > 0) window.scrollTo(0, 0);
+  $('mSearch').focus();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
 // Terms, and supplier logos
 // ═══════════════════════════════════════════════════════════════════════════════════════
 
 /** Terms any supplier actually publishes. 18 and 30 are Ecotricity's and are real. */
 const ALL_TERMS = [12, 18, 24, 30, 36, 48, 60];
-let TERMS = [12, 24, 36];
+let TERMS = DEFAULT_TERMS.slice();
 
 function toggleTermMenu() {
   const m = $('qTermsMenu');
@@ -5683,13 +5809,18 @@ async function fillMeterGaps() {
   // facts now, so an early return here is a blank card: the typed-meter path returned
   // before rendering and the page simply stopped.
   if (!METER || METER.manual) { await showMeter(); return; }
+  // 17 Dec 2026: another meter picked (or Reset) while this one is read draws itself, and nothing read for this one
+  // may land on it: UtilityClick's meter type for the meter just left was being put on the next one.
+  const m = METER;
   // A portfolio meter picked from the search: UC's meter type, as priceFromCrm does (08a).
   if (METER.utility === 'electricity' && !METER.crm && METER.rate_structure_src !== 'pricing_desk' && METER.mpan) {
     try {
       const uc = await q(sb.from('crm_meters_v').select('registers,profile_class,pc_source').eq('mpan', METER.mpan).limit(3), 'meter type');
+      if (METER !== m) return;
       // The same MPAN under two customers (it happens) only counts when both say the same.
       if (uc.length && uc.every(r => r.registers === uc[0].registers && r.pc_source === uc[0].pc_source)) applyUcRegisters(uc[0]);
     } catch (_) { /* the portfolio's own type stands, and the box can change it */ }
+    if (METER !== m) return;
   }
   const digits = String(METER.mpan || '').replace(/\D/g, '');
   if (METER.utility !== 'gas' && !METER.dno_id && digits.length >= 2) {
@@ -5704,6 +5835,7 @@ async function fillMeterGaps() {
     // 1 Dec 2026: British Gas's and UGP's postcode tables (pricing_gas_zone_lookup). An exit zone outside the LDZ the
     // meter already holds is not used: a value the portfolio holds is a fact.
     const z = await QuoteExtras.gasZone(raw.slice(0, -3) + ' ' + raw.slice(-3));
+    if (METER !== m) return;
     if (z && (!METER.ldz || METER.ldz === z.ldz)) {
       METER.ldz = METER.ldz || z.ldz;
       METER.exit_zone = METER.exit_zone || z.exit_zone;
@@ -5711,6 +5843,7 @@ async function fillMeterGaps() {
       METER.zone_src_text = z.src || '';
     }
   } catch (_) { /* a quote without the zone is still a quote; the matcher says so */ }
+  if (METER !== m) return;
   await showMeter();
 }
 
@@ -5740,12 +5873,15 @@ async function loadCurrentContract() {
   // 15 Dec 2026: a renewal offer belongs to the meter it was typed for; drawing the same meter again keeps it.
   if (RENEWAL && RENEWAL.meterKey !== meterKeyOf(METER)) RENEWAL = null;
   if (!METER || METER.manual || !METER.mpan) { paintCurrent(); return; }
+  // 17 Dec 2026: the contract of a meter no longer on screen is dropped. It used to land on the next meter picked.
+  const m = METER, gen = DRAW_GEN, gone = () => METER !== m || gen !== DRAW_GEN;
   try {
     const cs = await q(sb.from('meter_contracts')
       .select('supplier,product,contract_start,contract_end,uc_deal_status,unit_rate,'
             + 'day_rate,night_rate,eveweekend_rate,standing_charge')
       .eq('mpan', METER.mpan).order('contract_end', { ascending: false }).limit(5),
       'current contract');
+    if (gone()) return;
     // The one running now: the latest that has actually started. A locked-in contract for
     // 2028 sets the START DATE but it is not what they are paying today.
     const today = new Date().toISOString().slice(0, 10);
@@ -5758,6 +5894,7 @@ async function loadCurrentContract() {
                   ends: live.contract_end, source: 'portfolio', edited: false };
     }
   } catch (_) { /* no contract is a normal state, not an error */ }
+  if (gone()) return;
   paintCurrent();
 }
 
@@ -7298,6 +7435,9 @@ async function sweepNow(btn) {
 
 async function defaultStartDate() {
   const note = $('startNote');
+  // 17 Dec 2026: the answer for a meter no longer on screen is dropped. The meter just left was setting the start date
+  // and its lined-up supplier, and so who quotes the renewal, on the next one.
+  const m = METER, gen = DRAW_GEN, gone = () => METER !== m || gen !== DRAW_GEN;
   const iso = (d) => d.toISOString().slice(0, 10);
   const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return iso(d); };
   START_AUTO = null; START_WHY = ''; START_SUPPLIER = null;
@@ -7314,6 +7454,7 @@ async function defaultStartDate() {
         .select('supplied_until, cur_supplier, cur_end, next_supplier, next_start, next_end, last_supplier, last_end, contract_state')
         .eq('mpan', mp).order('supplied_until', { ascending: false, nullsFirst: false }).limit(5),
         'contracts for this meter');
+      if (gone()) return;
       const best = rows.find(r => r.supplied_until) || null;
       if (best) {
         const d = new Date(best.supplied_until + 'T00:00:00Z');
@@ -7344,6 +7485,7 @@ async function defaultStartDate() {
         return;
       }
     } catch (e) { console.warn('UC contract lookup:', e.message); /* fall back to the portfolio */ }
+    if (gone()) return;
   }
   if (METER.manual || !METER.mpan) {           // typed in by hand: nothing to look up
     if (!$('qStart').value) $('qStart').value = tomorrow();
@@ -7354,6 +7496,7 @@ async function defaultStartDate() {
       .select('supplier, product, contract_start, contract_end, uc_deal_status')
       .eq('mpan', METER.mpan).order('contract_end', { ascending: false }).limit(20),
       'contracts for this meter');
+    if (gone()) return;
     const ends = cs.filter(c => c.contract_end);
     if (!ends.length) {
       $('qStart').value = tomorrow();
@@ -7384,6 +7527,7 @@ async function defaultStartDate() {
       paintStartNote();
     }
   } catch (e) {
+    if (gone()) return;
     if (!$('qStart').value) $('qStart').value = tomorrow();
     if (note) { note.className = 'note warn';
       note.textContent = 'Could not read this meter\'s contracts: ' + e.message; }
@@ -7397,7 +7541,8 @@ async function defaultStartDate() {
  */
 let MANAGERS = null;
 let QCUST_FOR = null;      // which meter the customer box was last prefilled for
-async function paintManagers(customerId) {
+// 17 Dec 2026: isStale (from showMeter) says the meter changed while this was being asked: nothing is drawn.
+async function paintManagers(customerId, isStale) {
   const sel = $('qManager');
   if (!sel) return;
   try {
@@ -7412,6 +7557,7 @@ async function paintManagers(customerId) {
       if (cust && cust.manager_name) pick = cust;
     } catch (e) { console.warn('customer manager:', e.message); }
   }
+  if (isStale && isStale()) return null;
   const opts = (MANAGERS || []).slice();
   if (pick && !opts.some(m => m.manager_name === pick.manager_name)) opts.unshift(pick);
   sel.innerHTML = `<option value="">— none shown —</option>` + opts.map(m =>
@@ -7492,9 +7638,18 @@ function pickedManager() {
  * meters.supplier is free text: "EDF Energy", "E.ON Next", "Smartest Energy Business".
  */
 async function showMeter() {
+  // 17 Dec 2026 (Zak: "changed the mpan to price another and it kept the details from the previous meter"): every
+  // draw is counted, and a draw that another meter (or Reset) has overtaken stops at its next wait instead of writing
+  // the old meter's facts over the new one's. A different meter starts from a clean card (freshMeterState).
+  const m = METER;
+  if (!m) return;
+  const gen = ++DRAW_GEN, stale = () => gen !== DRAW_GEN || METER !== m;
+  if (meterKeyOf(m) !== DRAWN_KEY) freshMeterState();
+  DRAWN_KEY = meterKeyOf(m);
   loadCurrentContract();
   // The customer's real name for the facts below (7 Nov 2026), never the id slug.
   if (METER && !METER.manual && METER.customer_id) await loadCustNames([METER.customer_id]);
+  if (stale()) return;
   $('priceCard').classList.remove('hide');
   $('quoteCard').classList.add('hide');
   // A different meter is a different quote: the next run is saved as a new one. (Price again
@@ -7510,7 +7665,8 @@ async function showMeter() {
   // "uko-glass-limited" reached a contract when this box was filled from it. Prefilled once
   // per meter, so a name the desk has corrected survives the redraws that follow a top-line
   // edit or a saved rate.
-  const cust = await paintManagers(METER.manual ? null : METER.customer_id);
+  const cust = await paintManagers(METER.manual ? null : METER.customer_id, stale);
+  if (stale()) return;
   const meterKey = METER.manual ? 'manual:' + (METER.mpan || '') : String(METER.id || METER.mpan || '');
   if (QCUST_FOR !== meterKey) {
     // A meter picked from the UC data brings its customer's name even on the hand-typed path.
@@ -7533,6 +7689,7 @@ async function showMeter() {
   // the boxes take that, labelled as exactly that; otherwise as before (paintKwhFromMeter).
   paintKwhFromMeter(METER);
   await defaultStartDate();
+  if (stale()) return;
 
   // The incumbent is whoever holds the supply when the new contract STARTS. With a contract
   // already lined up in the UC data (defaultStartDate sets START_SUPPLIER), that is the
@@ -7542,6 +7699,7 @@ async function showMeter() {
   const incName = lined ? START_SUPPLIER : METER.supplier;
   INCUMBENT_KEY = supplierKeyOf(incName);
   if (SSC_READY) await SSC_READY;
+  if (stale()) return;
   paintSscNote();
   const sup = SUPPLIERS.filter(x => x.parser_ready).length;
   const withWho = lined
@@ -7794,6 +7952,9 @@ function reviewInit() {
 async function priceMeter() {
   const btn = $('priceBtn'), msg = $('priceMsg');
   if (!METER) return;
+  // 17 Dec 2026: a run belongs to the meter as it was drawn when Price was pressed. If another meter is picked (or
+  // Reset pressed) before the prices come back they are dropped: they used to be drawn, and saved, under the new one.
+  const runFor = METER, runGen = DRAW_GEN, moved = () => METER !== runFor || DRAW_GEN !== runGen;
   btn.disabled = true; msg.textContent = 'Matching…';
   const pausedP = loadPaused();     // which books are paused, for the note under the quote (08a)
   try {
@@ -7850,6 +8011,10 @@ async function priceMeter() {
     const MATCH = (await q(sb.rpc('pricing_match_rates', { p: P }), 'match rates')) || {};
     const raw = MATCH.rows || [];
     await pausedP;
+    if (moved()) {
+      if (METER === runFor) msg.textContent = 'The meter changed while it was being priced: price it again.';
+      return;
+    }
 
     // The 1,000 row ceiling is gone with the PostgREST query. Kept as a name because the saved quote has the column.
     const CAPPED = false;
@@ -7994,6 +8159,7 @@ async function priceMeter() {
     // Not awaited: a failed save is said on the bar and never costs the broker the prices.
     saveQuote();
   } catch (e) {
+    if (moved()) return;            // 17 Dec 2026: not the meter on screen any more
     msg.textContent = '';
     $('quoteCard').classList.remove('hide');
     $('termTabs').innerHTML = ''; $('quoteTables').innerHTML = '';
@@ -9134,6 +9300,7 @@ let PICK_TIMER = null;
 function savePicked() {
   clearTimeout(PICK_TIMER);
   PICK_TIMER = setTimeout(() => {
+    PICK_TIMER = null;
     const picked = [...PICKED];
     SAVE_CHAIN = SAVE_CHAIN.then(async () => {
       if (!SAVED.id) return;
@@ -9162,6 +9329,7 @@ function saveComparison() {
   const Q = QUOTE, key = meterKeyOf(METER);
   clearTimeout(CMP_TIMER);
   CMP_TIMER = setTimeout(() => {
+    CMP_TIMER = null;
     SAVE_CHAIN = SAVE_CHAIN.then(async () => {
       if (!SAVED.id || SAVED.key !== key || SAVED.pdf || QUOTE !== Q || !METER) return;
       await q(sb.from('pricing_quotes').update({ inputs: quoteInputs(Q, METER), cur_annual: r2(currentAnnual(Q.kwh)),
@@ -9200,8 +9368,10 @@ async function reopenSavedQuote(row) {
   }
   METER = meter || Object.assign({}, m, { manual: true, customer_id: m.customer_id || 'typed in by hand' });
   if (m.crm) METER.crm = m.crm;
+  const opened = METER;
   $('mSearch').value = m.mpan || '';
   await fillMeterGaps();
+  if (METER !== opened) return;      // 17 Dec 2026: another meter picked, or Reset, while it was being read
   if (m.rate_structure && METER.utility === 'electricity' && m.rate_structure !== METER.rate_structure) {
     METER.rate_structure = m.rate_structure; METER.rate_structure_src = 'this quote only';
     paintMeterFacts();

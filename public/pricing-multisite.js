@@ -40,7 +40,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-17.1';
+  var VERSION = '2026-12-17.2';
   var NO_PRICE = 'No price';
 
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". 16 Dec 2026: "please add the NHH multisite and gas
@@ -1303,6 +1303,7 @@
   // The page
   // ═════════════════════════════════════════════════════════════════════════════════════════
   var CSS = [
+    '.ms-root .ms-reset{float:right;margin:-3px 0 4px 12px}',
     '.ms-root .ms-h3{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-2);margin:0 0 10px}',
     '.ms-root .ms-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
     '.ms-root .ms-bar input[type=text],.ms-root .ms-bar input[type=search]{flex:1;min-width:240px}',
@@ -1354,8 +1355,13 @@
     if (!document.getElementById('ms-style')) {
       var st = document.createElement('style'); st.id = 'ms-style'; st.textContent = CSS; document.head.appendChild(st);
     }
-    var S = { basket: [], found: [], foundCust: [], terms: [12, 24, 36], uplift: '0.00', threshold: 60, e7Day: 75,
-              customer: '', customerAuto: true, off: {}, live: null, run: null, busy: false, seq: 0, nid: 0 };
+    // 17 Dec 2026: what one multisite holds, as the page opens; Reset puts S back to this (blank). live (which books
+    // are live), seq, nid and gen run on across Resets: gen counts them, so an answer for the old list is dropped.
+    var blank = function () {
+      return { basket: [], found: [], foundCust: [], terms: [12, 24, 36], uplift: '0.00', threshold: 60, e7Day: 75,
+               customer: '', customerAuto: true, off: {}, run: null, busy: false };
+    };
+    var S = Object.assign(blank(), { live: null, seq: 0, nid: 0, gen: 0 });
     var $ = function (id) { return host.querySelector('#' + id); };
     var ALL_TERMS = [12, 18, 24, 30, 36, 48, 60];
     var londonToday = function () {
@@ -1374,7 +1380,10 @@
 
     host.classList.add('ms-root');
     host.innerHTML = ''
-      + '<div class="card"><h2>NHH &amp; Gas Multisite generator</h2>'
+      // 17 Dec 2026 (Zak): Reset, to start the next multisite from a clean page (reset, below)
+      + '<div class="card"><button type="button" id="msReset" class="act ghost sm ms-reset" title="Start again: clears the meters, '
+      + 'the search, the customer name, the settings and the results, as when the page opens.">Reset</button>'
+      + '<h2>NHH &amp; Gas Multisite generator</h2>'
       + '<div class="sub keep">Tick the meters, check each one\'s start date and consumption, then build CES\'s own multisite sheet '
       + '(HH Multi site v3 for NHH electricity; Elec Multisite 3 rates when any meter on the list is evening / weekend; '
       + 'Gas Multisite v3 for gas) from the live pricebooks, separated by supplier and term. '
@@ -1407,9 +1416,12 @@
     var markStale = function () {
       if (S.run && !S.run.stale) { S.run.stale = true; paintResults(); }
     };
-    $('msTerms').innerHTML = ALL_TERMS.map(function (t) {
-      return '<label class="ms-chk"><input type="checkbox" data-term="' + t + '"' + (S.terms.indexOf(t) >= 0 ? ' checked' : '') + '> ' + t + ' months</label>';
-    }).join('');
+    var paintTerms = function () {
+      $('msTerms').innerHTML = ALL_TERMS.map(function (t) {
+        return '<label class="ms-chk"><input type="checkbox" data-term="' + t + '"' + (S.terms.indexOf(t) >= 0 ? ' checked' : '') + '> ' + t + ' months</label>';
+      }).join('');
+    };
+    paintTerms();
     $('msTerms').addEventListener('change', function (ev) {
       var t = Number(ev.target.dataset.term); if (!t) return;
       S.terms = ev.target.checked ? S.terms.concat([t]).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; })
@@ -1538,14 +1550,17 @@
         addMeters(picks);
       }
       if (b.dataset.cust) {
+        var gen = S.gen;       // 17 Dec 2026: a Reset before the answer adds nothing
         b.disabled = true;
         D.presetMeterRows({ customer_id: b.dataset.cust }).then(function (rows) {
+          if (gen !== S.gen) return;
           addMeters((rows || []).filter(function (m) { return m.utility === 'electricity' || m.utility === 'gas'; }).map(function (m) { return { src: 'portfolio', row: m }; }));
-        }).catch(function (e) { $('msFound').insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.message) + '</div>'); })
+        }).catch(function (e) { if (gen === S.gen) $('msFound').insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.message) + '</div>'); })
           .then(function () { b.disabled = false; });
       }
     });
     $('msPasteGo').addEventListener('click', function () {
+      var gen = S.gen;       // 17 Dec 2026: a Reset before the lookup answers adds nothing
       var ids = [];
       String($('msPaste').value || '').split(/[^0-9]+/).forEach(function (t) {
         if (t.length === 21) t = t.slice(-13);
@@ -1564,6 +1579,7 @@
       Promise.all(reads).then(function () {
         return D.loadCustNames(port.map(function (m) { return m.customer_id; }));
       }).then(function () {
+        if (gen !== S.gen) return;
         var have = {}, picks = [];
         port.forEach(function (m) { have[m.mpan] = 1; picks.push({ src: 'portfolio', row: m }); });
         var ucSeen = {};
@@ -1571,12 +1587,12 @@
         var missing = ids.filter(function (id) { return !have[id] && !ucSeen[id]; });
         msg.textContent = (picks.length ? picks.length + ' found.' : '') + (missing.length ? ' Not found anywhere: ' + missing.join(', ') + '.' : '');
         if (picks.length) addMeters(picks);
-      }).catch(function (e) { msg.textContent = e.message; });
+      }).catch(function (e) { if (gen === S.gen) msg.textContent = e.message; });
     });
 
     // ── the basket: one row per meter, its facts read once and editable ──────────────────────
     var addMeters = function (picks) {
-      var fresh = [];
+      var gen = S.gen, fresh = [];
       picks.forEach(function (f) {
         var x = foundFacts(f);
         if (inBasket(x.fuel, x.mpan) || fresh.some(function (e) { return e.fuel === x.fuel && e.mpan === x.mpan; })) return;
@@ -1587,6 +1603,7 @@
       paintBasket();
       paintFound();
       enrich(fresh).then(function () {
+        if (gen !== S.gen) return;       // 17 Dec 2026: Reset while these were being read: they are not on the list
         if (S.customerAuto) {
           var first = S.basket[0];
           S.customer = first ? first.customerName : '';
@@ -1861,7 +1878,7 @@
 
     // ── pricing ─────────────────────────────────────────────────────────────────────────────
     $('msPrice').addEventListener('click', function () {
-      var list = quotable(), prog = $('msProg');
+      var list = quotable(), prog = $('msProg'), gen = S.gen;
       var uplift = Number(String(S.uplift || 0).trim().replace(',', '.'));
       if (!isFinite(uplift) || uplift < 0 || uplift > 10) { prog.textContent = 'The uplift is in pence per kWh, between 0 and 10.'; return; }
       if (!S.terms.length) { prog.textContent = 'Tick at least one term.'; return; }
@@ -1876,6 +1893,7 @@
       prog.textContent = 'Priced 0 of ' + list.length + '…';
       var queue = list.slice();
       var worker = function () {
+        if (gen !== S.gen) return Promise.resolve();      // 17 Dec 2026: Reset: the rest is not asked, nothing is drawn
         var e = queue.shift();
         if (!e) return Promise.resolve();
         var a = e.attrs || {}, k = kwhOf(e);
@@ -1891,11 +1909,13 @@
         }).catch(function (err) {
           results[e.id] = { best: {}, k: kwhOf(e), err: err.message || String(err), missing: [], dropped: [] };
         }).then(function () {
+          if (gen !== S.gen) return;
           done += 1; prog.textContent = 'Priced ' + done + ' of ' + list.length + '…';
           return worker();
         });
       };
       Promise.all([worker(), worker(), worker(), worker()]).then(function () {
+        if (gen !== S.gen) return;
         S.run = { at: new Date(), results: results, ids: list.map(function (e) { return e.id; }), terms: terms, uplift: uplift, stale: false };
         S.busy = false; paintPriceBtn();
         var errs = list.filter(function (e) { return results[e.id].err; }).length;
@@ -2008,7 +2028,8 @@
       return logoCache[f];
     };
     var buildSpec = function (fuel) {
-      var p = plan(fuel);
+      // 17 Dec 2026: the run and the name read now, so a Reset while the logos load cannot empty the sheet
+      var p = plan(fuel), run = S.run, customer = ($('msCust').value || '').trim();
       if (!p) return Promise.reject(new Error('Nothing priced for this fuel.'));
       var L = LAYOUTS[p.layout];
       var meters = p.list.map(function (x) {
@@ -2043,7 +2064,7 @@
         });
         if (!terms.length) throw new Error('No supplier prices more than ' + S.threshold + '% of the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' meters at any term.');
         var totalKwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
-        return { spec: { fuel: fuel, layout: p.layout, customer: ($('msCust').value || '').trim(), uplift: S.run.uplift, totalKwh: totalKwh, meters: meters, terms: terms }, L: L };
+        return { spec: { fuel: fuel, layout: p.layout, customer: customer, uplift: run.uplift, totalKwh: totalKwh, meters: meters, terms: terms }, L: L };
       });
     };
     var download = function (fuel) {
@@ -2064,9 +2085,32 @@
       });
     };
 
+    // ── Reset (17 Dec 2026, Zak: "so we can just reset at the top if we want to price something else") ──────────
+    // Back to how the page opens: no meters, no search, no customer name; the terms, uplift, threshold, Economy 7
+    // share and supplier ticks at their defaults; no results. Whatever is still on its way for the old list (a
+    // search, a pasted list, a customer's meters, meters being read, a price run) is dropped when it answers.
+    var reset = function () {
+      S.gen += 1; S.seq += 1;
+      Object.assign(S, blank());
+      ['msQ', 'msPaste', 'msAllStart', 'msCust', 'msUplift', 'msThr', 'msE7'].forEach(function (id) {
+        var el = $(id);
+        if (!el) return;
+        el.value = el.defaultValue;
+        el.classList.remove('bad-num');
+      });
+      $('msPasteWrap').open = false;
+      $('msPasteMsg').textContent = '';
+      $('msFound').innerHTML = '';
+      $('msProg').textContent = '';
+      paintTerms(); paintSups(); paintBasket(); paintResults();
+      loadLive();
+      $('msQ').focus();
+    };
+    $('msReset').addEventListener('click', reset);
+
     paintBasket();
     loadLive();
-    return { state: S, addMeters: addMeters, search: search, buildSpec: buildSpec, download: download, plan: plan,
+    return { state: S, addMeters: addMeters, search: search, buildSpec: buildSpec, download: download, plan: plan, reset: reset,
              repaint: function () { paintBasket(); paintResults(); } };
   }
 
