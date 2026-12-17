@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#2f3d7e">
-  <meta name="build" content="index 2026-12-16d" /><!-- bump on every push -->
+  <meta name="build" content="index 2026-12-17a" /><!-- bump on every push -->
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -244,7 +244,8 @@
       font-size: 15px; line-height: 1.45; color: #E7E9F3; }
     #loginPage .bs-ticks svg { flex: none; margin-top: 4px; }
 
-    /* the example report: its chips change every 2 seconds (the script); it stops while the pointer is over it */
+    /* the example report: it opens with the design's run-through (every chip "Checking", then each result pops in),
+       then its chips change every 2 seconds (the script); it stops while the pointer is over it */
     #loginPage .bs-report { width: 100%; background: #FFFFFF; color: #1A2152; border-radius: 14px; overflow: hidden; font-variant-numeric: tabular-nums;
       box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 30px 60px -24px rgba(8, 12, 40, 0.6); }
     #loginPage .bs-report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; }
@@ -265,6 +266,7 @@
     #loginPage .bs-chip[data-state="pass"] { background: #E7F2DC; color: #2D6A2F; }
     #loginPage .bs-chip[data-state="query"] { background: #FBEAD2; color: #8A4B00; }
     #loginPage .bs-chip[data-state="fail"] { background: #FBE3E0; color: #A3231B; }
+    #loginPage .bs-chip[data-state="checking"] { background: #EEF0F4; color: #5D6276; animation: none; }   /* 5.3:1; no pop until its result comes in */
     #loginPage .bs-chip svg { flex: none; }
     @keyframes bsPopA { from { transform: scale(0.86); opacity: 0.35; } to { transform: none; opacity: 1; } }
     @keyframes bsPopB { from { transform: scale(0.86); opacity: 0.35; } to { transform: none; opacity: 1; } }
@@ -1475,24 +1477,137 @@
                 <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9BCF53" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>BillWise AI agent for any query, 24/7</span></li>
               </ul>
             </div>
-            <!-- an example report, for show: decorative, so hidden from screen readers; the list beside it says the same -->
+            <!-- an example report, for show: decorative, so hidden from screen readers; the list beside it says the same.
+                 Every chip starts as "Checking": the script straight after the card runs the checks through. -->
             <div class="bs-report" id="bsReport" aria-hidden="true">
               <div class="bs-report-head">
                 <div class="bs-report-titles">
                   <span class="bs-report-title">Validation report</span>
                   <span class="bs-report-sub">Example site &middot; <span id="bsReportMonth">November 2026</span></span>
                 </div>
-                <div class="bs-report-sum"><span class="bs-chip" id="bsReportSum" data-state="query">1 query</span></div>
+                <div class="bs-report-sum"><span class="bs-chip" id="bsReportSum" data-state="checking">Checking</span></div>
               </div>
               <ul class="bs-report-rows">
-                <li><span class="bs-row-name"><span class="bs-row-label">Unit rates</span><span class="bs-row-unit">p/kWh</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
-                <li><span class="bs-row-name"><span class="bs-row-label">Standing charge</span><span class="bs-row-unit">p/day</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
-                <li><span class="bs-row-name"><span class="bs-row-label">Capacity charge</span><span class="bs-row-unit">p/kVA/month</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
-                <li><span class="bs-row-name"><span class="bs-row-label">Invoice arithmetic</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
-                <li><span class="bs-row-name"><span class="bs-row-label">Consumption</span><span class="bs-row-unit">vs HH data</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="query"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5v7M12 17.5v0.01"></path></svg><span class="bs-chip-text">Query</span></span></span></li>
-                <li><span class="bs-row-name"><span class="bs-row-label">VAT and CCL</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="pass"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span class="bs-chip-text">Pass</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Unit rates</span><span class="bs-row-unit">p/kWh</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="checking"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg><span class="bs-chip-text">Checking</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Standing charge</span><span class="bs-row-unit">p/day</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="checking"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg><span class="bs-chip-text">Checking</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Capacity charge</span><span class="bs-row-unit">p/kVA/month</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="checking"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg><span class="bs-chip-text">Checking</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Invoice arithmetic</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="checking"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg><span class="bs-chip-text">Checking</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">Consumption</span><span class="bs-row-unit">vs HH data</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="checking"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg><span class="bs-chip-text">Checking</span></span></span></li>
+                <li><span class="bs-row-name"><span class="bs-row-label">VAT and CCL</span></span><span class="bs-row-chip"><span class="bs-chip" data-state="checking"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg><span class="bs-chip-text">Checking</span></span></span></li>
               </ul>
             </div>
+            <script>
+/* The example report (17 Dec 2026, patch_17dec.py), as in CES's design: when the card comes into view its checks run
+   through one by one (every chip "Checking", then each result pops in: the first after 0.98 s, then one every 0.28 s,
+   the summary 0.17 s after the last), then a new set of results every 2 seconds. This script sits straight after the
+   card so it is ready before the card is first drawn: the run-through is timed from the card's own arrival on screen,
+   not from the end of this long page, and anyone who has asked their system for less motion never sees "Checking":
+   they get the finished report at once, and it stays still. The run-through waits until the card is at least 40% on
+   screen with the tab in front (on a phone the card is below the form), and plays again whenever the sign-in page
+   comes back (after a sign-out). The 2-second changes rest while the pointer is over the card, while the tab is in
+   the background, and when the card is not shown (signed in, or a width that hides it). */
+(function () {
+  var page = document.getElementById('loginPage');
+  var report = document.getElementById('bsReport');
+  var sum = document.getElementById('bsReportSum');
+  if (!page || !report || !sum) return;
+  var chips = [].slice.call(report.querySelectorAll('.bs-report-rows .bs-chip'));
+  if (chips.length !== 6) return;
+  var reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  var LOOK = {
+    checking: { text: 'Checking', icon: 'M5 12h.01M12 12h.01M19 12h.01' },
+    pass: { text: 'Pass', icon: 'M5 12.5l4.5 4.5L19 7.5' },
+    query: { text: 'Query', icon: 'M12 6.5v7M12 17.5v0.01' },
+    fail: { text: 'Fail', icon: 'M7.5 7.5l9 9M16.5 7.5l-9 9' }
+  };
+  var FIRST = ['pass', 'pass', 'pass', 'pass', 'query', 'pass'];   // the design's opening results: "1 query"
+  var results = FIRST.slice();
+  var over = false, ready = false, armed = true, inView = false, timers = [], rolling = 0;
+  report.addEventListener('mouseenter', function () { over = true; });
+  report.addEventListener('mouseleave', function () { over = false; });
+  function pick() { var n = Math.random(); return n < 0.6 ? 'pass' : (n < 0.85 ? 'query' : 'fail'); }
+  function summary(r) {
+    var f = r.filter(function (x) { return x === 'fail'; }).length;
+    var q = r.filter(function (x) { return x === 'query'; }).length;
+    if (f) return { state: 'fail', text: f + (f === 1 ? ' fail' : ' fails') };
+    if (q) return { state: 'query', text: q + (q === 1 ? ' query' : ' queries') };
+    return { state: 'pass', text: 'All passed' };
+  }
+  function pop(el) { el.classList.toggle('bs-pop-b'); }   // a new animation name restarts the pop
+  function paint(el, st, still) {
+    el.setAttribute('data-state', st);
+    var p = el.querySelector('path'); if (p) p.setAttribute('d', LOOK[st].icon);
+    var t = el.querySelector('.bs-chip-text'); if (t) t.textContent = LOOK[st].text;
+    if (!still) pop(el);
+  }
+  function paintSum(s, still) {
+    sum.setAttribute('data-state', s.state); sum.textContent = s.text;
+    if (!still) pop(sum);
+  }
+  function stop() {
+    timers.forEach(function (t) { clearTimeout(t); });
+    timers = [];
+    if (rolling) clearInterval(rolling);
+    rolling = 0; ready = false;
+  }
+  function startRolling() { ready = true; if (!rolling) rolling = setInterval(roll, 2000); }
+  function finished() {   // less motion: the finished report at once, no run-through
+    stop(); armed = false; results = FIRST.slice();
+    chips.forEach(function (c, k) { paint(c, results[k], true); });
+    paintSum(summary(results), true);
+    startRolling();
+  }
+  function rewind() {   // every chip back to "Checking" (only while the card is out of sight), ready to run through
+    stop(); armed = true; results = FIRST.slice();
+    chips.forEach(function (c) { paint(c, 'checking', true); });
+    paintSum({ state: 'checking', text: 'Checking' }, true);
+  }
+  function runThrough() {
+    armed = false;
+    chips.forEach(function (c, k) {
+      timers.push(setTimeout(function () { paint(c, results[k]); }, 980 + k * 280));
+    });
+    timers.push(setTimeout(function () { paintSum(summary(results)); startRolling(); }, 980 + 5 * 280 + 170));
+  }
+  function maybeRun() {
+    if (!armed) return;
+    if (reduce.matches) { finished(); return; }
+    if (inView && !document.hidden && page.classList.contains('active')) runThrough();
+  }
+  function roll() {
+    if (!ready || over || reduce.matches || document.hidden) return;
+    if (!page.classList.contains('active') || !report.offsetParent) return;
+    var next = results;
+    for (var i = 0; i < 12 && next.join() === results.join(); i++) next = results.map(pick);
+    var was = summary(results), now = summary(next);
+    next.forEach(function (st, k) { if (st !== results[k]) paint(chips[k], st); });
+    if (now.text !== was.text) paintSum(now);
+    results = next;
+  }
+  if (window.IntersectionObserver) {
+    new IntersectionObserver(function (es) {
+      var e = es[es.length - 1];
+      inView = e.isIntersecting && e.intersectionRatio >= 0.39;
+      maybeRun();
+    }, { threshold: [0, 0.4] }).observe(report);
+  } else {
+    inView = true;
+  }
+  document.addEventListener('visibilitychange', maybeRun);
+  // the sign-in page going away stops the card; coming back (after a sign-out) runs it through again. showPage()
+  // takes .active off and puts it back in one go when the page is already showing: that is no comeback.
+  var shownBefore = page.classList.contains('active');
+  if (window.MutationObserver) {
+    new MutationObserver(function () {
+      var shown = page.classList.contains('active');
+      if (shown && !shownBefore) { rewind(); maybeRun(); }
+      else if (!shown && shownBefore) stop();
+      shownBefore = shown;
+    }).observe(page, { attributes: true, attributeFilter: ['class'] });
+  }
+  maybeRun();
+})();
+            </script>
           </div>
         </section>
       </main>
@@ -14630,13 +14745,13 @@
   <script src="/portal-switch.js?v=2026-11-29.1" data-portal="billing"></script>
   <script src="/admin-logins.js?v=2026-11-22.1"></script>
 <script>
-/* Billing sign-in page (16 Dec 2026, patch_billing_signin.py): the supplier logos at a steady 40px/s, the example
-   report's chips changing every 2 seconds, show/hide password, the portal menus closing on an outside click or Esc,
-   and the example report's month. Signing in itself is doLogin(), unchanged. */
+/* Billing sign-in page (16 Dec 2026, patch_billing_signin.py): the supplier logos at a steady 40px/s, show/hide
+   password, the portal menus closing on an outside click or Esc, and the example report's month. The example
+   report's run-through and 2-second changes are in their own script straight after the card (17 Dec 2026).
+   Signing in itself is doLogin(), unchanged. */
 (function () {
   var page = document.getElementById('loginPage');
   if (!page || !page.querySelector('.bs-page')) return;
-  var reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
   // Supplier logos: two identical copies, so sliding by half the track is exactly one loop. Every logo has its
   // width and height written in, so the track is its full width before a single image arrives.
@@ -14649,49 +14764,8 @@
   syncTrack();
   window.addEventListener('load', syncTrack);
 
-  // The example report: a new set of results every 2 seconds, as in the design. It rests while the pointer is
-  // over it, while the tab is in the background, when the card is not shown (signed in, or a width that hides
-  // it), and for anyone who has asked their system for less motion.
-  var LOOK = {
-    pass: { text: 'Pass', icon: 'M5 12.5l4.5 4.5L19 7.5' },
-    query: { text: 'Query', icon: 'M12 6.5v7M12 17.5v0.01' },
-    fail: { text: 'Fail', icon: 'M7.5 7.5l9 9M16.5 7.5l-9 9' }
-  };
-  var report = document.getElementById('bsReport');
-  var sum = document.getElementById('bsReportSum');
-  var chips = report ? [].slice.call(report.querySelectorAll('.bs-report-rows .bs-chip')) : [];
-  var results = chips.map(function (c) { return c.getAttribute('data-state'); });
-  var over = false;
-  if (report) {
-    report.addEventListener('mouseenter', function () { over = true; });
-    report.addEventListener('mouseleave', function () { over = false; });
-  }
-  function pick() { var n = Math.random(); return n < 0.6 ? 'pass' : (n < 0.85 ? 'query' : 'fail'); }
-  function summary(r) {
-    var f = r.filter(function (x) { return x === 'fail'; }).length;
-    var q = r.filter(function (x) { return x === 'query'; }).length;
-    if (f) return { state: 'fail', text: f + (f === 1 ? ' fail' : ' fails') };
-    if (q) return { state: 'query', text: q + (q === 1 ? ' query' : ' queries') };
-    return { state: 'pass', text: 'All passed' };
-  }
-  function pop(el) { el.classList.toggle('bs-pop-b'); }   // a new animation name restarts the pop
-  function paint(el, st) {
-    el.setAttribute('data-state', st);
-    var p = el.querySelector('path'); if (p) p.setAttribute('d', LOOK[st].icon);
-    var t = el.querySelector('.bs-chip-text'); if (t) t.textContent = LOOK[st].text;
-    pop(el);
-  }
-  function roll() {
-    if (over || reduce.matches || document.hidden) return;
-    if (!page.classList.contains('active') || !report.offsetParent) return;
-    var next = results;
-    for (var i = 0; i < 12 && next.join() === results.join(); i++) next = results.map(pick);
-    var was = summary(results), now = summary(next);
-    next.forEach(function (st, k) { if (st !== results[k]) paint(chips[k], st); });
-    if (sum && now.text !== was.text) { sum.setAttribute('data-state', now.state); sum.textContent = now.text; pop(sum); }
-    results = next;
-  }
-  if (report && chips.length === 6) setInterval(roll, 2000);
+  // The example report: its run-through and its 2-second changes are in their own script, straight after the card,
+  // so the card is ready before it is first drawn (17 Dec 2026, patch_17dec.py).
 
   // "Example site - <last month>", so the example never looks stale.
   var month = document.getElementById('bsReportMonth');
