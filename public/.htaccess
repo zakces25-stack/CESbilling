@@ -131,6 +131,29 @@
   Header set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
 
+# ----- 3b. Search engines (17 Dec 2026) ------------------------------------
+# Only three pages belong in Google: the billing sign-in (/), the flex sign-in
+# (/flex) and the privacy policy. Everything else is a staff desk, a signed-in
+# app or the office TV board, so EVERY .html page is noindex by DEFAULT and the
+# three public pages are let back in by the second block. A new desk needs
+# nothing to stay out of search; a page that SHOULD be found must be added to
+# the second block AND to sitemap.xml (keep the two lists the same).
+# Documents (the LOA template, upload templates, contract and quote forms) are
+# never meant to turn up in a search either. llms.txt is left listable.
+# Do not swap this for robots.txt Disallow lines: Google cannot read a noindex
+# on a page it is not allowed to fetch, and lists the bare address anyway.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|htm)$">
+    Header set X-Robots-Tag "noindex, nofollow"
+  </FilesMatch>
+  <FilesMatch "^(index|flex|privacy-policy)\.html$">
+    Header unset X-Robots-Tag
+  </FilesMatch>
+  <FilesMatch "\.(pdf|doc|docx|xls|xlsx|csv)$">
+    Header set X-Robots-Tag "noindex"
+  </FilesMatch>
+</IfModule>
+
 # ───── 4. Pretty error pages (optional) ───────────────────────────────
 # If a customer hits a missing path, send them to the portal root.
 ErrorDocument 404 /
