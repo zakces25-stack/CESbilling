@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="build" content="flex 2026-12-17c" /><!-- bump on every push -->
+<meta name="build" content="flex 2026-12-17d" /><!-- bump on every push -->
 <title>CES Flex Portal | Commercial Energy Solutions</title>
 <!-- Search and AI listing (17 Dec 2026): keep in step with index.html's structured data and /llms.txt. -->
 <meta name="description" content="CES Flex Portal: flexible gas and power contracts tracked live for UK I&amp;C businesses. Cover, delivered rates in p/kWh, price simulation and every trade." />
@@ -1967,6 +1967,21 @@ button{transition:all .14s ease}
 #flexLogin .fs-ticks li{display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-top:1px solid rgba(255,255,255,.12);
   font-size:15px;line-height:1.45;color:#E6E8F2}
 #flexLogin .fs-ticks svg{flex:none;margin-top:4px}
+/* the ticks' run-through (17 Dec 2026, as the billing sign-in's example report): while the list waits each row shows
+   billing's "checking" dots in the band caption's grey; the script below the list ticks the rows in one by one. Each
+   green tick pops in as billing's results do and draws its stroke, while the dots fade in place under it (so a row
+   is never blank: only the tick scales, and the stroke drawing is the reveal). A 14px tick needs a little more than
+   billing's 86%-to-full pop to be seen landing: 60%, up to 115%, then settled, in 0.42 s. Once the script marks the
+   list done these rules stop applying, so the finished list is exactly the still list it was before (17b). */
+#flexLogin .fs-tick-dots{display:none;stroke:#8C92B3;stroke-width:3}
+#flexLogin .fs-tick-mark{transform-box:fill-box;transform-origin:50% 50%}
+#flexLogin .fs-ticks[data-run="wait"] .fs-tick-dots{display:inline}
+#flexLogin .fs-ticks[data-run="wait"] li:not(.fs-on) .fs-tick-mark{display:none}
+#flexLogin .fs-ticks[data-run="wait"] li.fs-on .fs-tick-dots{animation:fsDotsOut .22s ease-out both}
+#flexLogin .fs-ticks[data-run="wait"] li.fs-on .fs-tick-mark{stroke-dasharray:1 2;animation:fsTickDraw .3s ease-out both,fsTickPop .42s ease-out}
+@keyframes fsTickPop{0%{transform:scale(.6)}60%{transform:scale(1.15)}100%{transform:none}}
+@keyframes fsTickDraw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes fsDotsOut{from{opacity:1}to{opacity:0}}
 #flexLogin .fs-chart{position:absolute;left:0;right:0;top:20%;bottom:20%;overflow:hidden;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,transparent 448px,#000 568px,#000 90%,transparent 100%);
   mask-image:linear-gradient(90deg,transparent 0,transparent 448px,#000 568px,#000 90%,transparent 100%)}
@@ -2039,6 +2054,9 @@ button{transition:all .14s ease}
 }
 @media (prefers-reduced-motion:reduce){
   #flexLogin .fs-track,#flexLogin .fs-chartmove{animation:none !important}
+  #flexLogin .fs-ticks .fs-tick-dots{display:none !important}
+  #flexLogin .fs-ticks .fs-tick-mark{display:inline !important;stroke-dasharray:none !important}
+  #flexLogin .fs-ticks svg,#flexLogin .fs-ticks .fs-tick-mark{animation:none !important}
 }
 </style>
 <div id="flexLogin">
@@ -2134,14 +2152,57 @@ button{transition:all .14s ease}
             <h2 class="fs-h2" id="fsPanelTitle">Your baskets,<br>at a glance.</h2>
             <p class="fs-pitch-text">Live visibility of your flexible gas and power contracts. See what you have secured, what you paid and what the rest would cost at today&rsquo;s prices.</p>
           </div>
-          <ul class="fs-ticks">
-            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Cover and average price for every basket</span></li>
-            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Projected all-in delivered rates in p/kWh</span></li>
-            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Simulate target prices before you buy</span></li>
-            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Buying targets tracked month by month</span></li>
-            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Every trade, season by season</span></li>
-            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Day-ahead prices and weekly market reports</span></li>
+          <ul class="fs-ticks" id="fsTicks" data-run="wait">
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="fs-tick-dots" d="M5 12h.01M12 12h.01M19 12h.01"></path><path class="fs-tick-mark" d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"></path></svg><span>Cover and average price for every basket</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="fs-tick-dots" d="M5 12h.01M12 12h.01M19 12h.01"></path><path class="fs-tick-mark" d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"></path></svg><span>Projected all-in delivered rates in p/kWh</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="fs-tick-dots" d="M5 12h.01M12 12h.01M19 12h.01"></path><path class="fs-tick-mark" d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"></path></svg><span>Simulate target prices before you buy</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="fs-tick-dots" d="M5 12h.01M12 12h.01M19 12h.01"></path><path class="fs-tick-mark" d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"></path></svg><span>Buying targets tracked month by month</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="fs-tick-dots" d="M5 12h.01M12 12h.01M19 12h.01"></path><path class="fs-tick-mark" d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"></path></svg><span>Every trade, season by season</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="fs-tick-dots" d="M5 12h.01M12 12h.01M19 12h.01"></path><path class="fs-tick-mark" d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"></path></svg><span>Day-ahead prices and weekly market reports</span></li>
           </ul>
+          <script>
+/* The six ticks run through as the billing sign-in's example report does (17 Dec 2026, patch_flex_ticks.py): every row
+   starts on billing's "checking" dots, then the ticks come in one by one, top to bottom: the first 0.6 s after the list
+   is at least 40% on screen with the tab in front, then one every 0.28 s (billing's rhythm), so all six are ticked 2.0 s
+   in and settled by 2.45 s, inside Zak's 2-3 seconds even on a slow PC (billing's own 0.98 s start would end near 3 s,
+   measured). On a phone the list is below the form, so it waits until it is scrolled into view;
+   a tab opened in the background waits until it is brought to the front. Less motion: the CSS shows the ticks from the
+   first frame and this script only marks the list done. Signing out reloads the page, so it plays again then. */
+(function () {
+  var list = document.getElementById('fsTicks');
+  if (!list) return;
+  var rows = [].slice.call(list.querySelectorAll('li'));
+  var reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  var inView = false, ran = false;
+  function done() { list.setAttribute('data-run', 'done'); }
+  function run() {   // each tick waits for the one before, so a busy moment can delay them but never bunch them up
+    ran = true;
+    var k = 0;
+    function next() {
+      rows[k].classList.add('fs-on');
+      k += 1;
+      if (k < rows.length) setTimeout(next, 280); else setTimeout(done, 450);
+    }
+    setTimeout(next, 600);
+  }
+  function maybeRun() {
+    if (ran) return;
+    if (reduce.matches) { ran = true; done(); return; }
+    if (inView && !document.hidden) run();
+  }
+  if (window.IntersectionObserver) {
+    new IntersectionObserver(function (es) {
+      var e = es[es.length - 1];
+      inView = e.isIntersecting && e.intersectionRatio >= 0.39;
+      maybeRun();
+    }, { threshold: [0, 0.4] }).observe(list);
+  } else {
+    inView = true;
+  }
+  document.addEventListener('visibilitychange', maybeRun);
+  maybeRun();
+})();
+          </script>
         </div>
         <div class="fs-chart" aria-hidden="true">
           <div class="fs-grid fs-grid-1"></div>
