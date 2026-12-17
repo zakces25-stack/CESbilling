@@ -23,6 +23,14 @@
  *        Vs Current rows, the first nine (NHH) or seven (gas) supplier blocks. A term or a supplier beyond what the
  *        template holds repeats the template's last one.
  *
+ *        17 Dec 2026 (CES): "a separate tab showing the cheapest supplier mix ... it should select the cheapest
+ *        supplier for each term ... format as I have" (Zak's hand-made tab on a Cedarmore gas multisite). The NHH and
+ *        gas workbooks get a second sheet, "Cheapest supplier mix": the site columns and the current contract as on
+ *        the first sheet, then for each term ONE block shaped like the current contract (supplier, its rates, Total
+ *        Cost) holding, for every meter, whichever supplier on that term's sheet costs least for it, with Total Cost
+ *        and Vs Current under it. Full supplier names ("keep the full name of suppliers"). Not on the 3-rate sheet
+ *        ("dont add this feature to the 3 rate sheet").
+ *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
@@ -32,7 +40,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-16.1';
+  var VERSION = '2026-12-17.1';
   var NO_PRICE = 'No price';
 
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". 16 Dec 2026: "please add the NHH multisite and gas
@@ -159,6 +167,7 @@
       cust: 2, curLabel: 9, curTotValue: 14,
       sup: { day: 0, night: 1, cap: 2, fits: 3, sc: 4, total: 5, totValue: 4, vsValue: 5 },
       commission: true,
+      mix: true,                   // 17 Dec 2026: the "Cheapest supplier mix" tab
     },
     gas: {
       key: 'gas', label: 'Gas', file: 'gas-multisite.xlsx', title: 'Gas Multisite v3',
@@ -169,6 +178,7 @@
       cust: 2, curLabel: 6, curTotValue: 8,
       sup: { unit: 0, sc: 1, total: 2, totValue: 1, vsValue: 2 },
       commission: true,
+      mix: true,
     },
     // 15 Dec 2026 (CES): "for any eve/weekend meter please use the attached multisite formatting" (Elec Multisite
     // 3 rates, the Bournemouth Maemar Hotel sheet). Day, Night and Ev/Wkend EAC; the current contract with its own
@@ -304,7 +314,27 @@
       return inner.match(new RegExp('<' + tag + '\\b[^>]*\\/>|<' + tag + '\\b[^>]*>[\\s\\S]*?<\\/' + tag + '>', 'g')) || [];
     };
     var xfs = items(cx[2], 'xf'), borders = items(bx[2], 'border'), nX = xfs.length, nB = borders.length;
+    var fx = xml.match(/(<fonts\b[^>]*>)([\s\S]*?)(<\/fonts>)/);
+    var fonts = fx ? items(fx[2], 'font') : [], nF = fonts.length;
     return {
+      /**
+       * The same style in bold (17 Dec 2026: the supplier picked on the "Cheapest supplier mix" tab is bold, as on
+       * Zak's own tab). An existing bold twin of the font is used when the template has one; otherwise it is appended.
+       */
+      bold: function (s) {
+        var x = xfs[s];
+        if (!x || !fx) return s;
+        var fid = Number((x.match(/\bfontId="(\d+)"/) || [])[1] || 0), f = fonts[fid];
+        if (!f || /<b\/>|<b val="(?:1|true)"\/>/.test(f)) return s;
+        var bf = /^<font\b[^>]*\/>$/.test(f) ? f.replace(/\/>$/, '><b/></font>') : f.replace(/^(<font\b[^>]*>)/, '$1<b/>');
+        var nfid = fonts.indexOf(bf);
+        if (nfid < 0) { fonts.push(bf); nfid = fonts.length - 1; }
+        var nx = /\bfontId="/.test(x) ? x.replace(/\bfontId="\d+"/, 'fontId="' + nfid + '"') : x.replace(/^<xf\b/, '<xf fontId="' + nfid + '"');
+        nx = /\bapplyFont="/.test(nx) ? nx.replace(/\bapplyFont="[^"]*"/, 'applyFont="1"') : nx.replace(/^<xf\b/, '<xf applyFont="1"');
+        var nid = xfs.indexOf(nx);
+        if (nid < 0) { xfs.push(nx); nid = xfs.length - 1; }
+        return nid;
+      },
       stripTop: function (s) {
         var x = xfs[s];
         if (!x) return s;
@@ -330,11 +360,15 @@
         if (nid < 0) { xfs.push(nx); nid = xfs.length - 1; }
         return nid;
       },
-      changed: function () { return xfs.length !== nX || borders.length !== nB; },
+      changed: function () { return xfs.length !== nX || borders.length !== nB || fonts.length !== nF; },
       xml: function () {
-        return xml
+        var out = xml
           .replace(cx[0], function () { return cx[1].replace(/\bcount="\d+"/, 'count="' + xfs.length + '"') + xfs.join('') + cx[3]; })
           .replace(bx[0], function () { return bx[1].replace(/\bcount="\d+"/, 'count="' + borders.length + '"') + borders.join('') + bx[3]; });
+        if (fx && fonts.length !== nF) {
+          out = out.replace(fx[0], function () { return fx[1].replace(/\bcount="\d+"/, 'count="' + fonts.length + '"') + fonts.join('') + fx[3]; });
+        }
+        return out;
       },
     };
   }
@@ -359,10 +393,10 @@
     var zip = unzip(templateBytes);
     var names = ['xl/worksheets/sheet1.xml', 'xl/workbook.xml', 'xl/sharedStrings.xml', '[Content_Types].xml',
                  'xl/_rels/workbook.xml.rels', 'xl/worksheets/_rels/sheet1.xml.rels', 'xl/drawings/drawing1.xml',
-                 'xl/drawings/_rels/drawing1.xml.rels', 'xl/styles.xml'];
+                 'xl/drawings/_rels/drawing1.xml.rels', 'xl/styles.xml', 'docProps/app.xml'];
     return Promise.all(names.map(function (n) { return readPart(zip, n); })).then(function (P) {
       var sheet = P[0], book = P[1], strings = P[2], types = P[3], bookRels = P[4], sheetRels = P[5];
-      var drawing = P[6], drawingRels = P[7], stylesXml = P[8];
+      var drawing = P[6], drawingRels = P[7], stylesXml = P[8], appXml = P[9];
       if (!sheet || !book) throw new Error('the multisite template is missing its worksheet');
       var notes = [];
       var S3 = splitSheet(sheet), T = readRows(S3.body);
@@ -425,7 +459,8 @@
       var styleBook = null, midCache = {};
       var styleOps = function () {
         if (!styleBook) styleBook = readStyles(stylesXml) || { stripTop: function (x) { return x; }, fmtOf: function () { return null; },
-                                                               withFmt: function (x) { return x; }, changed: function () { return false; } };
+                                                               withFmt: function (x) { return x; }, bold: function (x) { return x; },
+                                                               changed: function () { return false; } };
         return styleBook;
       };
       var midStyle = function (s) {
@@ -580,34 +615,36 @@
       });
 
       out.forEach(function (row) { Object.keys(row.cells).forEach(function (c) { if (row.cells[c] && Number(c) > lastCol) lastCol = Number(c); }); });
-      var body = out.map(function (row) {
-        var cols = Object.keys(row.cells).map(Number).sort(function (a, b) { return a - b; });
-        var cells = cols.map(function (c) { return row.cells[c] ? cellOut(c, row.r, row.cells[c]) : ''; }).join('');
+      var rowXml = function (row, cellMap) {
+        var cols = Object.keys(cellMap).map(Number).sort(function (a, b) { return a - b; });
+        var cells = cols.map(function (c) { return cellMap[c] ? cellOut(c, row.r, cellMap[c]) : ''; }).join('');
         // A height the template stores is kept as a fixed height. Excel shows it the same either way; LibreOffice
         // re-measured the unfixed ones after placing the logos, and each block's logo slid onto its supplier's name.
         var attrs = (row.attrs || '').trim();
         if (/\bht="/.test(attrs) && !/\bcustomHeight=/.test(attrs)) attrs += ' customHeight="1"';
         return '<row r="' + row.r + '"' + (attrs ? ' ' + attrs : '') + (cells ? '>' + cells + '</row>' : '/>');
-      }).join('');
+      };
+      var body = out.map(function (row) { return rowXml(row, row.cells); }).join('');
 
       // ── merges, laid down again ───────────────────────────────────────────────────────────
       var mref = function (c1, r1, c2, r2) { return '<mergeCell ref="' + colName(c1) + r1 + ':' + colName(c2) + r2 + '"/>'; };
-      var mOut = [];
-      preMerges.forEach(function (m) { mOut.push(mref(m[0], m[1], m[2], m[3])); });
+      var mList = [];        // [c1, r1, c2, r2], in the order they are written
+      preMerges.forEach(function (m) { mList.push([m[0], m[1], m[2], m[3]]); });
       blocks.forEach(function (B) {
         var rowOf = { title: B.title, head: B.head, cols: B.cols, tot: B.tot, vs: B.vs };
         byBlock[B.b].forEach(function (m) {
           var r = rowOf[m.role];
           if (r == null) return;
-          if (m.left) { mOut.push(mref(m.left[0], r, m.left[1], r + m.dr)); return; }
+          if (m.left) { mList.push([m.left[0], r, m.left[1], r + m.dr]); return; }
           for (var j = 0; j < B.sups.length; j++) {
             if (srcBlock(B.b, j) !== m.j) continue;
             var c = supCol(j, m.off);
-            mOut.push(mref(c, r, c + m.span, r + m.dr));
+            mList.push([c, r, c + m.span, r + m.dr]);
           }
         });
       });
-      footMerges.forEach(function (m) { mOut.push(mref(m[0], m[1] + delta, m[2], m[3] + delta)); });
+      footMerges.forEach(function (m) { mList.push([m[0], m[1] + delta, m[2], m[3] + delta]); });
+      var mOut = mList.map(function (m) { return mref(m[0], m[1], m[2], m[3]); });
 
       // ── columns: the template's widths, the extra suppliers' from its last block, NHH's capacity hidden ──────
       var tplCols = {};
@@ -752,6 +789,160 @@
       }
 
       edits['xl/worksheets/sheet1.xml'] = head + body + tail;
+
+      // ── 17 Dec 2026 (CES): the "Cheapest supplier mix" tab ─────────────────────────────────────────
+      // Zak's hand-made tab on a Cedarmore gas multisite, measured: for every term and every meter, the supplier on
+      // that term's sheet with the lowest Total Cost for that meter (a supplier that cannot price every meter counts
+      // for the ones it can), its rates, and the same Total Cost formula; then Total Cost and Vs Current. The site
+      // columns and the current contract are the first sheet's, row for row. The block is the current contract's own
+      // shape and styles, so it reads as a second "Current Contract" box: its title is "Cheapest Supplier Mix" and the
+      // supplier picked is in bold. Its Total Cost and Vs Current rows are styled as the first supplier's.
+      var mix = null;
+      if (L.mix) {
+        var MIX_SHEET = 'Cheapest supplier mix', MIX_TITLE = 'Cheapest Supplier Mix';
+        var C0 = L.col, cS = C0.curSupplier, cT = C0.curTotal, WM = cT - cS + 1;
+        var m0 = L.supStart, m1 = m0 + WM - 1;                 // the mix block's columns
+        var mc = function (c) { return c - cS + m0; };         // a current-contract column, on the mix block
+        var isGas = L.key === 'gas';
+        // the figures exactly as the first sheet holds them (num() is what the cells carry), blank as nought
+        var fig = function (v) { var s = v == null || v === '' ? null : num(v); return s == null ? 0 : Number(s); };
+        var annual = function (m, q) {
+          return isGas ? (fig(q.unit) * fig(m.aq) + fig(q.sc) * 365) / 100
+                       : (fig(q.day) * fig(m.day) + fig(q.night) * fig(m.night) + fig(q.sc) * 365) / 100;
+        };
+        var fullName = function (name) { return String(name == null ? '' : name).replace(/\s*\(\d+\/\d+ sites\)\s*$/, ''); };
+        var picks = blocks.map(function (B) {
+          return meters.map(function (m, i) {
+            var best = null;
+            B.sups.forEach(function (s, j) {
+              var q = (s.rows || [])[i];
+              if (!q) return;                                   // "No price" on the first sheet
+              var a = annual(m, q);
+              if (best == null || a < best.annual - 1e-9) best = { j: j, annual: a, name: fullName(s.name), q: q };
+            });
+            return best;
+          });
+        });
+        var role = {};
+        blocks.forEach(function (B, k) {
+          role[B.title] = { kind: 'title', k: k }; role[B.head] = { kind: 'head', k: k }; role[B.cols] = { kind: 'cols', k: k };
+          for (var rr = B.s0; rr <= B.s1; rr++) role[rr] = { kind: 'site', k: k, i: rr - B.s0 };
+          role[B.tot] = { kind: 'tot', k: k };
+          if (B.vs != null) role[B.vs] = { kind: 'vs', k: k };
+        });
+        var mixMerges = mList.filter(function (m) { return m[2] < m0; });
+        var nOut = function (v) { return v == null || v === '' ? null : num(v); };
+        var mixBody = out.map(function (row) {
+          var cells = {};
+          Object.keys(row.cells).forEach(function (c) { if (Number(c) < m0 && row.cells[c]) cells[c] = row.cells[c]; });
+          var ro = role[row.r];
+          if (ro) {
+            var B = blocks[ro.k], r = row.r;
+            var styleAt = function (c) { var x = row.cells[c]; return { s: x ? x.s : null, other: x ? x.other : '' }; };
+            if (ro.kind === 'title' || ro.kind === 'head' || ro.kind === 'site') {
+              for (var c = cS; c <= cT; c++) if (row.cells[c]) cells[mc(c)] = { s: row.cells[c].s, other: row.cells[c].other, kind: 'blank' };
+            }
+            if (ro.kind === 'head') {
+              cells[m0] = { s: styleAt(cS).s, other: styleAt(cS).other, kind: 'str', value: MIX_TITLE };
+              mixMerges.push([m0, r, m1, r]);
+            } else if (ro.kind === 'cols') {
+              for (var c2 = cS; c2 <= cT; c2++) if (row.cells[c2]) cells[mc(c2)] = row.cells[c2];   // the same headings
+            } else if (ro.kind === 'site') {
+              var p = picks[ro.k][ro.i], sup = styleAt(cS);
+              var supS = sup.s == null ? sup.s : String(styleOps().bold(Number(sup.s)));
+              var put = function (col, kind, v) {
+                var st = cells[col] || { s: null, other: '' };
+                cells[col] = { s: st.s, other: st.other, kind: v == null || v === '' ? 'blank' : kind, value: v };
+              };
+              cells[m0] = { s: supS, other: sup.other, kind: 'str', value: p ? p.name : NO_PRICE };
+              if (!p) put(mc(cT), 'str', NO_PRICE);
+              else if (isGas) {
+                put(mc(C0.curUnit), 'n', nOut(p.q.unit));
+                put(mc(C0.curSc), 'n', nOut(p.q.sc));
+                put(mc(cT), 'f', gasTotal(colName(mc(C0.curUnit)), colName(mc(C0.curSc)), r));
+              } else {
+                put(mc(C0.curDay), 'n', nOut(p.q.day));
+                put(mc(C0.curNight), 'n', nOut(p.q.night));
+                put(mc(C0.curSc), 'n', nOut(p.q.sc));
+                put(mc(cT), 'f', nhhTotal(colName(mc(C0.curDay)), colName(mc(C0.curNight)), colName(mc(C0.curCap)),
+                                          colName(mc(C0.curFits)), colName(mc(C0.curSc)), r));
+              }
+            } else if (ro.kind === 'tot' || ro.kind === 'vs') {
+              // the template's first supplier block on the same row: its label, its middle and its last cell
+              var tr = T[L.titles[B.b] + (ro.kind === 'tot' ? 3 : 4) + NS] || { cells: {} }, src = TB[srcBlock(B.b, 0)];
+              var lab = carry(tr.cells[src[0]]), mid = tr.cells[src[1]] || {}, end = tr.cells[src[W - 1]] || {};
+              cells[m0] = lab && lab.kind === 'label' ? lab
+                        : { s: lab ? lab.s : null, other: lab ? lab.other : '', kind: 'str', value: ro.kind === 'tot' ? 'Total Cost' : 'Vs Current' };
+              for (var c3 = m0 + 1; c3 < m1; c3++) cells[c3] = { s: mid.s || null, other: mid.other || '', kind: 'blank' };
+              var tcol = colName(m1), f;
+              if (ro.kind === 'tot') f = 'SUM(' + tcol + B.s0 + ':' + tcol + B.s1 + ')';
+              else {
+                // compared like for like, as a partial supplier is on the first sheet, if a meter has no price at all
+                var base = picks[ro.k].some(function (x) { return !x; })
+                  ? 'SUMIF(' + tcol + B.s0 + ':' + tcol + B.s1 + ',"<>' + NO_PRICE + '",' + colName(cT) + B.s0 + ':' + colName(cT) + B.s1 + ')'
+                  : '$' + colName(L.curTotValue) + '$' + firstTot;
+                f = isGas ? 'SUM(' + tcol + B.tot + '-' + base + ')' : '(' + tcol + B.tot + '-' + base + ')';
+              }
+              cells[m1] = { s: end.s || null, other: end.other || '', kind: 'f', value: f };
+              mixMerges.push([m0, r, m1 - 1, r]);
+            }
+          }
+          return rowXml(row, cells);
+        }).join('');
+        // columns: the first sheet's up to the current contract; the mix block takes the current contract's widths
+        // (NHH: Capacity and FITs hidden), its supplier column wide enough for the longest full name, in bold
+        var mixCols = {};
+        Object.keys(outCols).forEach(function (c) { if (Number(c) < m0) mixCols[c] = outCols[c]; });
+        for (var c4 = cS; c4 <= cT; c4++) if (outCols[c4] != null) mixCols[mc(c4)] = outCols[c4];
+        var longest = 0;
+        picks.forEach(function (ps) { ps.forEach(function (x) { longest = Math.max(longest, (x ? x.name : NO_PRICE).length); }); });
+        var needW = Math.min(60, Math.ceil(longest * 1.1) + 2);
+        var supA = mixCols[m0], supW = supA ? Number((supA.match(/\bwidth="([\d.]+)"/) || [])[1]) : defW;
+        if (needW > (isFinite(supW) ? supW : defW)) {
+          var restS = (supA || '').replace(/\s*\bwidth="[^"]*"/, '').replace(/\s*\bbestFit="[^"]*"/, '').replace(/\s*\bcustomWidth="[^"]*"/, '').trim();
+          mixCols[m0] = ('width="' + needW + '" ' + restS + ' customWidth="1"').replace(/\s+/g, ' ');
+        }
+        var mixColsXml = Object.keys(mixCols).map(Number).sort(function (a, b) { return a - b; })
+          .map(function (c) { return '<col min="' + c + '" max="' + c + '" ' + mixCols[c] + '/>'; }).join('');
+        if (tplCols[tplEnd + 1] != null) mixColsXml += '<col min="' + (m1 + 1) + '" max="16384" ' + tplCols[tplEnd + 1] + '/>';
+        var mixHead = head.replace(/\s+tabSelected="1"/, '').replace(/(<worksheet\b[^>]*?)\s+xr:uid="[^"]*"/, '$1')
+          .replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:' + colName(m1) + R + '"/>');
+        mixHead = /<cols>[\s\S]*?<\/cols>/.test(mixHead) ? mixHead.replace(/<cols>[\s\S]*?<\/cols>/, '<cols>' + mixColsXml + '</cols>')
+                                                         : mixHead.replace(/<sheetData>$/, '<cols>' + mixColsXml + '</cols><sheetData>');
+        // no logos and no printer part on this sheet: what the template's tail points at stays with the first sheet
+        var mixMergeXml = '<mergeCells count="' + mixMerges.length + '">' + mixMerges.map(function (m) { return mref(m[0], m[1], m[2], m[3]); }).join('') + '</mergeCells>';
+        var mixTail = /<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/.test(S3.tail)
+          ? S3.tail.replace(/<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/, mixMergeXml)
+          : S3.tail.replace('</sheetData>', '</sheetData>' + mixMergeXml);
+        mixTail = mixTail.replace(/(<pageSetup\b[^>]*?)\s+r:id="[^"]*"/, '$1').replace(/<\w+\b[^>]*\br:id="[^"]*"[^>]*\/>/g, '');
+        var sheetN = 2;
+        while (zip.byName['xl/worksheets/sheet' + sheetN + '.xml']) sheetN += 1;
+        var mixPart = 'xl/worksheets/sheet' + sheetN + '.xml';
+        added.push({ name: mixPart, data: mixHead + mixBody + mixTail });
+        var sheetIds = (book.match(/<sheet\b[^>]*\bsheetId="\d+"/g) || []).map(function (x) { return Number(x.match(/sheetId="(\d+)"/)[1]); });
+        book = book.replace('</sheets>', '<sheet name="' + xesc(MIX_SHEET) + '" sheetId="' + (Math.max.apply(null, sheetIds.concat([0])) + 1) + '" r:id="rIdMsMix"/></sheets>');
+        bookRels = (bookRels || '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>')
+          .replace('</Relationships>', '<Relationship Id="rIdMsMix" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + sheetN + '.xml"/></Relationships>');
+        edits['xl/_rels/workbook.xml.rels'] = bookRels;
+        if (types) types = types.replace('</Types>', '<Override PartName="/' + mixPart + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+        // the file's own list of its sheets (Excel's "TitlesOfParts"), where the template keeps one
+        if (appXml) {
+          var hp = appXml.match(/(<vt:lpstr>Worksheets<\/vt:lpstr><\/vt:variant><vt:variant><vt:i4>)(\d+)(<\/vt:i4>)/);
+          var tp = appXml.match(/(<TitlesOfParts><vt:vector size=")(\d+)(" baseType="lpstr">)([\s\S]*?)(<\/vt:vector>)/);
+          if (hp && tp) {
+            var nWs = Number(hp[2]), titles = tp[4].match(/<vt:lpstr>[\s\S]*?<\/vt:lpstr>/g) || [];
+            titles.splice(nWs, 0, '<vt:lpstr>' + xesc(MIX_SHEET) + '</vt:lpstr>');
+            edits['docProps/app.xml'] = appXml.replace(hp[0], hp[1] + (nWs + 1) + hp[3])
+              .replace(tp[0], tp[1] + (Number(tp[2]) + 1) + tp[3] + titles.join('') + tp[5]);
+          }
+        }
+        mix = { sheet: mixPart, name: MIX_SHEET, cols: [colName(m0), colName(m1)],
+                terms: blocks.map(function (B, k) {
+                  return { months: terms[k].months, rows: [B.s0, B.s1], tot: B.tot, vs: B.vs,
+                           picks: picks[k].map(function (x) { return x ? { supplier: x.name, annual: Math.round(x.annual * 100) / 100 } : null; }) };
+                }) };
+      }
+
       if (styleBook && styleBook.changed()) edits['xl/styles.xml'] = styleBook.xml();
 
       // Every formula is written without a cached value: Excel and LibreOffice must calculate on opening.
@@ -781,7 +972,7 @@
       zip.entries.forEach(function (e) { if (/^\[trash\]\//.test(e.name)) drop.push(e.name); });
       if (types) edits['[Content_Types].xml'] = types;
       return { bytes: rezip(zip, edits, drop, added), notes: notes,
-               layout: { key: L.key, rows: R, lastCol: colName(lastCol), blocks: blocks } };
+               layout: { key: L.key, rows: R, lastCol: colName(lastCol), blocks: blocks, mix: mix } };
     });
   }
 
