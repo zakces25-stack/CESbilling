@@ -532,7 +532,7 @@
     /**
      * All my customers (7 Nov 2026, 07b). Every customer in the person's UtilityClick book, renewed or
      * not: My renewals only lists contracts with nothing lined up, so a customer whose renewals are
-     * all in place (Thaxted Primary School, given to Zak on the desk) would otherwise show nowhere.
+     * all in place (a school given to Zak on the desk) would otherwise show nowhere.
      * A customer given to them on the desk is marked so, with what UtilityClick says.
      */
     function renderMyBook() {
@@ -572,7 +572,7 @@
             rows.map(function (c, i) {
               var o = ovr[c.uc_customer_id];
               return '<tr data-b="' + i + '" data-text="' + esc(((c.name || '') + ' ' + (c.registered_postcode || '')).toLowerCase()) + '">' +
-                // The whole name (the list has the room): "The Light Cinemas (Holdi..." told nobody anything.
+                // The whole name (the list has the room): "Example Cinemas (Holdi..." told nobody anything.
                 '<td class="crm-wrap" style="min-width:240px"><button class="crm-link" style="text-align:left;white-space:normal;max-width:none" data-cust="' + esc(c.uc_customer_id) + '">' + esc(c.name || '') + '</button>' +
                 ' ' + (c.is_lead ? pill('p-mute', 'Lead') : c.active === false ? pill('p-mute', 'Inactive') : '') +
                 (o ? ' <span class="pill p-warn" title="Given to ' + esc(st.name) + ' on the desk by ' + esc(o.set_by_name || '') + ' on ' + uk(o.set_at) + '">set on the desk</span>' +

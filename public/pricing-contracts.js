@@ -13,7 +13,7 @@
    The forms are the SUPPLIERS' documents. Their field names are "Text Field 456"; the
    meaning of each box was harvested from the label the form prints beside it
    (contracts/harvest_fields.py) and then curated by hand into the maps below, checked against
-   contracts CES have actually sent (Kent Foods, Tom Walker, Rainbow Dust). Conventions come
+   contracts CES have actually sent (three customers' contracts). Conventions come
    from those: a single unit rate goes in the first "Unit charges" row and day/night in the
    first two; charges to three decimals; dates DD/MM/YY one digit per box; EAC without commas.
 
@@ -64,7 +64,7 @@
    *
    * The middle box of a printed MPAN top line is, strictly, the three-digit meter time-switch
    * code. CES write the four-digit SSC there instead, and so do the suppliers' own forms as
-   * CES have completed them: Kent Foods "03 0393 631", Duc Tien "04 0151 204", Finetec
+   * CES have completed them: "03 0393 631", "04 0151 204",
    * "S 03 0393 N12", a half-hourly site "00 0000 G02". This follows that convention, because
    * the contract has to look like the ones the suppliers already accept from CES.
    *

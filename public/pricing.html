@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-17c" />
+  <meta name="build" content="pricing 2026-12-17d" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -860,7 +860,7 @@
                (pricing-meter-tools.js); Enter or Search still lists everything. -->
           <div style="flex:3;position:relative">
             <label for="mSearch">MPAN / MPRN / customer / site</label>
-            <input id="mSearch" placeholder="1900006321054, or UKO Glass, or Rye Harbour" autocomplete="off"
+            <input id="mSearch" placeholder="1234567890123, or a company, or a site" autocomplete="off"
                    oninput="mSearchInput()" onkeydown="mSearchKey(event)" />
           </div>
           <div style="flex:0 0 auto;display:flex;align-items:flex-end">
@@ -887,7 +887,7 @@
               </select></div>
             <div style="flex:1.5"><label for="xId">MPAN / MPRN</label>
               <!-- 2 Dec 2026: no TotalEnergies search (CES: "disconnect total energies search feature") -->
-              <input id="xId" class="mono" placeholder="1900006321054" autocomplete="off"
+              <input id="xId" class="mono" placeholder="1234567890123" autocomplete="off"
                      oninput="autofillDno();manualIdTyped()" /></div>
             <div><label for="xAq">Annual consumption (kWh)</label>
               <input id="xAq" class="mono" placeholder="40000" /></div>
@@ -896,11 +896,11 @@
           <!-- 28 Nov 2026 (round 4): the site, for both fuels (the postcode box moved here from the gas row) -->
           <div class="row" id="xSiteRow" style="margin-top:10px">
             <div style="flex:2"><label for="xSite">Site name</label>
-              <input id="xSite" placeholder="Ambience Furniture Ltd" /></div>
+              <input id="xSite" placeholder="Example Trading Ltd" /></div>
             <div style="flex:3"><label for="xAddr">Site address</label>
-              <input id="xAddr" placeholder="Peartree Lane, Dudley" /></div>
+              <input id="xAddr" placeholder="1 High Street, Exampletown" /></div>
             <div><label for="xPostcode">Site postcode</label>
-              <input id="xPostcode" class="mono" placeholder="HD6 1QF" oninput="autofillZones()" /></div>
+              <input id="xPostcode" class="mono" placeholder="EX1 1AA" oninput="autofillZones()" /></div>
             <div><label for="xSerial">Serial number</label>
               <input id="xSerial" class="mono" placeholder="M016K0132325D6" /></div>
           </div>
@@ -1057,7 +1057,7 @@
         <div class="row">
           <div style="flex:2">
             <label for="aqMpan">MPAN / MPRN</label>
-            <input id="aqMpan" class="mono" placeholder="2380000129317" oninput="aqLookup()" />
+            <input id="aqMpan" class="mono" placeholder="1234567890123" oninput="aqLookup()" />
           </div>
           <div>
             <label for="aqNow">Current AQ (kWh)</label>
@@ -1155,7 +1155,7 @@
           Charges are the 2026/27 charging year and refresh annually.
         </div>
         <div class="row">
-          <div><label for="llMpan">MPAN core (13 digits)</label><input id="llMpan" class="mono" placeholder="1900006321054" /></div>
+          <div><label for="llMpan">MPAN core (13 digits)</label><input id="llMpan" class="mono" placeholder="1234567890123" /></div>
           <div><label for="llLlfc">LLFC</label><input id="llLlfc" class="mono" placeholder="202" /></div>
           <div style="flex:0 0 auto;display:flex;align-items:flex-end">
             <button class="act" id="llBtn" onclick="lookupBand()">Decode</button></div>
@@ -2831,7 +2831,7 @@ const UC_REGISTERS = { single: 'single', day_night: 'day_night', eve_weekend: 'e
                        day_night_ew: 'day_night_ew' };
 
 /**
- * Which meter type a meter is priced as (CES, 7 Nov 2026: 1012780684160 priced as
+ * Which meter type a meter is priced as (CES, 7 Nov 2026: a meter priced as
  * day/night/evening-weekend when UtilityClick and the bill said Economy 7, and nothing on the
  * page could change it). Every portfolio electricity meter's type was GUESSED from the rates on
  * its last contract (rate_structure_src 'inferred_from_rates'); 112 disagree with UC's own meter
@@ -3617,14 +3617,29 @@ async function skipInbox(id, why) {
  *
  * `skip` runs on the member name BEFORE anything is decrypted or inflated, so a skipped
  * file costs nothing at all.
+ *
+ * `passwordKey` names the saved password (pricebook_mail_config.autoload_<key>_password, the
+ * row the automatic loader reads too). It is fetched when a book is loaded, and only for the
+ * pricing team (pricebook_archive_password). Never write a password here: anyone can read
+ * this page's source.
  */
 const KNOWN_ARCHIVES = [
   { label: 'E.ON Next',
     match: /(^|[^a-z])sme_pricebook.*\.zip$/i,
-    password: '0wBFk4FBMXu0Tpab',
+    passwordKey: 'eon',
     skip: (name) => /_NC\.csv$/i.test(name),
     skipWhy: 'new connection pricebooks, which CES does not quote' },
 ];
+
+/** A known archive's password from the database, asked for once per page load. */
+const _archivePasswords = {};
+async function archivePassword(known) {
+  if (_archivePasswords[known.passwordKey]) return _archivePasswords[known.passwordKey];
+  const { data, error } = await sb.rpc('pricebook_archive_password', { p_archive: known.passwordKey });
+  if (error) throw new Error(`its saved password could not be read (${error.message})`);
+  if (!data) throw new Error('no saved password came back for this login (only the pricing team can open it)');
+  return (_archivePasswords[known.passwordKey] = data);
+}
 
 /**
  * Queue dropped (or mailbox-collected) files.
@@ -3680,9 +3695,9 @@ async function addFiles(list, opts = {}) {
       }
     } else if (/\.zip$/i.test(f.name)) {
       // ── A supplier archive we already know how to open. ────────────────────────────
-      // E.ON Next password-protect their SME pricebook. The password is not a secret: it
-      // is on their broker portal and it is the same for every TPI, so it lives here
-      // rather than being typed in every month.
+      // E.ON Next password-protect their SME pricebook. The password is the same for every
+      // TPI; it is saved in the database rather than typed in every month, and fetched by
+      // archivePassword (below KNOWN_ARCHIVES) when a book like this is dropped.
       //
       // Until 1 Nov 2026 their zip was legacy ZipCrypto; from 2 Nov it is WinZip AES (the
       // "you need 7-Zip" change). JSZip reads neither, readZip in pricing-parsers.js reads
@@ -3690,8 +3705,9 @@ async function addFiles(list, opts = {}) {
       const known = KNOWN_ARCHIVES.find(a => a.match.test(f.name));
       if (known) {
         try {
+          const password = await archivePassword(known);
           const { files: members, skipped } = await PricingParsers.readZip(await f.arrayBuffer(),
-            { password: known.password, skip: known.skip });
+            { password, skip: known.skip });
           for (const m of members) {
             push({ name: baseName(m.name), zipName: f.name,
               size: m.bytes.byteLength, buf: m.bytes.buffer.slice(m.bytes.byteOffset,
@@ -4438,7 +4454,7 @@ async function removeTickedBooks(btn) {
 
 /**
  * Pause a pricebook (CES, 7 Nov 2026: "pause a pricebook quoting if they notice it does not match
- * up with portal rates"; Corona's portal would not price Gold Leaf Properties while the desk did).
+ * up with portal rates"; Corona's portal would not price one customer while the desk did).
  * A paused book stays loaded and stops quoting for everyone at once (pricebook_rates_live leaves
  * it out). The pause belongs to that book: the supplier's next book quotes again (CES's choice),
  * and Price a meter says a paused book was replaced, so its prices get checked against the portal.
@@ -5784,7 +5800,7 @@ async function autofillZones() {
   note.textContent = 'Looking up…';
   try {
     // 1 Dec 2026: the longest prefix of the FULL postcode in British Gas's and UGP's own postcode tables
-    // (pricing_gas_zone_lookup), the way their broker tools do it. N12 7HX: NT / NT2.
+    // (pricing_gas_zone_lookup), the way their broker tools do it (a North London postcode reads NT / NT2).
     const z = await QuoteExtras.gasZone(outcode + ' ' + incode);
     if (mine !== ZONE_LOOKUP) return;                 // a later keystroke already won
     if (z) {
@@ -6138,7 +6154,7 @@ function currentAnnual(k) { return contractAnnual(CURRENT, k); }
 function readStarkHhd(text, wantMpan) {
   const rows = PricingParsers.csvRows(text);
   // THE COLUMN IS FOUND BY AN EXACT HEADER, NOT A SUBSTRING. /mpan/ matches "co-MPAN-y", so
-  // the substring search picked column 0 of every real Stark file, read "Blank Table Ltd" as
+  // the substring search picked column 0 of every real Stark file, read the customer's name as
   // the MPAN, stripped it to nothing and skipped every row: this threw "no readable
   // half-hourly rows" on every genuine export. Stark's Meter Sequential header is
   // Company Name, Site Name, Online Meter Name, MPAN, Meter ID, Type, Est, Date, 00:00…
@@ -7575,11 +7591,11 @@ async function paintManagers(customerId, isStale) {
 /**
  * A company name as it should read on a document.
  *
- * 158 of the 562 customers are held exactly as Companies House prints them — "UKO GLASS
+ * 158 of the 562 customers are held exactly as Companies House prints them — "EXAMPLE GLASS
  * LIMITED" — and that is not how CES write a customer's name on a quote or a contract
- * ("UKO Glass Limited", as every contract they have sent reads). An all-capitals name is
+ * ("Example Glass Limited", as every contract they have sent reads). An all-capitals name is
  * re-cased word by word: a word of one to three letters is taken to be initials and left as
- * it is (UKO, GS, RTM, NI), the company-form words get their usual casing (Limited, Ltd,
+ * it is (ABC, GS, RTM, NI), the company-form words get their usual casing (Limited, Ltd,
  * PLC, LLP), and the little joining words go lower-case except at the start. A name that
  * already has mixed case is somebody's deliberate spelling and is left alone.
  *
@@ -7594,7 +7610,7 @@ function tradingName(name) {
                  HOLDINGS: 'Holdings', TRUST: 'Trust', PARTNERSHIP: 'Partnership', ITS: "It's", ST: 'St', MT: 'Mt' };
   const SMALL = new Set(['AND', 'OF', 'THE', 'FOR', 'ON', 'IN', 'AT', 'BY', 'TO', 'A', 'AN', 'OR', 'T/A']);
   // Three-letter WORDS, which a Companies House name is full of, as against three-letter
-  // initials (UKO, MSN, RTM). Anything short and not listed here is taken to be initials.
+  // initials (ABC, MSN, RTM). Anything short and not listed here is taken to be initials.
   const WORDS = new Set(('TEA SON INN BAR CAR DAY SPA GYM HUB ART SUN SEA BOX DOG CAT TOP PET VAN NEW OLD BIG RED ONE TWO SIX TEN '
     + 'AGE AID AIR ALL ARM BAY BED BEE BIN BUS CAB CAP COW CUP CUT DEN DRY EGG END EYE FAN FAR FEW FIT FIX FLY FOX FUN GAS GEM GIN '
     + 'GUM HAT HAY HEN HIP HOP HOT HUT ICE INK JAM JAR JET JOB JOY KEY KID KIT LAB LAD LAW LEG LOG LOT LOW MAN MAP MAT MIX MUD NET '
@@ -7614,7 +7630,7 @@ function tradingName(name) {
     else if (KEEP.has(bare)) core = bare;
     else if (SMALL.has(bare)) core = first ? bare.charAt(0) + bare.slice(1).toLowerCase() : bare.toLowerCase();
     else if (/^\d/.test(bare)) core = bare;                                 // "22", "83", "1ST"
-    else if (letters.length <= 3 && /^[A-Z&]+$/.test(bare) && !WORDS.has(bare)) core = bare;   // initials: UKO, GS, MSN, J&S
+    else if (letters.length <= 3 && /^[A-Z&]+$/.test(bare) && !WORDS.has(bare)) core = bare;   // initials: ABC, GS, MSN, J&S
     else core = bare.toLowerCase()
                     .replace(/(^|[-&/])([a-z])/g, (x, a, b) => a + b.toUpperCase())      // Hi-Tech, J&S, A/B
                     .replace(/(['’])([a-z])(?=[a-z])/g, (x, a, b) => a + b.toUpperCase()) // O'Dell, but Mary's
@@ -8595,7 +8611,7 @@ function imageData(src) {
 /**
  * The customer's quote sheet, in CES's own format.
  *
- * Modelled line for line on the sheets CES already send (Eight White Ltd, 27 Jan 2026):
+ * Modelled line for line on the sheets CES already send (one customer's, 27 Jan 2026):
  * landscape A4, the market-fluctuation declaration at the top, the supply and the CES
  * contact block side by side, one table of deals with the CURRENT CONTRACT pinned first,
  * and the commissions disclosure on its own final page.
@@ -9062,7 +9078,7 @@ async function quotePdf(ctx, opt) {
       ...COMMISSION_DISCLOSURE_TAIL,
     ];
     // The whole statement — title and paragraphs — sits in one ruled box, as it does on the
-    // sheets CES already send (Eight White: a framed block centred on the final page).
+    // sheets CES already send (one customer's: a framed block centred on the final page).
     // Measure the wrapped text first, draw the frame, then the text inside it.
     doc.setFont(F, 'normal'); doc.setFontSize(9.5); doc.setTextColor(...INK);
     const PAD = 8, BX = M + 16, BW = W - 2 * M - 32, TEXT_W = BW - 2 * PAD, LH = 4.6, GAP = 4, TITLE_H = 14;

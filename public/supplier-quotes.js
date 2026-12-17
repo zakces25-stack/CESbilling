@@ -195,7 +195,7 @@
    * export writes "N/A" in that column) is read whole, because those are one meter per file.
    *
    * THE COLUMN IS FOUND BY AN EXACT HEADER, NOT A SUBSTRING. `/mpan/` matches "co-MPAN-y", so
-   * a plain substring search picked column 0 of every real Stark file, read "Blank Table Ltd"
+   * a plain substring search picked column 0 of every real Stark file, read the customer's name
    * as the MPAN, stripped it to an empty string and skipped every row: the drop threw "no
    * readable half-hourly rows" on every genuine export. Real header, from Stark's Meter
    * Sequential CSV: Company Name, Site Name, Online Meter Name, MPAN, Meter ID, Type, Est, Date, 00:00…

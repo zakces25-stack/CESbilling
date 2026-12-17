@@ -104,9 +104,9 @@
      NAMES: a short customer ID / username from the company name, and the client a basket
      belongs to, read from the basket's name (flex_baskets.customer is empty on every row).
      --------------------------------------------------------------------------------------- */
-  // Legal and filler words that never identify a client. "Country Court Care Homes" ->
-  // countrycourt, "Orida Corporation Ltd" -> orida, "Pulsant Limited" -> pulsant: the three
-  // ids CES chose by hand before this page existed.
+  // Legal and filler words that never identify a client: "Acme Care Homes" -> acmecare,
+  // "Example Corporation Ltd" -> example, "Sample Limited" -> sample, the way CES chose the
+  // first client ids by hand before this page existed.
   var LEGAL = { ltd: 1, limited: 1, plc: 1, llp: 1, lp: 1, llc: 1, inc: 1, corp: 1, corporation: 1, co: 1,
     company: 1, group: 1, holdings: 1, holding: 1, uk: 1, the: 1, and: 1 };
   function words(s) {
@@ -119,8 +119,8 @@
     if (!kept.length) kept = w;
     return kept.slice(0, 2).join('').slice(0, 40);
   }
-  // A basket's name runs client first, then supplier and commodity: "Excelcare BGS Power
-  // Basket", "Trigon Snacks SEFE Gas Basket", "Brayford Power BGS". Everything before the
+  // A basket's name runs client first, then supplier and commodity: "Acme BGS Power
+  // Basket", "Example Foods SEFE Gas Basket", "Sample Power BGS". Everything before the
   // first supplier / commodity / filler word is the client.
   var STOP = { bgs: 1, sefe: 1, te: 1, total: 1, totalenergies: 1, edf: 1, eon: 1, npower: 1, corona: 1, sse: 1,
     shell: 1, brook: 1, green: 1, power: 1, gas: 1, elec: 1, electric: 1, electricity: 1, basket: 1, baskets: 1,

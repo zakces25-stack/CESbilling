@@ -237,7 +237,7 @@
   //   INTERIOR — the month prices 1, 2 and 4 but not 3. That is a rung inside a ladder
   //              the month is already climbing: the volume T3 would have bought is
   //              still intended, so it COUNTS and lands on T4. Until round 39 it was
-  //              dropped, and CCCH's Nov-26 T4 asked 55% of baseload instead of 75%.
+  //              dropped, and one client's Nov-26 T4 asked 55% of baseload instead of 75%.
   //
   // Each column keeps its own rule. Omit `t` and the month-agnostic sum from column 1
   // is returned, which is what a caller asking "what would this column ask of a full
@@ -466,7 +466,7 @@
        ROUND 39 — A BLANK TARGET COLUMN DOES NOT SWALLOW ITS RUNG. The ladder is
        cumulative. A season that prices T1, T2 and T4 but not T3 still means to reach
        T4's level, so the volume T3 would have bought carries to T4 rather than falling
-       through to the at-market closer. Until that round it fell through, and CCCH's
+       through to the at-market closer. Until that round it fell through, and one client's
        Nov-26 modelled at 112.95 against a hand-worked 95.95.
 
        `carry` only ever moves volume between rungs of the SAME ladder:

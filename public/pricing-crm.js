@@ -940,8 +940,8 @@
 
         var addr = function (a, pc) { return [a, pc].filter(Boolean).join(', '); };
         var facts = [
-          // 7 Nov 2026: the pricing team can give a customer to someone else on the desk (CES: Thaxted
-          // Primary School is Zak's); the change survives every UtilityClick import.
+          // 7 Nov 2026: the pricing team can give a customer to someone else on the desk (CES: one school
+          // was given to Zak); the change survives every UtilityClick import.
           '<span id="coAm">' + (c.account_manager ? 'Account manager <b>' + esc(c.account_manager) + '</b>' : 'No account manager') +
             (RO ? '' : ' <button class="crm-link" id="coAmEdit" style="font-size:12px;font-weight:700">change</button>') +
             '<span id="coAmNote"></span></span>',

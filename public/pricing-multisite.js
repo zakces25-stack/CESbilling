@@ -24,7 +24,7 @@
  *        template holds repeats the template's last one.
  *
  *        17 Dec 2026 (CES): "a separate tab showing the cheapest supplier mix ... it should select the cheapest
- *        supplier for each term ... format as I have" (Zak's hand-made tab on a Cedarmore gas multisite). The NHH and
+ *        supplier for each term ... format as I have" (Zak's hand-made tab on a customer's gas multisite). The NHH and
  *        gas workbooks get a second sheet, "Cheapest supplier mix": the site columns and the current contract as on
  *        the first sheet, then for each term ONE block shaped like the current contract (supplier, its rates, Total
  *        Cost) holding, for every meter, whichever supplier on that term's sheet costs least for it, with Total Cost
@@ -159,7 +159,7 @@
       siteRows: 4, vsRow: true,    // rows 5-8 in the first block
       footer: 31,                  // PLEASE NOTE and the commission paragraph
       supStart: 16, supWidth: 6, supBlocks: 9,       // P..BQ: nine suppliers of six columns
-      // NHH has no capacity charge: CES's own Cedarmore multisite hid H (KVA), L and every supplier's capacity
+      // NHH has no capacity charge: CES's own NHH multisite for one customer hid H (KVA), L and every supplier's capacity
       // column (the FITs columns are hidden in the template already). "simply hide the kva row".
       hideCols: [8, 12], hideSupOffsets: [2],
       col: { mpan: 2, top: 3, start: 4, site: 5, day: 6, night: 7, kva: 8,
@@ -181,7 +181,7 @@
       mix: true,
     },
     // 15 Dec 2026 (CES): "for any eve/weekend meter please use the attached multisite formatting" (Elec Multisite
-    // 3 rates, the Bournemouth Maemar Hotel sheet). Day, Night and Ev/Wkend EAC; the current contract with its own
+    // 3 rates, a hotel's sheet). Day, Night and Ev/Wkend EAC; the current contract with its own
     // FITs column; five supplier blocks of Day, Night, Ev/Wkend, Standing Charge and Total; no Vs Current row; a
     // first and a last site row only; no commission sentence in its note.
     three: {
@@ -674,7 +674,7 @@
       L.hideCols.forEach(hide);
       for (var j2 = 0; j2 < S; j2++) L.hideSupOffsets.forEach(function (o) { hide(supCol(j2, o)); });
       // Columns that grow to their longest text, never narrower than CES made them. The 3-rate sheet's site column is
-      // 31 wide and cut "91- 95 West Hill Road, Bournemouth, BH2 5PQ" off at the date; its current-supplier column
+      // 31 wide and cut a long address ("91-95 Example Road, Exampletown, EX1 1AA") off at the date; its current-supplier column
       // is 11 wide, which CES's "Crown" fits and "Crown Gas & Power" does not (it wrapped over the row below).
       (L.fit || []).forEach(function (fc) {
         var col = fc[0], per = fc[1], key = fc[2], longest = 0;
@@ -791,7 +791,7 @@
       edits['xl/worksheets/sheet1.xml'] = head + body + tail;
 
       // ── 17 Dec 2026 (CES): the "Cheapest supplier mix" tab ─────────────────────────────────────────
-      // Zak's hand-made tab on a Cedarmore gas multisite, measured: for every term and every meter, the supplier on
+      // Zak's hand-made tab on a customer's gas multisite, measured: for every term and every meter, the supplier on
       // that term's sheet with the lowest Total Cost for that meter (a supplier that cannot price every meter counts
       // for the ones it can), its rates, and the same Total Cost formula; then Total Cost and Vs Current. The site
       // columns and the current contract are the first sheet's, row for row. The block is the current contract's own
@@ -1614,9 +1614,9 @@
       markStale();
     };
     /**
-     * The site as CES write it on a multisite ("Cedarmore Court, 2 Church Lane, Chislehurst, Kent, BR7 5PE"): the
-     * building from the site name ("Cedarmore Court - 2 Church Lane"), then the address. A site name that is only the
-     * customer's own name ("Minds Ltd - 72 High Road") adds nothing and is left off.
+     * The site as CES write it on a multisite ("Example House, 2 Church Lane, Exampletown, Kent, EX1 1AA"): the
+     * building from the site name ("Example House - 2 Church Lane"), then the address. A site name that is only the
+     * customer's own name ("Example Ltd - 72 High Road") adds nothing and is left off.
      */
     var siteText = function (name, address, postcode, customer) {
       var addr = String(address || '').trim(), nm = String(name || '').trim(), parts = [];

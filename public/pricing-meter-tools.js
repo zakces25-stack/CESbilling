@@ -93,7 +93,7 @@
     return { id: d, fuel: null, ok: false };
   }
 
-  /** A UK postcode written the usual way ("dy20uw" -> "DY2 0UW"); anything that is not one, upper-cased as typed. */
+  /** A UK postcode written the usual way ("sw1a1aa" -> "SW1A 1AA"); anything that is not one, upper-cased as typed. */
   function normPostcode(v) {
     var s = str(v).toUpperCase().replace(/\s+/g, ' ').trim();
     if (!s) return null;
@@ -160,7 +160,7 @@
   var PLACE = /\b(LTD|LIMITED|PLC|LLP|CIC|GROUP|COMPANY|HOLDINGS|TRUST|HOUSE|FARM|HALL|CENTRE|CENTER|SCHOOL|ACADEMY|COLLEGE|CHURCH|HOTEL|PUB|INN|CLUB|SURGERY|STORES?|SHOP|GARAGE|WORKS|MILL|DEPOT|WAREHOUSE|OFFICES?|BUILDING|MARINA)\b/i;
   /**
    * TotalEnergies' address is "building, number street, town" with the empty parts left out. The building is the
-   * nearest thing it has to a site name ("AMBIENCE FURNITURE LTD, PEARTREE LANE, DUDLEY"), so with three parts the
+   * nearest thing it has to a site name ("EXAMPLE TRADING LTD, HIGH STREET, EXAMPLETOWN"), so with three parts the
    * first is the site name; with two, only when it reads like a business or a building.
    */
   function splitAddress(address) {

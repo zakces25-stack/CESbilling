@@ -20,7 +20,7 @@
  *   data-ps-class="..."    classes for the button or links, so they look like the page's own
  * A login with one portal sees nothing. Anything that goes wrong here leaves the page as it was.
  *
- * 29 Nov 2026 (CES): a customer with both the billing portal and the flex client portal (Pulsant, for one) gets ONE
+ * 29 Nov 2026 (CES): a customer with both the billing portal and the flex client portal gets ONE
  * button instead of the Portals menu, in the same top-right spot on both pages:
  *   on the flex client portal  "Switch to billing portal"
  *   on the billing portal      "Flexible trading portal"

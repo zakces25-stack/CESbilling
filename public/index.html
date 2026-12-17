@@ -77,7 +77,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#2f3d7e">
-  <meta name="build" content="index 2026-12-17c" /><!-- bump on every push -->
+  <meta name="build" content="index 2026-12-17d" /><!-- bump on every push -->
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -2543,7 +2543,7 @@
               <h3 style="font-size:14px;font-weight:800;margin-bottom:12px;" id="bkMeterFormTitle">Add a meter</h3>
               <input type="hidden" id="bkEditId" value="" />
               <div class="form-row-2">
-                <div class="form-group"><label>MPAN / MPRN / SPID</label><input type="text" id="bkMpan" placeholder="2700003386823" /></div>
+                <div class="form-group"><label>MPAN / MPRN / SPID</label><input type="text" id="bkMpan" placeholder="1234567890123" /></div>
                 <div class="form-group"><label>Supplier</label><input type="text" id="bkSupplier" placeholder="Marble Power" /></div>
               </div>
               <div class="form-row-2">
@@ -2913,7 +2913,7 @@
                 <h3 style="font-size:14px;font-weight:800;margin-bottom:12px;" id="metersFormTitle">Add a meter</h3>
                 <input type="hidden" id="mEditId" value="" />
                 <div class="form-row-2">
-                  <div class="form-group"><label>MPAN / MPRN / SPID</label><input type="text" id="mMpan" placeholder="2700003386823" /></div>
+                  <div class="form-group"><label>MPAN / MPRN / SPID</label><input type="text" id="mMpan" placeholder="1234567890123" /></div>
                   <div class="form-group"><label>Supplier</label><input type="text" id="mSupplier" placeholder="Marble Power" /></div>
                 </div>
                 <div class="form-row-2">
@@ -3908,7 +3908,7 @@
     function bkDownloadTemplate() {
       if (typeof XLSX === 'undefined') { alert('Spreadsheet library still loading — try again in a second.'); return; }
       var examples = [
-        ['1050002996278','Marble Power','electricity','HH','10','072',120,380280,'',21.48,18.20,'',794.0,6.25,'2026-09-30','Day/Night (2-rate): fill Day + Night, leave Unit blank.'],
+        ['1122334455667','Marble Power','electricity','HH','10','072',120,380280,'',21.48,18.20,'',794.0,6.25,'2026-09-30','Day/Night (2-rate): fill Day + Night, leave Unit blank.'],
         ['1234567890123','Example Supplier','electricity','NHH','11','123','',25000,12.50,'','','',45.0,'','2027-03-31','Single rate: fill Unit only.'],
         ['9876543210987','Example Supplier','electricity','HH','12','456',200,500000,'',24.10,15.80,9.90,610.0,7.00,'2028-01-31','3-rate: Day + Night + Evening/Weekend.'],
         ['9123456','Example Gas Co','gas','','','','',300000,6.20,'','','',38.0,'','2027-09-30','Gas MPRN: Utility = gas. Unit + Standing only.'],
@@ -3982,7 +3982,7 @@
     function bkBulkTemplate() {
       if (typeof XLSX === 'undefined') { alert('Spreadsheet library still loading — try again in a second.'); return; }
       var ex = [
-        ['Acme Ltd','1050002996278','Marble Power','electricity','HH','10','072',120,380280,'',21.48,18.20,'',794.0,6.25,'2026-09-30','Day/Night (2-rate): fill Day + Night, leave Unit blank.'],
+        ['Acme Ltd','1122334455667','Marble Power','electricity','HH','10','072',120,380280,'',21.48,18.20,'',794.0,6.25,'2026-09-30','Day/Night (2-rate): fill Day + Night, leave Unit blank.'],
         ['Acme Ltd','1234567890123','Example Supplier','electricity','NHH','11','123','',25000,12.50,'','','',45.0,'','2027-03-31','Second meter, same company — repeat the company name.'],
         ['Acme Ltd','9123456','Example Gas Co','gas','','','','',300000,6.20,'','','',38.0,'','2027-09-30','Gas MPRN: set Utility to gas.'],
         ['Acme Ltd','1WA123456789','Example Water Co','water','','','','','','','','','','','','2027-04-01','Water SPID: set Utility to water. Rates optional.'],
@@ -4665,8 +4665,8 @@
     // (In-report CES error banner removed — error/resolved status now shows on the report cards.)
     // Build site rows (MPAN/SPID/MPRN → address) from a report's window.BV object.
     // ONE row per supply point (15 Dec 2026). A report lists every document, so one meter can
-    // appear twice in a month: Light Cinemas Nov-26 carried E.ON Next's final bill AND Brook
-    // Green's first bill for both Kingly Street MPANs. Two rows with the same (customer, utility,
+    // appear twice in a month: one customer's Nov-26 report carried E.ON Next's final bill AND
+    // Brook Green's first bill for two of its MPANs. Two rows with the same (customer, utility,
     // identifier) in one upsert make Postgres reject the whole batch ("ON CONFLICT DO UPDATE
     // command cannot affect row a second time", HTTP 500), so that upload failed every time.
     // The row billing the LATEST period wins, so the site shows the current supplier; a blank on
@@ -4722,7 +4722,7 @@
     }
     // Supply points in a report, not rows: a meter billed by two documents in one month (a
     // switch, a credit and re-bill) is one site. A row with no meter number still counts once.
-    // Light Cinemas Nov-26: 48 rows, 46 supply points, which is what the report's header says.
+    // One customer's Nov-26 report: 48 rows, 46 supply points, which is what its header says.
     function _countSupplyPoints(summ) {
       const seen = {};
       let n = 0;
@@ -5562,23 +5562,27 @@
     // themselves (bv_summary .site) — see _lgSite below.
     //
     // LEAGUE_SITE_MAP is an OVERRIDE only, for customers whose bills name the
-    // same site differently per utility. Blank Table is one: its electricity
-    // rows carry a full street address while its water rows carry just a town,
-    // so without the override the two would never meet in one row. Never rely
-    // on this map to supply names — an unmapped meter must still show a name.
-    var LEAGUE_SITE_MAP = {
-      '1050002996278':'Cambridge', '3017246973':'Cambridge',
-      '1050002609531':'Wisbech', '3021220002':'Wisbech',
-      '1030070867142':'Cygnet Park, Peterborough', '3021489222':'Cygnet Park, Peterborough',
-      '2700003386823':'Huntingdon (Great North Rd)', '320144345X':'Huntingdon (Great North Rd)',
-      '3300000090878':'Derby College Park', '3201574589':'Derby College Park',
-      '2500223363896':'Ram Jam, Rutland', '3201937533':'Ram Jam, Rutland',
-      '3600001009046':'Lincs Gateway, Spalding', '320204303X':'Lincs Gateway, Spalding',
-      '1414903213009':'Solihull', '3005660125':'Solihull',
-      '3300000145941':'Norwich', '3202138693':'Norwich',
-      '3400000167815':'Peterborough (Bourges/Maskew)', '3201715077':'Peterborough (Bourges/Maskew)',
-      '1470002029530':'Merry Hill'
-    };
+    // same site differently per utility. One customer's electricity rows carry
+    // a full street address while its water rows carry just a town, so without
+    // the override the two would never meet in one row. Never rely on this map
+    // to supply names: an unmapped meter must still show a name.
+    //
+    // Its entries live in the league_site_names table (17 Dec 2026), readable
+    // only by an admin or that customer's own login, and are read with the
+    // league. Never write meter numbers or site names here: anyone can read
+    // this page's source.
+    var LEAGUE_SITE_MAP = {};
+    // One customer's overrides as { meter id: site name }. A failed read leaves
+    // the names printed on the bills, which is what an unmapped meter shows.
+    async function _lgSiteNames(cid) {
+      var map = {};
+      try {
+        var r = await sb.from('league_site_names').select('meter_id, site_name').eq('customer_id', cid);
+        if (r.error) { console.warn('League site names not read: ' + r.error.message); return map; }
+        (r.data || []).forEach(function(x){ if (x.meter_id && x.site_name) map[String(x.meter_id)] = String(x.site_name); });
+      } catch (e) { console.warn('League site names not read: ' + (e && e.message)); }
+      return map;
+    }
     function _lgN(v){ v = Number(v); return isFinite(v) ? v : 0; }
     function _lgMoney(v){ return '£' + _lgN(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     function _lgNum(v, d){ d = d || 0; return _lgN(v).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }); }
@@ -5609,10 +5613,14 @@
 
     async function loadLeague(cid) {
       try {
+        var namesP = _lgSiteNames(cid);
         var res = await sb.from('reports').select('id, month, year, month_num, bv_summary')
           .eq('customer_id', cid).eq('report_type', 'bill_validation')
           .order('year', { ascending: true }).order('month_num', { ascending: true });
         var reports = (res.data || []).filter(function(r){ return r.bv_summary; });
+        // Set with nothing awaited between here and the two passes below, so a
+        // second customer's league opened meanwhile cannot swap the map mid-way.
+        LEAGUE_SITE_MAP = await namesP;
         // Pass 1 — pin ONE canonical site name per meter. The address text on a
         // bill varies month to month (postcode present one month and missing the
         // next, "FOOT ASYLUM" vs "Foot Asylum", truncated variants). Taking the
@@ -10145,7 +10153,7 @@
     }
     // ───── REPORT EMAIL (10 Dec 2026) ─────
     // Zak: "when we attach a report before we click submit provide an option to 'send email now' and
-    // select the month. I want to add ccch report, but dont want the email to be sent to them yet."
+    // select the month." A report had to go up without its customer being emailed yet.
     // Until now send-report-notification ran on EVERY validation upload, with no way to stop it. Now:
     //  - Upload Validation has "Email the customer now" (ticked by default, so everyone else's routine
     //    is unchanged) and "Month named in the email", which follows the report's Period until someone
@@ -13677,7 +13685,7 @@
       const seen = new Set();
       const sites = [];
       // Sites are grouped on the postcode, so ONE row here can cover several
-      // meters — six MPANs and an MPRN all sit at SK4 2HD for Chesire Data.
+      // meters (one customer has six MPANs and an MPRN at a single postcode).
       // Count what's behind each row so the customer can see what they're
       // ticking instead of guessing from the address alone.
       _usageSiteMix = {};

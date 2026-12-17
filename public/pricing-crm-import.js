@@ -108,7 +108,7 @@
     for (var i = 0; i < parts.length; i++) { var t = txt(parts[i]); if (t) out.push(t.replace(/,\s*$/, '')); }
     return out.length ? out.join(', ') : null;
   }
-  // 'LL616TQ' -> 'LL61 6TQ'. Gas postcodes without the space split wrongly on ' ' and a
+  // 'SW1A1AA' -> 'SW1A 1AA'. Gas postcodes without the space split wrongly on ' ' and a
   // whole postcode was being used as its own outcode (seen 8 Sep 2026).
   function postcode(v) {
     var s = txt(v);
