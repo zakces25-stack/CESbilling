@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="build" content="flex 2026-12-17a" /><!-- bump on every push -->
+<meta name="build" content="flex 2026-12-17b" /><!-- bump on every push -->
 <title>CES Flex Portal</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self';" />
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -1949,12 +1949,24 @@ button{transition:all .14s ease}
 #flexLogin .fs-navlink:focus-visible,#flexLogin .fs-menu-item:focus-visible,#flexLogin .fs-btn:focus-visible,
 #flexLogin .fs-show:focus-visible,#flexLogin .fs-foot-link:focus-visible,#flexLogin .fs-noaccess a:focus-visible{outline:2px solid #FFFFFF;outline-offset:2px}
 
-/* the market chart: decoration, two lines that climb and loop, 50 seconds a lap. No legend (Zak, 17 Dec 2026), so the
-   chart sits in the middle of the panel: the same height as before (60% of the panel), 20% clear above and below */
-#flexLogin .fs-panel{position:relative;min-height:360px;background:#141B48;border:1px solid rgba(255,255,255,.07);border-radius:20px;overflow:hidden}
+/* the right-hand panel: what the portal does, in a client's words (17 Dec 2026, from CES's "Flex Portal - Customer
+   Overview"), laid out as on the billing sign-in (a headline, one paragraph, six ticked points, the same sizes), over
+   the market chart. The chart: two lines that climb and loop, 50 seconds a lap, 20% clear of the panel's top and
+   bottom (no legend since 17 Dec). Its mask is clear up to the text column's edge (48px padding + 400px) and fades in
+   over the next 120px, so the lines come out from behind the words and never run under one. */
+#flexLogin .fs-panel{position:relative;min-height:360px;display:flex;align-items:center;padding:48px;background:#141B48;
+  border:1px solid rgba(255,255,255,.07);border-radius:20px;overflow:hidden}
+#flexLogin .fs-pitch{position:relative;z-index:1;width:100%;max-width:400px;display:flex;flex-direction:column;gap:28px}
+#flexLogin .fs-pitch-head{display:flex;flex-direction:column;gap:16px}
+#flexLogin .fs-h2{margin:0;font-size:52px;line-height:1.02;font-weight:600;letter-spacing:-0.035em;color:#FFFFFF;text-wrap:balance}
+#flexLogin .fs-pitch-text{margin:0;font-size:17px;line-height:1.55;color:#C8CCE0;text-wrap:pretty}
+#flexLogin .fs-ticks{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;border-bottom:1px solid rgba(255,255,255,.12)}
+#flexLogin .fs-ticks li{display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-top:1px solid rgba(255,255,255,.12);
+  font-size:15px;line-height:1.45;color:#E6E8F2}
+#flexLogin .fs-ticks svg{flex:none;margin-top:4px}
 #flexLogin .fs-chart{position:absolute;left:0;right:0;top:20%;bottom:20%;overflow:hidden;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%);
-  mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%)}
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,transparent 448px,#000 568px,#000 90%,transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,transparent 448px,#000 568px,#000 90%,transparent 100%)}
 #flexLogin .fs-grid{position:absolute;left:0;right:0;height:1px;background:rgba(255,255,255,.06)}
 #flexLogin .fs-grid-1{top:0}
 #flexLogin .fs-grid-2{top:33.33%}
@@ -1976,8 +1988,29 @@ button{transition:all .14s ease}
 #flexLogin .fs-clock time{font-weight:600;color:#FFFFFF;font-variant-numeric:tabular-nums}
 
 /* the design's breakpoints */
+/* 961px to 1199px wide the panel is too narrow to show the lines beside the words: the words alone, centred, as the
+   billing sign-in does with its example report at these widths */
+@media (min-width:961px) and (max-width:1199px){
+  #flexLogin .fs-panel{justify-content:center}
+  #flexLogin .fs-chart{display:none}
+}
+/* shorter windows (a 1366 x 768 laptop): a tighter text column, so it fits the panel the design gives it */
+@media (min-width:961px) and (max-height:860px){
+  #flexLogin .fs-panel{padding:32px 48px}
+  #flexLogin .fs-pitch{gap:22px}
+  #flexLogin .fs-pitch-head{gap:12px}
+  #flexLogin .fs-h2{font-size:44px}
+  #flexLogin .fs-pitch-text{font-size:16px;line-height:1.5}
+  #flexLogin .fs-ticks li{padding:8px 0}
+}
 @media (max-width:960px){
   #flexLogin .fs-main{grid-template-columns:minmax(0,1fr)}
+  #flexLogin .fs-panel{flex-direction:column;align-items:stretch;padding:40px 40px 0}
+  #flexLogin .fs-pitch{max-width:520px}
+  #flexLogin .fs-chart{position:relative;top:auto;bottom:auto;left:auto;right:auto;flex:none;height:220px;margin:24px -40px 0;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%)}
+  #flexLogin .fs-grid-1{display:none}
 }
 @media (max-width:640px){
   #flexLogin .fs-header{padding:8px 16px}
@@ -1988,6 +2021,9 @@ button{transition:all .14s ease}
   #flexLogin .fs-main{padding:12px;gap:12px}
   #flexLogin .fs-signin{padding:24px 12px 32px}
   #flexLogin .fs-foot{padding:8px 16px 16px}
+  #flexLogin .fs-panel{padding:36px 24px 0}
+  #flexLogin .fs-h2{font-size:40px}
+  #flexLogin .fs-chart{height:200px;margin:16px -24px 0}
 }
 @media (max-width:420px){
   #flexLogin .fs-brandname,#flexLogin .fs-divider{display:none}
@@ -2087,9 +2123,24 @@ button{transition:all .14s ease}
         </div>
       </section>
 
-      <!-- the market chart: decoration only (no words since 17 Dec 2026), so hidden from screen readers -->
-      <div class="fs-panel" aria-hidden="true">
-        <div class="fs-chart">
+      <!-- what the portal does, in a client's words (17 Dec 2026, from CES's "Flex Portal - Customer Overview"), over the
+           market chart. The words are read; the chart is decoration, so hidden from screen readers. -->
+      <section class="fs-panel" aria-labelledby="fsPanelTitle">
+        <div class="fs-pitch">
+          <div class="fs-pitch-head">
+            <h2 class="fs-h2" id="fsPanelTitle">Your baskets,<br>at a glance.</h2>
+            <p class="fs-pitch-text">Live visibility of your flexible gas and power contracts. See what you have secured, what you paid and what the rest would cost at today&rsquo;s prices.</p>
+          </div>
+          <ul class="fs-ticks">
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Cover and average price for every basket</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Projected all-in delivered rates in p/kWh</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Simulate target prices before you buy</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Buying targets tracked month by month</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Every trade, season by season</span></li>
+            <li><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Day-ahead prices and weekly market reports</span></li>
+          </ul>
+        </div>
+        <div class="fs-chart" aria-hidden="true">
           <div class="fs-grid fs-grid-1"></div>
           <div class="fs-grid fs-grid-2"></div>
           <div class="fs-grid fs-grid-3"></div>
@@ -2098,7 +2149,7 @@ button{transition:all .14s ease}
             <svg viewBox="0 0 2000 1200" preserveAspectRatio="none" focusable="false"><path d="M0,1119.7 L20.8,1123.8 L41.7,1126.2 L62.5,1131.2 L83.3,1107.6 L104.2,1094 L125,1078.9 L145.8,1067.6 L166.7,1051.2 L187.5,1050.6 L208.3,1054.1 L229.2,1053.1 L250,1069.5 L270.8,1072.2 L291.7,1059.6 L312.5,1041.1 L333.3,1028 L354.2,1024.6 L375,1030.8 L395.8,1022.7 L416.7,1033.3 L437.5,1036.7 L458.3,1018.3 L479.2,1014 L500,1002.1 L520.8,998.8 L541.7,992.7 L562.5,993.7 L583.3,995.9 L604.2,974.8 L625,971.1 L645.8,969.2 L666.7,971.1 L687.5,947.4 L708.3,960.4 L729.2,963 L750,969.9 L770.8,967.8 L791.7,973.2 L812.5,976.8 L833.3,987 L854.2,980.9 L875,973 L895.8,968.3 L916.7,957.5 L937.5,956.6 L958.3,945.4 L979.2,920.3 L1000,909.7 L1020.8,913.8 L1041.7,916.2 L1062.5,921.2 L1083.3,897.6 L1104.2,884 L1125,868.9 L1145.8,857.6 L1166.7,841.2 L1187.5,840.6 L1208.3,844.1 L1229.2,843.1 L1250,859.5 L1270.8,862.2 L1291.7,849.6 L1312.5,831.1 L1333.3,818 L1354.2,814.6 L1375,820.8 L1395.8,812.7 L1416.7,823.3 L1437.5,826.7 L1458.3,808.3 L1479.2,804 L1500,792.1 L1520.8,788.8 L1541.7,782.7 L1562.5,783.7 L1583.3,785.9 L1604.2,764.8 L1625,761.1 L1645.8,759.2 L1666.7,761.1 L1687.5,737.4 L1708.3,750.4 L1729.2,753 L1750,759.9 L1770.8,757.8 L1791.7,763.2 L1812.5,766.8 L1833.3,777 L1854.2,770.9 L1875,763 L1895.8,758.3 L1916.7,747.5 L1937.5,746.6 L1958.3,735.4 L1979.2,710.3 L2000,699.7" fill="none" stroke="#7B93F0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path><path d="M0,1001.1 L20.8,1016.9 L41.7,1007.6 L62.5,1005 L83.3,1004.7 L104.2,992.4 L125,971.9 L145.8,963.3 L166.7,963.7 L187.5,967.6 L208.3,962.4 L229.2,964.6 L250,967.5 L270.8,950.9 L291.7,944.4 L312.5,923.4 L333.3,901.7 L354.2,896.7 L375,915.4 L395.8,919.5 L416.7,923 L437.5,937.8 L458.3,921.5 L479.2,901.2 L500,866 L520.8,883 L541.7,861.2 L562.5,838.8 L583.3,825.4 L604.2,814.6 L625,803.8 L645.8,814 L666.7,819.6 L687.5,806.3 L708.3,814.7 L729.2,801.3 L750,798.6 L770.8,815 L791.7,801.8 L812.5,807.8 L833.3,820.5 L854.2,817.8 L875,809.9 L895.8,798.9 L916.7,798.8 L937.5,807.6 L958.3,818.1 L979.2,806.2 L1000,791.1 L1020.8,806.9 L1041.7,797.6 L1062.5,795 L1083.3,794.7 L1104.2,782.4 L1125,761.9 L1145.8,753.3 L1166.7,753.7 L1187.5,757.6 L1208.3,752.4 L1229.2,754.6 L1250,757.5 L1270.8,740.9 L1291.7,734.4 L1312.5,713.4 L1333.3,691.7 L1354.2,686.7 L1375,705.4 L1395.8,709.5 L1416.7,713 L1437.5,727.8 L1458.3,711.5 L1479.2,691.2 L1500,656 L1520.8,673 L1541.7,651.2 L1562.5,628.8 L1583.3,615.4 L1604.2,604.6 L1625,593.8 L1645.8,604 L1666.7,609.6 L1687.5,596.3 L1708.3,604.7 L1729.2,591.3 L1750,588.6 L1770.8,605 L1791.7,591.8 L1812.5,597.8 L1833.3,610.5 L1854.2,607.8 L1875,599.9 L1895.8,588.9 L1916.7,588.8 L1937.5,597.6 L1958.3,608.1 L1979.2,596.2 L2000,581.1" fill="none" stroke="#A3D45B" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path></svg>
           </div>
         </div>
-      </div>
+      </section>
     </main>
 
     <!-- the sign-in page's own footer row (clients sign in here too, so the Privacy Policy, not the staff policy) -->
