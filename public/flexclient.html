@@ -649,6 +649,69 @@ table tbody tr:hover td.achieved-cell{background:#8fe3a6;color:var(--navy-900)}
   color:var(--accent);letter-spacing:.03em;margin-left:6px}
 .hit{color:var(--positive-700);font-weight:700}
 
+/* ── ROUND 54: THE DISCLAIMERS ───────────────────────────────────────────────
+   The approved wording (CES Flex Portal Disclaimers.docx, 18 Dec 2026) in three places:
+   the short text for the selected source beside the Market Price Source toggles, the same
+   text under the Positions table, and the full six-section panel either link opens.
+
+   RED IN THE APPROVED DOCUMENT MEANS EMPHASIS, and it is carried to the screen, the print
+   and the workbook. The document's own #EE0000 measures 3.35:1 on this page's navy
+   (--surface #1b2540), under the 4.5:1 body text needs, so the screen uses #ff6b6b
+   (measured 5.46:1 on --surface, 6.79:1 on --bg). Print uses #c00000, 6.48:1 on white.
+   The workbook uses FFEE0000, the document's value exactly.
+
+   The short text is NOT hidden on a phone. The grey hint it replaces was (below 560px), so
+   until this round a phone showed no caveat on the source bar at all. Below 900px it drops
+   under the toggles, full width, with a rule above it instead of beside it. */
+.srcbar .srcctl{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.srcbar .srcdisc{flex:1 1 0;min-width:0;margin-left:10px;padding:2px 0 2px 18px;
+  border-left:2px solid var(--line-strong)}
+@media (max-width:900px){
+  .srcbar .srcdisc{flex-basis:100%;margin:4px 0 0;padding:12px 0 2px;border-left:0;
+    border-top:1px solid var(--line)}
+}
+.srcdisc p,.disc-foot p{margin:0}
+.srcdisc .disc-text{font-size:var(--t-sm);line-height:1.6;color:var(--ink-2)}
+.disc-more{margin-top:7px !important}
+.disc-em{color:#ff6b6b}
+/* The links are buttons: they open and shut something on this page and go nowhere. Styled
+   as links because that is what the approved document shows. */
+.disc-link,.disc-close{display:inline;min-height:0;margin:0;padding:0;border:0;background:none;
+  font:inherit;font-weight:700;color:var(--accent);text-decoration:underline;
+  text-underline-offset:3px;text-align:left;cursor:pointer}
+.disc-link:hover,.disc-close:hover{text-decoration-thickness:2px}
+.disc-panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);
+  padding:18px 22px 6px;margin:0 0 16px}
+.disc-foot + .disc-panel{margin-top:14px}
+.disc-panel[hidden]{display:none}
+.disc-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;padding-bottom:12px;
+  margin-bottom:14px;border-bottom:1px solid var(--line)}
+.disc-head h3{font-size:var(--t-lg);line-height:1.3}
+.disc-src{font-size:var(--t-xs);color:var(--ink-3);letter-spacing:.02em}
+.disc-close{margin-left:auto;font-size:var(--t-sm)}
+/* Two columns on a laptop, one on a phone: at least 340px a column, at most two. */
+.disc-body{columns:2 340px;column-gap:40px}
+.disc-sec{break-inside:avoid;margin:0 0 12px}
+.disc-sec h4{margin:0 0 7px;font-family:var(--font-body);font-size:var(--t-base);
+  font-weight:700;color:var(--accent)}
+.disc-sec p,.disc-sec ul{margin:0 0 10px;font-size:var(--t-sm);line-height:1.6;color:var(--ink-2)}
+.disc-sec ul{padding-left:20px}
+.disc-sec li{margin:0 0 3px}
+.disc-sec strong{color:var(--ink);font-weight:700}
+@media (max-width:640px){ .disc-panel{padding:16px 16px 4px} }
+@media print{
+  /* On paper there is nothing to press, so the full text under the table prints OPEN
+     whatever its state on screen: a PDF of this page is what gets forwarded to a finance
+     director, with no toggle on it. The copy beside the toggles and its panel are .noprint,
+     like the toggles themselves. */
+  #cxDisc-foot[hidden]{display:block !important}
+  .disc-panel{background:#fff;border:1pt solid #999;padding:10pt 12pt 2pt;break-inside:auto}
+  .disc-head{border-bottom:1pt solid #999}
+  .disc-body{columns:1}
+  .disc-sec h4,.disc-sec p,.disc-sec ul,.disc-sec strong{color:#111}
+  .disc-em{color:#c00000 !important}
+}
+
 /* ── Market Price Source ──────────────────────────────────────────────────────
    A segmented control rather than a dropdown: three options that change what every
    figure below them means should all be visible at once, with the live one obvious,
@@ -656,10 +719,8 @@ table tbody tr:hover td.achieved-cell{background:#8fe3a6;color:var(--navy-900)}
 .srcbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--surface);
   border:1px solid var(--line);border-radius:var(--r-md);padding:10px 14px;margin-bottom:14px}
 .srcbar label{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3)}
-.srcbar .srchint{font-size:var(--t-sm);color:var(--ink-3);margin-left:auto}
-/* The hint is a nicety, and on a phone it is a third row on the bar. The buttons say
-   what they do; the note under the table says the rest. */
-@media (max-width:560px){ .srcbar .srchint{display:none} }
+/* The grey hint that sat here (.srchint, hidden below 560px) was replaced in round 54 by
+   the approved short disclaimer, .srcdisc, styled in the ROUND 54 block above. */
 .cx-mkt-src{display:inline-flex;border:1.5px solid var(--line-strong);border-radius:999px;
   overflow:hidden;background:var(--surface-2)}
 .cx-mkt-src button{border:0;background:transparent;font-family:var(--font-body);
@@ -1688,6 +1749,206 @@ function applyFilters(rows){
   });
 }
 
+/* ── ROUND 54: THE CLIENT-PORTAL DISCLAIMERS ─────────────────────────────────
+   The approved wording, held ONCE. The source bar, the note under the Positions table,
+   the full panel, the printout and the workbook all read these strings, so the words
+   cannot drift apart between them.
+
+   Taken from "CES Flex Portal Disclaimers.docx" (approved by Daniel, 18 Dec 2026) by
+   extract_wording.py, not retyped. Two marks inside the strings:
+     {{ }}   red in the approved document: emphasis on screen, in print and in the file
+     ** **   bold in the approved document
+   cxEm turns them into HTML, cxPlain takes them out, cxXlRuns makes ExcelJS rich text.
+   To change the words, change the Word document and run the extractor again.
+
+   The short text follows the Market Price Source; the full text does not. The full panel
+   shows the electricity AND the gas charge lists on every basket (Daniel, 17 Dec). */
+const CX_DISC = {
+  "mini": {
+    "te": "Market prices are indicative commodity prices provided by a flexible energy supplier and updated every working day. The delivered rates shown are estimates based on Mark-to-Market (MtM) positions and applicable third-party charges. {{CES accepts no liability for any differences between the estimated and actual invoiced rates. Such differences may arise from variations between indicative and actual prices or third-party charges, as well as intra-day market price movements.}}",
+    "marex": "Market prices are an average of prices as shown on the Marex trading platform captured every working day. The delivered rates shown are estimates based on Mark-to-Market (MtM) positions and applicable third-party charges. {{CES accepts no liability for any differences between the estimated and actual invoiced rates. Such differences may arise from variations between indicative and actual prices or third-party charges, as well as intra-day market price movements.}}",
+    "sim": "Market prices can be manually adjusted to simulate the estimated mark-to-market (MtM) and delivered prices that would apply if trades were executed at chosen price levels. Any prices manually entered or amended are hypothetical and do not reflect live market conditions. {{CES accepts no liability for any differences between the estimated and actual invoiced rates or third-party charges.}}"
+  },
+  "link": "Click here for full details on how these prices and delivered rates are estimated.",
+  "full": [
+    {
+      "h": "How Are Market Prices Calculated?",
+      "blocks": [
+        "The market prices displayed in your position tables are indicative prices sourced from either Marex or an active flexible energy supplier, depending on the selected pricing source. {{Actual tradable prices will vary depending on the supplier, volumes being traded and prevailing market liquidity.}}",
+        "When flexible purchasing targets are triggered, live market prices will be checked and the opportunity to trade will either be presented to you for approval or actioned in accordance with your agreed hedging strategy, where applicable. CES can also check live prices on request even if above targets.",
+        "The simulation tool allows you to manually enter entirely hypothetical market prices to assess alternative pricing scenarios. {{These simulated prices are independent from both indicative market prices and actual tradable prices.}}"
+      ]
+    },
+    {
+      "h": "What Influences Market Prices?",
+      "blocks": [
+        "Wholesale forward energy prices fluctuate continuously in response to a range of market fundamentals and external factors. These include, but are not limited to:",
+        [
+          "UK and European energy demand and consumption forecasts.",
+          "European gas storage levels and expected withdrawals.",
+          "Renewable generation forecasts, particularly wind and solar output.",
+          "Geopolitical developments and risks to global energy supply.",
+          "General market sentiment, trading activity and liquidity."
+        ],
+        "The prices displayed on this portal reflect the latest available data from the selected source at the time of capture. {{They do not account for subsequent intra-day market movements and may therefore differ from live prices}}."
+      ]
+    },
+    {
+      "h": "What Is Actual and What Is Estimated?",
+      "blocks": [
+        "The following elements of your energy basket are based on agreed or actual purchasing information:",
+        [
+          "**Baseload Volumes:** Agreed with your energy supplier and intended to reflect your expected consumption for each specified period, based on the information available. Any anticipated changes to your consumption should be communicated to CES promptly to ensure your purchasing strategy remains appropriate.",
+          "**Secured Volume:** The volume of energy already purchased through completed trades for your basket.",
+          "**Weighted Average Price (WAP):** The average purchase price of the energy secured to date, weighted against the volume of each completed trade."
+        ],
+        "All other pricing and cost figures displayed are valuations of your remaining open position, based on the selected market pricing source. These include:",
+        [
+          "**Open Volume and Cost:** The remaining volume of energy left unhedged from your current baseload and the estimated cost of purchasing this volume at the latest available market prices.",
+          "**Estimated Mark-to-Market (MtM) Price and Cost:** The indicative final WAP and cost for a specified period factoring the existing hedged position and WAP assuming all open volumes were traded at the latest available market prices.",
+          "**Estimated Delivered Rate and Cost:** The estimated fully delivered unit rate and cost, incorporating the MtM price and applicable estimated additional charges as detailed further below."
+        ],
+        "These estimates assume that all remaining unsecured volumes are purchased at the latest available market prices. {{They will therefore fluctuate whenever the underlying market prices are updated.}}"
+      ]
+    },
+    {
+      "h": "What Does the Delivered Rate Include?",
+      "blocks": [
+        "The estimated Delivered Rate combines the MtM commodity price, converted into p/kWh, with applicable supplier management fees, estimated non-energy charges and risk premiums to account for anticipated increases in these charges.",
+        "For electricity, estimated non-energy charges include:",
+        [
+          "Distribution Use of System (DUoS) unit charges.",
+          "Distribution and Transmission Losses.",
+          "Renewables Obligation (RO).",
+          "Contracts for Difference (CfD).",
+          "Feed-in Tariff (FiT).",
+          "Capacity Market (CM).",
+          "Balancing Services Use of System (BSUoS).",
+          "Assistance for Areas with High Electricity Distribution Costs (AAHEDC).",
+          "Nuclear Regulated Asset Base (RAB).",
+          "Energy Intensive Industries (EII) support levy."
+        ],
+        "These charges are determined and passed through by the relevant governing bodies and suppliers.",
+        "For gas, estimated non-energy charges include unidentified gas costs and transportation charges, as calculated and passed through by your gas supplier.",
+        "Although many non-energy charges are published for annual or seasonal periods, final rates are not always confirmed in advance. Some charges may only be finalised shortly before their applicable period, or even retrospectively, with subsequent adjustments reconciled at a later date. Where final rates are unavailable, estimates and appropriate forecasts are used."
+      ]
+    },
+    {
+      "h": "What Does the Delivered Rate Exclude?",
+      "blocks": [
+        "The Delivered Rate and Delivered Cost displayed on this portal represent the estimated commodity component of your flexible energy costs only. They do not include the following charges, which will be billed separately where applicable:",
+        [
+          "Transmission Network Use of System (TNUoS) and DUoS standing charges.",
+          "Supplier standing charges.",
+          "Capacity charges and excess capacity charges.",
+          "Reactive power charges.",
+          "Metering and data charges.",
+          "Climate Change Levy (CCL).",
+          "Value Added Tax (VAT).",
+          "Renewable Energy Guarantee of Origin (REGO)."
+        ],
+        "Furthermore, Delivered Costs are calculated using the agreed baseload volumes displayed in your position tables. Invoiced costs will be based on your actual consumption, which may differ from the agreed baseload volumes."
+      ]
+    },
+    {
+      "h": "In Summary",
+      "blocks": [
+        "This portal provides an indicative valuation of your energy purchasing position based on the latest available market data, completed trades, agreed baseload volumes and estimated additional charges.",
+        "The prices and costs displayed are intended to provide an informed estimate of your potential energy expenditure for monitoring, forecasting and budgeting purposes. {{They are not a formal quotation, offer to trade or invoice, and do not guarantee the prices at which future trades can be executed.}}",
+        "While CES endeavours to make these estimates as accurate as possible using the latest available market information and industry data, actual trading prices, final non-energy charges and metered consumption will vary. {{Consequently, the amounts ultimately invoiced by your energy supplier are likely to differ from the estimates shown on this portal.}}",
+        "**{{CES accepts no liability for any differences between the estimated and actual invoiced rates.}}**"
+      ]
+    }
+  ]
+};
+const CX_DISC_LINK = {
+  show: CX_DISC.link,
+  hide: 'Hide full details',
+  // In the workbook there is nothing to click. Derived from the same sentence so the two
+  // stay in step: "Click here for full details ..." becomes "See the Disclaimer sheet for
+  // full details ...".
+  xl:   CX_DISC.link.replace(/^Click here/, 'See the Disclaimer sheet')
+};
+// Open or shut, per copy: the panel under the source bar ('top') and the one under the
+// Positions table ('foot') open independently. Kept out of the markup because a source
+// change or a filter change redraws both, and an open panel should stay open.
+const CX_DISC_OPEN = { top:false, foot:false };
+
+// A marked string as runs, [{ t, em, b }]. One parser behind all three outputs, so the
+// screen, the print and the file cannot disagree about which words are emphasised.
+function cxDiscSegs(s){
+  const out = [];
+  let em = false, b = false, buf = '';
+  const flush = () => { if(buf){ out.push({ t:buf, em:em, b:b }); buf = ''; } };
+  for(let i = 0; i < s.length; ){
+    const two = s.substr(i, 2);
+    if(two === '{{' || two === '}}'){ flush(); em = (two === '{{'); i += 2; continue; }
+    if(two === '**'){ flush(); b = !b; i += 2; continue; }
+    buf += s[i]; i++;
+  }
+  flush();
+  return out;
+}
+function cxEm(s){
+  return cxDiscSegs(String(s == null ? '' : s)).map(g => {
+    let h = esc(g.t);
+    if(g.em) h = '<span class="disc-em">' + h + '</span>';
+    if(g.b)  h = '<strong>' + h + '</strong>';
+    return h;
+  }).join('');
+}
+function cxPlain(s){ return cxDiscSegs(String(s == null ? '' : s)).map(g => g.t).join(''); }
+const CX_XL_RED = 'FFEE0000';          // the approved document's red, exactly
+function cxXlRuns(s, base){
+  return cxDiscSegs(String(s == null ? '' : s)).map(g => {
+    const font = Object.assign({}, base || {});
+    if(g.b)  font.bold = true;
+    if(g.em) font.color = { argb: CX_XL_RED };
+    return { text: g.t, font: font };
+  });
+}
+function cxDiscMini(){ return CX_DISC.mini[CX_MKT_SRC] || CX_DISC.mini[CX_SRC_DEFAULT]; }
+function cxDiscLinkHtml(where){
+  const open = !!CX_DISC_OPEN[where];
+  return `<button type="button" class="disc-link" data-disc="${where}" aria-controls="cxDisc-${where}"`
+    + ` aria-expanded="${open ? 'true' : 'false'}">${esc(open ? CX_DISC_LINK.hide : CX_DISC_LINK.show)}</button>`;
+}
+function cxDiscBodyHtml(){
+  return CX_DISC.full.map(sec => `<section class="disc-sec"><h4>${esc(sec.h)}</h4>`
+    + sec.blocks.map(bl => Array.isArray(bl)
+        ? '<ul>' + bl.map(li => '<li>' + cxEm(li) + '</li>').join('') + '</ul>'
+        : '<p>' + cxEm(bl) + '</p>').join('')
+    + '</section>').join('');
+}
+// The top copy is .noprint like the toggles it sits under; the foot copy prints, open.
+function cxDiscPanelHtml(where){
+  const open = !!CX_DISC_OPEN[where];
+  return `<div class="disc-panel${where === 'top' ? ' noprint' : ''}" id="cxDisc-${where}" role="region"`
+    + ` aria-labelledby="cxDisc-${where}-h"${open ? '' : ' hidden'}>`
+    + `<div class="disc-head"><h3 id="cxDisc-${where}-h">How the figures on this portal are estimated</h3>`
+    + `<span class="disc-src">Market price source: ${esc(cxSrc().label)}</span>`
+    + `<button type="button" class="disc-close noprint" data-disc-close="${where}">Close</button></div>`
+    + `<div class="disc-body">${cxDiscBodyHtml()}</div></div>`;
+}
+// Opens and shuts one copy in place, without redrawing the basket: a redraw would move the
+// page, rebuild the table and shut an open season menu, all to show a paragraph of text.
+function cxWireDisc(root, where){
+  if(!root) return;
+  const panel = root.querySelector('#cxDisc-' + where);
+  const link  = root.querySelector('[data-disc="' + where + '"]');
+  if(!panel || !link) return;
+  const set = (open, focusLink) => {
+    CX_DISC_OPEN[where] = open;
+    panel.hidden = !open;
+    link.setAttribute('aria-expanded', open ? 'true' : 'false');
+    link.textContent = open ? CX_DISC_LINK.hide : CX_DISC_LINK.show;
+    if(focusLink) link.focus();
+  };
+  link.addEventListener('click', e => { e.preventDefault(); set(!CX_DISC_OPEN[where], false); });
+  const close = root.querySelector('[data-disc-close="' + where + '"]');
+  if(close) close.addEventListener('click', e => { e.preventDefault(); set(false, true); });
+}
+
 /* ── the source control ──────────────────────────────────────────────────────
    One control, in the basket detail only. The basket LIST carries no figure that a
    curve can move — forward cover, secured and forecast volumes and the secured WAP are
@@ -1741,15 +2002,21 @@ function cxSrcBarHtml(){
           ? ` &nbsp;·&nbsp; <a href="#" id="cxSimTgtClear">Clear my amended targets</a>` : ''}
         </span>
       </div>`;
+  /* ROUND 54. The grey hint on the right of this bar is replaced by the approved short
+     disclaimer for the selected source, with the link to the full text on its own line
+     beneath it. The full panel opens under the bar (after the simulation warning). */
   return `<div class="srcbar noprint">
-      <label>Market Price Source</label>
-      <span class="cx-mkt-src" role="group" aria-label="Market price source">
-        ${btn('marex')}${btn('te')}${btn('sim')}
-      </span>
-      <span class="srchint">${sim
-        ? 'Click a Market Price on the Positions tab to change it'
-        : 'Every price, cost and rate below is valued at this curve'}</span>
-    </div>${warn}`;
+      <div class="srcctl">
+        <label>Market Price Source</label>
+        <span class="cx-mkt-src" role="group" aria-label="Market price source">
+          ${btn('marex')}${btn('te')}${btn('sim')}
+        </span>
+      </div>
+      <div class="srcdisc">
+        <p class="disc-text">${cxEm(cxDiscMini())}</p>
+        <p class="disc-more">${cxDiscLinkHtml('top')}</p>
+      </div>
+    </div>${warn}${cxDiscPanelHtml('top')}`;
 }
 // Wired after the markup lands. Delegated off data-src for the same reason the basket
 // cards are: an onclick attribute is HTML-decoded before it parses as JS.
@@ -1976,7 +2243,7 @@ function basketCard(b){
           <span class="pc">${pct(pot.pct)}</span></div>
         <p class="potnote">Potential forward cover revalues each remaining month using the
           volume consumed in the equivalent month over the last ${CX_POT_LOOKBACK} months, where
-          this exceeds the current forecast. It provides an estimate of the cover required if
+          this exceeds the current forecast. It provides an estimate of your cover position if
           every meter with a contract ending part-way through the basket were extended to the
           basket end date.</p>`}
       </div>
@@ -2408,6 +2675,7 @@ function renderBasket(opts){
     <div id="subview"></div>`;
   document.getElementById('backBtn').addEventListener('click',()=>{OPEN=null;render();});
   cxWireSrcBar(el);
+  cxWireDisc(el, 'top');           // round 54: the link beside the toggles, and its panel
   const xb=document.getElementById('xlBtn');
   if(xb) xb.addEventListener('click',()=>cxDownloadXlsx(b));
   el.querySelectorAll('[data-sub]').forEach(t=>t.addEventListener('click',()=>{SUB=t.dataset.sub;renderBasket();}));
@@ -2436,58 +2704,10 @@ function renderSub(){
   R(b,host);
 }
 
-/* The one note left under a basket table. The unit and row-count captions were removed
-   after the 17 Sep review with Dan (the headings already carry the units); this one stays
-   because it has to say which figures are marks rather than money that has been spent.
-
-   Two versions, because the two places have nothing in common: the screen has to fit a phone,
-   the spreadsheet has a whole cell to itself. Reword BOTH when the wording changes.
-
-   Plain text only: both are escaped before they reach the page, so an HTML entity would print
-   literally. Straight apostrophes are fine; a double quote would end the string. */
-// On screen, under the table. Short on purpose: the full text below ran to 26 lines on a
-// 360px phone, which is two thirds of the screen before a single figure. This keeps what a
-// customer has to know — secured is real, open is a mark, none of it is a bill.
-const POS_NOTE = "Market Price is your supplier's indicative forward price for that month. "
-  + "Secured volume is priced at what was actually bought; everything still open is valued at "
-  + "that indicative price, so every mark-to-market and delivered figure here is an estimate that "
-  + "moves with the market. These figures are a valuation, not a quotation and not an invoice.";
-
-// In the spreadsheet, where length costs nothing and nobody is scrolling a phone. This one
-// keeps the roll-call of affected columns, which is what lets someone querying a figure find
-// it by name, and the non-energy-cost caveat behind the delivered rate.
-const POS_NOTE_XL = "Market Price is your supplier's indicative forward price for that month. "
-  + "Secured volume is priced at what was actually bought, so Weighted Average Price and Secured Cost "
-  + "are fixed; everything else is an estimate, because your open volume is valued at that indicative "
-  + "price. Open Cost, MtM Price, MtM Cost, Delivered Rate and Delivered Cost all assume the remaining "
-  + "volume is bought today. Delivered Rate is the mark-to-market price converted to p/kWh plus that "
-  + "season's non-energy costs, which are themselves subject to change, and Delivered Cost applies that "
-  + "rate to the month's full baseload. Forward prices move daily: these figures value your position "
-  + "against today's market. They are not a quotation and not an invoice, and the amounts you are "
-  + "ultimately billed will differ.";
-
-/* POS_NOTE above is written for the Indicative curve, which is the default and what a
-   customer sees unless they change it. On the other two sources its first sentence would
-   be untrue, so each gets its own note rather than the approved one being patched at
-   runtime into something nobody has read. All three say the same three things: what the
-   market price is, that secured volume is real and open volume is a mark, and that none
-   of it is a bill. */
-const POS_NOTE_MAREX = "Market Price is the wholesale forward price for that month, from the "
-  + "broker curve CES trade against, rather than your supplier's indicative price. Secured volume "
-  + "is priced at what was actually bought; everything still open is valued at that wholesale price, "
-  + "so every mark-to-market and delivered figure here is an estimate that moves with the market. "
-  + "These figures are a valuation, not a quotation and not an invoice.";
-const POS_NOTE_SIM = "Market Price is the price YOU have entered for that month, not a market "
-  + "price and not a price anyone has offered you. Secured volume is still priced at what was "
-  + "actually bought and does not move; everything still open is valued at your price, so every "
-  + "mark-to-market and delivered figure here is the result of your own assumption. Months you "
-  + "have not priced fall back to the wholesale forward price. Nothing here is a quotation or an "
-  + "invoice, and nothing you enter is visible to CES or to anyone else.";
-function cxPosNote(){
-  return CX_MKT_SRC === 'sim' ? POS_NOTE_SIM
-       : CX_MKT_SRC === 'marex' ? POS_NOTE_MAREX
-       : POS_NOTE;
-}
+/* The note under the basket table (POS_NOTE and its Marex and Simulation versions) and the
+   longer one in the spreadsheet (POS_NOTE_XL) were replaced in round 54 by the approved
+   disclaimer wording, CX_DISC, defined above the source control. One set of words now serves
+   the screen, the print and the workbook, so there is nothing here to keep in step. */
 
 /* ── the filter bar ──────────────────────────────────────────────────────────
    One builder for Positions and for Graphs, so the two can never offer different
@@ -2711,8 +2931,15 @@ function subPositions(b,host){
           // stays plain, which is what makes the marked ones mean something.
           cellClass: (c,m)=> (c.key==='mkt' && cxDisplayMkt(b,m).src==='sim') ? 'cx-sim-cell' : '' })
         + '</div>'
-        + `<p class="tablenote">${esc(cxPosNote())}</p>`
+        // Round 54: the approved short disclaimer for the selected source, the link, and the
+        // full text, which opens here in place. Positions only: the copy beside the toggles
+        // covers every tab on screen.
+        + `<div class="tablenote disc-foot"><p class="disc-text">${cxEm(cxDiscMini())}</p>`
+        + `<p class="disc-more noprint">${cxDiscLinkHtml('foot')}</p></div>`
+        + cxDiscPanelHtml('foot')
       : '<div class="empty">No months match these filters.</div>'}`;
+
+  cxWireDisc(host, 'foot');        // round 54: the link under the table, and its panel
 
   // Market Price becomes editable while Simulation is selected, and only then. On Marex
   // or Indicative it would mean editing a global curve the desk owns, which this page has
@@ -2951,9 +3178,9 @@ let _xlLib=null, _xlBusy=false, _xlTries=0;
 
 /* The file is built from whatever curve is selected, because its whole contract is that
    it cannot show a figure the portal does not. So it has to SAY which curve — a workbook
-   forwarded to a finance team arrives with no toggle on it and no way to tell. On the
-   default (Indicative) POS_NOTE_XL already describes exactly that curve, so nothing is
-   added; the other two get a sentence at the front, where it is read first. */
+   forwarded to a finance team arrives with no toggle on it and no way to tell. Since round
+   54 the approved short disclaimer for the selected source does that on all three sources
+   (cxXlNote, below); Simulation keeps round 52's warning in front of it. */
 /* ── THE THREE SIMULATION WARNINGS (round 52) ─────────────────────────────────
    A customer may now amend a price, a target, or both, so the file needs to say which —
    a single warning covering all three would be wrong in two of them. The screen carries
@@ -3013,15 +3240,80 @@ function cxXlSimNote(b){
   return 'Market Prices in this file are the Marex wholesale forward curve, not your supplier\'s '
        + 'indicative curve, and every estimated figure is valued against it. ';
 }
+/* ROUND 54. The note under the Positions sheet is the approved short disclaimer for the
+   selected source, then the pointer to the new Disclaimer sheet. On Simulation, round 52's
+   WARNING still goes in FRONT of it, because it counts what this customer amended, which
+   the approved text cannot. The old Marex sentence is gone: the approved Marex text names
+   its source itself. Plain text here; cxXlRichNote puts the red back once the sheet exists. */
+function cxXlNotePre(b){ return CX_MKT_SRC === 'sim' ? cxXlSimNote(b) : ''; }
 function cxXlNote(b){
-  const pre = CX_MKT_SRC === 'sim'
-    ? cxXlSimNote(b)
-    : CX_MKT_SRC === 'marex'
-    ? 'Market Prices in this file are the wholesale broker forward curve, not your supplier\'s '
-      + 'indicative curve, and every estimated figure is valued against it. '
-    : '';
   // xlWorkbook appends FlexCore.XL_ROUND_NOTE itself, so it is not repeated here.
-  return pre + POS_NOTE_XL;
+  return cxXlNotePre(b) + cxPlain(cxDiscMini()) + ' ' + CX_DISC_LINK.xl;
+}
+/* The Positions note again, as rich text, so the sentence that is red in the approved
+   document is red in the file. Found by its exact text, walking up from the last row. If
+   anything other than this page worded the note (an older cached flex-shared.js), nothing
+   matches and the note simply stays plain: the words are all there either way. */
+function cxXlRichNote(wb, b){
+  const ws = wb.getWorksheet('Positions'); if(!ws) return false;
+  const pre  = cxXlNotePre(b);
+  const tail = ' ' + CX_DISC_LINK.xl + ' ' + FlexCore.XL_ROUND_NOTE;
+  const want = pre + cxPlain(cxDiscMini()) + tail;
+  for(let r = ws.rowCount; r >= 1; r--){
+    const cell = ws.getRow(r).getCell(1);
+    if(cell.value !== want) continue;
+    const base = Object.assign({}, cell.font || {});     // 9pt italic grey, as xlSheet set it
+    cell.value = { richText: [].concat(pre ? [{ text: pre, font: base }] : [],
+                                       cxXlRuns(cxDiscMini(), base),
+                                       [{ text: tail, font: base }]) };
+    return true;
+  }
+  return false;
+}
+/* The new last sheet: the whole approved text, so a workbook forwarded without the portal
+   still carries it. Who, which source and when; the short text for the source it was
+   downloaded on; then the six sections. One wide wrapped column, no gridlines. Text rows
+   are left to size themselves to the wrapped text; only the spacer rows have a height. */
+function cxXlDisclaimerSheet(wb, b, stamp){
+  const ws = wb.addWorksheet('Disclaimer', {
+    views: [{ showGridLines: false }],
+    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+  });
+  const hf = s => String(s == null ? '' : s).replace(/&/g, '&&');   // & is a header code
+  ws.headerFooter.oddHeader = '&L&B' + hf(b.name + ' - disclaimer') + '&B&R' + hf(stamp);
+  ws.headerFooter.oddFooter = '&LCES flex portal&RPage &P of &N';
+  ws.getColumn(1).width = 4;
+  ws.getColumn(2).width = 110;
+  const NAVY = 'FF1F2D4D', GREY = 'FF4B5563';
+  const BODY = { size: 10 }, HEAD = { size: 11, bold: true, color: { argb: NAVY } };
+  const line = (value, font) => {
+    const c = ws.addRow(['', value]).getCell(2);
+    if(font) c.font = font;
+    c.alignment = { wrapText: true, vertical: 'top' };
+    return c;
+  };
+  const runs = (s, prefix) => {
+    const rr = cxXlRuns(s, BODY);
+    if(prefix) rr.unshift({ text: prefix, font: Object.assign({}, BODY) });
+    return { richText: rr };
+  };
+  const gap = h => { ws.addRow([]).height = h; };
+  line('How the figures in this file are estimated', { size: 14, bold: true, color: { argb: NAVY } });
+  line(b.name + '  ·  Market price source: ' + cxSrc().label + '  ·  ' + stamp,
+       { size: 10, italic: true, color: { argb: GREY } });
+  gap(16);
+  line('About the selected source', HEAD);
+  line(runs(cxDiscMini()));
+  for(const sec of CX_DISC.full){
+    gap(16);
+    line(sec.h, HEAD);
+    sec.blocks.forEach((bl, i) => {
+      if(i) gap(5);
+      if(Array.isArray(bl)) for(const li of bl) line(runs(li, '•  '));
+      else line(runs(bl));
+    });
+  }
+  return ws;
 }
 /* The Targets sheet gets the target warning on its OWN sheet as well as on the front
    one. The note above lands under the Positions table, and a reader who opens the
@@ -3103,6 +3395,11 @@ async function cxDownloadXlsx(b){
        xlWorkbook not to make them, so flex-shared.js is untouched this round and an
        older cached copy of it behaves identically here.
        Graphs has no sheet of its own, so it is not in the map. */
+    /* ROUND 54: put the red back into the Positions note, then add the Disclaimer sheet.
+       Both after xlWorkbook, because the note row only exists once the sheet is built, and
+       before the hidden tabs come off, so Disclaimer is always the last sheet. */
+    cxXlRichNote(wb, b);
+    cxXlDisclaimerSheet(wb, b, 'Downloaded '+fmtLong(xlStamp()));
     for(const k of cxHiddenOf(b)){
       const nm = CX_XL_SHEET[k];
       const ws = nm && wb.getWorksheet(nm);
