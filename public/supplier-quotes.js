@@ -32,7 +32,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-09-14.3';
+  var VERSION = '2026-12-18.1';
   // Where the two CES price sheet templates live. Same ?v= discipline as this file: .htaccess
   // caches for 30 days, so a changed template needs a changed URL or nobody receives it.
   var TEMPLATE_BASE = '/quote-templates/';
@@ -932,7 +932,7 @@
       var name = f.name.toLowerCase();
       if (/\.pdf$/.test(name)) {
         await loadPdfJs();
-        var doc = await root.pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+        var doc = await root.pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false }).promise;
         var text = '', images = [];
         for (var n = 1; n <= Math.min(doc.numPages, 12); n++) {
           var page = await doc.getPage(n);

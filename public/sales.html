@@ -4,7 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Readable in a plain fetch of the URL, so "which build is live" needs no login. Bump on every push. -->
-  <meta name="build" content="sales 2026-12-18a" />
+  <meta name="build" content="sales 2026-12-18b" /><!-- isdp-18dec -->
+<style>/* 18 Dec 2026: the COT portal is switched off (ISDP audit C3). The elements stay so nothing that looks them up breaks. */
+[data-cot-off]{display:none !important}</style>
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://api.simplylookupadmin.co.uk; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -28,9 +30,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="/supplier-quotes.js?v=2026-09-14.3"></script>
+  <script src="/supplier-quotes.js?v=2026-12-18.1"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
-  <script src="/mobile-bill.js?v=2026-11-09.1"></script>
+  <script src="/mobile-bill.js?v=2026-12-18.1"></script>
   <!-- Cloudflare Turnstile — human verification on the login form -->
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -1265,7 +1267,6 @@
             <a href="/" title="Open the CES Billing portal"><i style="background:#93c43a" aria-hidden="true"></i>Billing&nbsp;portal</a>
             <a href="/flex" title="Open the CES Flex trading portal (FDB)"><i style="background:#2f3d7e" aria-hidden="true"></i>Flex&nbsp;portal</a>
             <a href="/pricing.html" title="Open the CES Pricing portal (pricebooks, quotes and customer records)"><i style="background:#0f766e" aria-hidden="true"></i>Pricing&nbsp;portal</a>
-            <a href="/cot.html" title="Open the CES COT desk (change of tenancy)"><i style="background:#0891b2" aria-hidden="true"></i>COT&nbsp;desk</a>
           </div>
         </details>
         <style>
@@ -1588,7 +1589,7 @@
           <div class="nav-item" id="bkNavAnalytics" onclick="brokerNav('analytics')">Analytical Data</div>
           <div class="nav-item" id="bkNavProjects" onclick="brokerNav('projects')">My Projects</div>
           <div class="nav-item" id="bkNavCust" onclick="brokerNav('customers')">My Portfolio</div>
-          <div class="nav-item" id="bkNavCot" onclick="brokerNav('cot')">COT Submission</div>
+          <div class="nav-item" id="bkNavCot" data-cot-off onclick="brokerNav('cot')">COT Submission</div>
           <div class="nav-item" id="bkNavQuotes" onclick="brokerNav('quotes')">Supplier Quotes</div>
           <div class="nav-item" id="bkNavLead" onclick="brokerNav('lead')" style="display:none;">Team admin</div>
           <div class="nav-item" id="bkNavCeo" onclick="brokerNav('ceo')" style="display:none;">Management</div>
@@ -1621,7 +1622,7 @@
             <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--navy);font-weight:800;">Viewing month
               <select id="bxMonth" onchange="brokerRenderMine()" style="width:auto;font-weight:800;font-size:14px;padding:9px 14px;border:2px solid var(--navy);border-radius:8px;color:var(--navy);background:#fff;cursor:pointer;"></select>
             </label>
-            <button class="btn-primary" style="width:auto;padding:10px 18px;font-weight:800;" onclick="brokerNav('cot')">Submit a COT</button>
+            <button class="btn-primary" data-cot-off style="width:auto;padding:10px 18px;font-weight:800;" onclick="brokerNav('cot')">Submit a COT</button>
           </div>
           <div id="bxLinkWarn"></div>
 
@@ -2681,7 +2682,7 @@
               <input type="file" id="ccxFileInp" accept=".xlsx,.xls" style="display:none;" />
             </div>
             <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:center;">
-              <button class="btn-secondary" id="ccxSampleBtn" style="width:auto;padding:9px 14px;">Load worked example (CCCH)</button>
+              
               <span class="ccx-status" id="ccxStatus"></span>
             </div>
           </div>
@@ -5609,7 +5610,7 @@
         if (el) el.addEventListener('change', function(){ if (_ccx.parsed) _ccxRender(); });
       });
       var sm = document.getElementById('ccxSampleBtn');
-      if (sm) sm.addEventListener('click', function(){ _ccx.parsed = _ccxSample(); _ccxStatus('Loaded worked example (CCCH FY2024–25).', true); _ccxRender(); });
+      if (sm) sm.addEventListener('click', function(){ _ccx.parsed = _ccxSample(); _ccxStatus('Loaded worked example.', true); _ccxRender(); });
       var ap = document.getElementById('ccxApplyBtn');
       if (ap) ap.addEventListener('click', _ccxApply);
     }
@@ -5673,28 +5674,7 @@
       }
       return { company:company, s1:s1, s2:s2, gasRows:gasRows, elecRows:elecRows, gasKwh:gasKwh, elecKwh:elecKwh, s3rows:s3rows };
     }
-    function _ccxSample(){
-      var gas = [1463242,1726992,1864940,1174059,1149262,1256867,2138300,2200408,2051316,2115714,2846167,2641834];
-      var el  = [580776,554270,781777,796543,656285,729316,802662,851738,898278,803389,728416,709206];
-      return { company:{ name:'Country Court Care Homes', greenPct:0, employees:2407, year:'2024-25' },
-        s1:[{ label:'Natural gas', unit:'kWh', months:gas, annual:_ccxSum(gas) }],
-        s2:[{ label:'Grid electricity', unit:'kWh', months:el, annual:_ccxSum(el) }],
-        gasRows:[{ label:'Natural gas', unit:'kWh', annual:_ccxSum(gas) }],
-        elecRows:[{ label:'Grid electricity', unit:'kWh', annual:_ccxSum(el) }],
-        gasKwh:_ccxSum(gas), elecKwh:_ccxSum(el),
-        s3rows:[
-          { cat:'Cat 1 Purchased goods & services', item:'Food & catering supplies', unit:'£ spend', qty:642000, f:0.42 },
-          { cat:'Cat 1 Purchased goods & services', item:'Cleaning & consumables', unit:'£ spend', qty:118000, f:0.38 },
-          { cat:'Cat 1 Purchased goods & services', item:'Water supply', unit:'m3', qty:34800, f:0.344 },
-          { cat:'Cat 2 Capital goods', item:'Refurbishment works', unit:'£ spend', qty:210000, f:0.35 },
-          { cat:'Cat 4 Upstream transport', item:'Supplier deliveries', unit:'tonne.km', qty:52000, f:0.107 },
-          { cat:'Cat 5 Waste', item:'Mixed commercial (landfill)', unit:'tonnes', qty:290, f:446.2 },
-          { cat:'Cat 5 Waste', item:'Mixed recycling', unit:'tonnes', qty:165, f:21.3 },
-          { cat:'Cat 6 Business travel', item:'Car — average', unit:'km', qty:184000, f:0.1665 },
-          { cat:'Cat 6 Business travel', item:'Rail', unit:'km', qty:41000, f:0.03546 },
-          { cat:'Cat 7 Employee commuting', item:'Car commuting', unit:'km', qty:1960000, f:0.1665 }
-        ] };
-    }
+    function _ccxSample(){ return null; }   // 18 Dec 2026 (ISDP audit H4): the worked example held a client's real figures and was removed
     function _ccxCompute(){
       var F = CCX_DEFRA[document.getElementById('ccxYearSel').value];
       var green = Math.min(100, Math.max(0, parseFloat(document.getElementById('ccxGreenInp').value) || 0));
@@ -10664,7 +10644,7 @@
     // else), which is the only reason it is safe to ship in a public page. If the domain
     // lock is ever removed from the account, this key becomes public and must be rotated.
     var COT_ADDR_BASE = 'https://api.simplylookupadmin.co.uk/full_v3';
-    var COT_ADDR_KEY  = '2dc0dbbc-3af7-454e-9842-e4948b1b7c84';
+    var COT_ADDR_KEY  = '';   // 18 Dec 2026 (ISDP audit M11): the address lookup key is no longer in the page; COT is switched off
     var _cotAF = { t: {}, q: {}, hits: {} };
 
     // Royal Mail licence terms require identifying the user on a user-based licence,

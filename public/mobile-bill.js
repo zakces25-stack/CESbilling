@@ -16,7 +16,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-09.1';
+  var VERSION = '2026-12-18.1';
   var MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
   var DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
@@ -128,7 +128,7 @@
 
   /** Every page's text, in reading order (pdf.js). */
   function textFromPdf(pdfjs, data) {
-    return pdfjs.getDocument({ data: data }).promise.then(function (doc) {
+    return pdfjs.getDocument({ data: data, isEvalSupported: false }).promise.then(function (doc) {
       var pages = [];
       for (var i = 1; i <= doc.numPages; i++) pages.push(i);
       return Promise.all(pages.map(function (n) {

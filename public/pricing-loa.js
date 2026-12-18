@@ -15,7 +15,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-09.1';
+  var VERSION = '2026-12-18.1';
   var BUCKET = 'crm-documents';
   // Relative to the page (pricing.html sits at the site root), so a copy opened from disk finds it too.
   var TEMPLATE = 'loa/CES-LOA-template-2026-03-26.pdf';
@@ -190,7 +190,7 @@
     function safeName(n) { var s = String(n || 'LOA.pdf').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_'); return s.length > 100 ? s.slice(-100) : s; }
     function pdfText(buf) {
       if (!o.loadPdfJs) return Promise.resolve('');
-      return o.loadPdfJs().then(function (lib) { return lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; }).then(function (pdf) {
+      return o.loadPdfJs().then(function (lib) { return lib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise; }).then(function (pdf) {
         var n = Math.min(pdf.numPages, 3), pages = [];
         for (var i = 1; i <= n; i++) pages.push(i);
         return Promise.all(pages.map(function (p) {

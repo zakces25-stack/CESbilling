@@ -28,7 +28,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-08.1';
+  var VERSION = '2026-12-18.1';
   var FN = 'contract-read';
   var MAX_SLICES = 6;            // 15 meters a read: 90 meters before it stops and says so
   var MAX_PICTURES = 6;
@@ -661,7 +661,7 @@
         return Promise.resolve(opts.loadPdfJs ? opts.loadPdfJs() : null).then(function (lib) {
           var pdfjs = lib || root.pdfjsLib;
           if (!pdfjs || !pdfjs.getDocument) throw new Error('pdf.js did not load');
-          return pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+          return pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
         });
       }).then(function (pdf) {
         S.pdf = pdf;

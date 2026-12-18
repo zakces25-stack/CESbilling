@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-17d" />
+  <meta name="build" content="pricing 2026-12-18a" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -507,7 +507,6 @@
       <a href="/" title="Open the CES Billing portal"><i style="background:#93c43a" aria-hidden="true"></i>Billing&nbsp;portal</a>
       <a href="/flex" title="Open the CES Flex trading portal (FDB)"><i style="background:#2f3d7e" aria-hidden="true"></i>Flex&nbsp;portal</a>
       <a href="/sales" title="Open the CES Sales performance portal"><i style="background:#1d9e75" aria-hidden="true"></i>Sales&nbsp;portal</a>
-      <a href="/cot.html" title="Open the CES COT desk (change of tenancy)"><i style="background:#0891b2" aria-hidden="true"></i>COT&nbsp;desk</a>
     </div>
   </details>
   </div>
@@ -618,6 +617,7 @@
     <!-- A personal login with no Microsoft account joined yet. -->
     <button class="act ghost sm hide" id="linkMsBtn" onclick="linkMicrosoft()" title="Join your Microsoft work account to this login, then sign in with it from now on">Link Microsoft</button>
     <span data-portal-switch data-ps-style="menu" data-ps-class="act ghost sm"></span>
+    <button class="act ghost sm" id="mfaManageBtn" onclick="if (window.CesMfa) CesMfa.manage(sb, ME)" title="Where your sign-in codes go and which devices are remembered">Sign-in codes</button>
     <button class="act ghost sm" onclick="signOut()">Sign out</button>
     <button class="gear" id="gearBtn" title="Settings (admin)" aria-label="Settings" onclick="openSettings()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -1018,6 +1018,7 @@
         <div id="startNote" class="hide" style="margin-top:12px"></div>
         <div id="sscNote" class="hide" style="margin-top:12px"></div>
         <div id="saleNote" class="note" style="margin-top:12px"></div>
+        <div id="enqGate"></div>
         <div style="margin-top:14px;display:flex;gap:10px;align-items:center">
           <button class="act" id="priceBtn" onclick="priceMeter()">Price</button>
           <span id="priceMsg" style="font-size:12px;color:var(--muted)"></span>
@@ -1437,11 +1438,11 @@
 <script src="/pricing-crm-import.js?v=2026-11-09.1"></script>
 <script src="/pricing-docs.js?v=2026-11-09.1"></script>
 <script src="/pricing-crm.js?v=2026-12-16.1"></script>
-<script src="/pricing-loa.js?v=2026-11-09.1"></script>
+<script src="/pricing-loa.js?v=2026-12-18.1"></script>
 <script src="/pricing-team.js?v=2026-11-09.1"></script>
 <script src="/pricing-contracts.js?v=2026-09-13.1"></script>
-<script src="/supplier-quotes.js?v=2026-09-14.3"></script>
-<script src="/pricing-upload.js?v=2026-11-08.1"></script>
+<script src="/supplier-quotes.js?v=2026-12-18.1"></script>
+<script src="/pricing-upload.js?v=2026-12-18.1"></script>
 <!-- 28 Nov 2026: Supplier notices (what the mailbox watcher read in supplier emails) and the top line check
      against a supplier portal (Drax, TotalEnergies). -->
 <script src="/pricing-supplier-notes.js?v=2026-11-28.1"></script>
@@ -1453,6 +1454,9 @@
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
 <script src="/pricing-multisite.js?v=2026-12-17.2"></script>
+<!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate -->
+<script src="/pricing-mfa.js?v=2026-12-18.1"></script>
+<script src="/pricing-enquiry.js?v=2026-12-18.1"></script>
 <script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -1782,6 +1786,10 @@ async function afterSignIn() {
     err.classList.remove('hide');
     return;
   }
+  // 18 Dec 2026 (ISDP audit H3): the emailed sign-in code. Nothing below runs until this session has passed it.
+  // The rule is on the server (mfa-email, mfa_session_ok); this only draws the step. No module, no desk.
+  if (!window.CesMfa) return fail($('loginErr'), 'The sign-in code step did not load, so the desk cannot open. Hold Shift and reload the page.');
+  if (!(await CesMfa.gate(sb, me, { signOut: () => { SELF_SIGNOUT = true; sb.auth.signOut({ scope: 'local' }).then(() => { location.href = '/pricing.html'; }); } }))) return;
   // 15 Dec 2026: back in after another page signed this browser out. The same person carries on where they were (the
   // desk was never taken down); anybody else gets a clean page, never the last person's meter and quote.
   if (DESK_UP && AUTH_LOST) {
@@ -1866,6 +1874,11 @@ function startDesk() {
   document.body.classList.add('desk-on');       // the desk fits the window (6 Nov 2026)
   applyRoles();
   gsInit();
+  // 18 Dec 2026 (ISDP audit H11): where the meter details come from, on Price a meter.
+  if (window.CesEnquiry && $('enqGate')) {
+    CesEnquiry.mount(sb, $('enqGate'), () => (METER ? { fuel: METER.utility === 'gas' ? 'gas' : 'electricity', meter_ref: METER.mpan,
+      customer_name: ($('qCustomer') && $('qCustomer').value) || '' } : null));
+  }
   if (OAUTH_ERR) deskNote(oauthWords(OAUTH_ERR), 'bad');
   if (!isPricing()) {
     // A broker: their own page first, the Customers pages read-only, Ask Claude top right.
@@ -4851,7 +4864,7 @@ async function ctGeometry() {
 async function ctPaint(seq) {
   const lib = await loadPdfJs();
   const scroll = $('ctScroll');
-  const doc = await lib.getDocument({ data: CT.pdfBytes.slice() }).promise;
+  const doc = await lib.getDocument({ data: CT.pdfBytes.slice(), isEvalSupported: false }).promise;
   if (seq !== CT.seq) return;
   scroll.innerHTML = ''; CT.pages = [];
   const avail = Math.max(300, (scroll.clientWidth || 700) - 30);
@@ -7667,6 +7680,7 @@ async function showMeter() {
   if (METER && !METER.manual && METER.customer_id) await loadCustNames([METER.customer_id]);
   if (stale()) return;
   $('priceCard').classList.remove('hide');
+  if (window.CesEnquiry) CesEnquiry.refresh();   // 18 Dec 2026: a recorded search belongs to one meter
   $('quoteCard').classList.add('hide');
   // A different meter is a different quote: the next run is saved as a new one. (Price again
   // on a saved quote sets SAVED itself, after this, so it carries on updating that quote.)
@@ -7968,6 +7982,8 @@ function reviewInit() {
 async function priceMeter() {
   const btn = $('priceBtn'), msg = $('priceMsg');
   if (!METER) return;
+  // 18 Dec 2026 (ISDP audit H11): ECOES / Xoserve details need a recorded search for this meter first.
+  if (window.CesEnquiry && !CesEnquiry.okToPrice()) return;
   // 17 Dec 2026: a run belongs to the meter as it was drawn when Price was pressed. If another meter is picked (or
   // Reset pressed) before the prices come back they are dropped: they used to be drawn, and saved, under the new one.
   const runFor = METER, runGen = DRAW_GEN, moved = () => METER !== runFor || DRAW_GEN !== runGen;
@@ -9333,7 +9349,8 @@ function quoteInputs(Q, Mtr) {
   return { v: 1, start: Q.start, terms: Q.terms, uplift: Q.uplift, aq: Q.aq, kwh: Q.kwh, manager: Q.manager,
            days_ahead: Q.daysAhead, incumbent: Q.incumbent || null, meter: meterSnapshot(Mtr),
            current: currentSnapshot(), cur_annual: r2(currentAnnual(Q.kwh)),
-           compare: RENEWAL ? 'renewal' : null, renewal: renewalSnapshot(), ren_annual: r2(renewalAnnual(Q.kwh)) };
+           compare: RENEWAL ? 'renewal' : null, renewal: renewalSnapshot(), ren_annual: r2(renewalAnnual(Q.kwh)),
+           enquiry: (window.CesEnquiry && CesEnquiry.tag()) || null };   // 18 Dec 2026: the ECOES / Xoserve search this quote used, if any
 }
 /**
  * 15 Dec 2026: what they pay now, or the renewal offer, changed after the run was saved. The saved quote follows, as the
