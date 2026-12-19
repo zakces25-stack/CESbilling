@@ -64,8 +64,17 @@
  *        19 Dec 2026, 15:54 (Zak: "ensure the 3 rate meter also has the cheapest supplier mix section infront of
  *        current contract section", "in front of" meaning where the NHH and gas sheets have it): the 3-rate sheet gets
  *        the mix block too, right after Current Rates, shaped like it (Supplier, Day, Night, Ev/Wkend, FITs hidden,
- *        Standing Charge, Total Cost) with Total Cost under it; the sheet has no Vs Current rows, so neither has the mix.
- *        A meter's cost for the pick counts its Ev/Wkend kWh, as the row formula does.
+ *        Standing Charge, Total Cost) with Total Cost under it. A meter's cost for the pick counts its Ev/Wkend kWh, as
+ *        the row formula does.
+ *
+ *        19 Dec 2026, 16:33 (Zak: "the vs current section seems to have dissapeared. On the compare to renewal sheet,
+ *        firstly it should show vs current and then vs renewal beneath that. Secondly, the cheapest supplier mix
+ *        section should be to the right of the Renewal rates ... Also ensure we can generate the (vs renewal)
+ *        pricesheet, even without filling out every small renewal quote"): the 3-rate sheet, which has no Vs row of its
+ *        own, gets Vs Current (and Vs Renewal under it) drawn in its Total Cost row's style, under every supplier and
+ *        the mix; the renewal offer comes straight after the current contract, then the mix, then the suppliers, on
+ *        every sheet; and an offer with some meters or terms not filled in still goes on: those show "No price" and
+ *        every comparison with the offer is like for like, on the meters both have a price for.
  *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
@@ -76,7 +85,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-19.4';
+  var VERSION = '2026-12-19.5';
   var NO_PRICE = 'No price';
   // 19 Dec 2026: the CES banner. The picture is the HH price sheet's own banner at the height that sheet shows it
   // (1,402,395 EMU, 110.4pt); its row is a little taller, so the row's navy shows above and below it rather than the
@@ -256,7 +265,11 @@
       col: { site: 2, start: 3, mpan: 4, day: 5, night: 6, ew: 7, utility: 8,
              curSupplier: 9, curDay: 10, curNight: 11, curEw: 12, curFits: 13, curSc: 14, curTotal: 15 },
       cust: 2, curLabel: 9, curTotValue: 14,
-      sup: { day: 0, night: 1, ew: 2, sc: 3, total: 4, totValue: 3 },
+      // 19 Dec 2026, 16:33 (Zak: "the vs current section seems to have dissapeared ... it should show vs current and
+      // then vs renewal beneath that"): CES's 3-rate sheet has no Vs row of its own, so Vs Current (and Vs Renewal)
+      // rows are drawn in its Total Cost row's style, the figure where the total is
+      vsSynth: true,
+      sup: { day: 0, night: 1, ew: 2, sc: 3, total: 4, totValue: 3, vsValue: 3 },
       commission: false,
     },
   };
@@ -453,7 +466,8 @@
    *                                             rows: [ { day, night, sc } | { unit, sc } | { day, night, ew, sc } | null,
    *                                                     one per meter ] } ] } ],
    *          renewal: { name: 'E.ON Next (Renewal)', terms: { 12: [ one row per meter, shaped as a supplier's ], ... } }
-   *                   (optional; a term is given a renewal block only when every meter has a row) }
+   *                   (optional; null for a meter the offer has no price for: its block shows "No price" there and is
+   *                   compared on the other meters; the block comes first, before the mix) }
    *
    * Resolves { bytes, notes, layout }.
    */
@@ -493,39 +507,50 @@
       var srcBlock = function (b, j) { return L.styleBlock != null ? L.styleBlock : Math.min(j, avail[b] - 1); };
       var colBlock = function (j) { return L.styleBlock != null ? L.styleBlock : Math.min(j, TB.length - 1); };
 
-      // ── 19 Dec 2026: the renewal offer. A term has a renewal block only when every meter has the offer's rates ──
+      // ── 19 Dec 2026: the renewal offer ─────────────────────────────────────────────────────────────────────
+      // 16:33 (Zak: "ensure we can generate the (vs renewal) pricesheet, even without filling out every small renewal
+      // quote"): an offer no longer needs every meter. When the offer has a price for any meter at any term on the
+      // sheet, every term gets the renewal block, first after the current contract ("the cheapest supplier mix section
+      // should be to the right of the Renewal rates"): a meter without the offer's rates shows "No price" (the block
+      // is named "... (4/5 sites)", as a supplier that misses a site is), and every comparison with it is like for
+      // like, on the meters both sides priced. A term the offer has no price for at all shows "No price" throughout
+      // and has no Vs Renewal row.
       var renName = spec.renewal && spec.renewal.name ? String(spec.renewal.name) : null;
-      var renOf = function (months) {
+      var renRowsOf = function (months) {
         var tt = renName && spec.renewal.terms ? spec.renewal.terms[months] : null;
-        return tt && tt.length === N && tt.every(Boolean) ? tt : null;
+        return meters.map(function (m, i) { return tt && tt[i] ? tt[i] : null; });
       };
-      if (renName && spec.renewal.terms) {
-        Object.keys(spec.renewal.terms).forEach(function (mo) {
-          if (terms.some(function (t) { return String(t.months) === String(mo); }) && !renOf(mo)) {
-            notes.push('The renewal offer at ' + mo + ' months does not have every meter, so that block has no renewal.');
-          }
-        });
-      }
-      // Each term's blocks of the supplier width ("cards"): the renewal offer first when the term has one, then the
+      var hasRenSheet = !!renName && terms.some(function (t) { return renRowsOf(t.months).some(Boolean); });
+      var renCardOf = function (term) {
+        var rows = renRowsOf(term.months), have = rows.filter(Boolean).length;
+        return { name: renName + (have && have < N ? ' (' + have + '/' + N + ' sites)' : ''), renewal: true, partial: have < N, have: have,
+                 logo: null, rows: rows };
+      };
+      // Each term's blocks of the supplier width ("cards"): the renewal offer first when the sheet has one, then the
       // suppliers. Every card is drawn the way a supplier is. A supplier marked hidden (19 Dec 2026: its own quote is
       // the renewal offer, already drawn as the renewal block) gets no block; the mix below still weighs it.
       var cardsOf = function (term) {
-        var ren = renOf(term.months);
-        return (ren ? [{ name: renName, renewal: true, partial: false, logo: null, rows: ren }] : [])
+        return (hasRenSheet ? [renCardOf(term)] : [])
           .concat((term.suppliers || []).filter(function (s) { return !s.hidden; }));
       };
 
-      // ── 19 Dec 2026: the cheapest supplier mix, a block the current contract's shape right after it ───────────
+      // ── 19 Dec 2026: the cheapest supplier mix, a block the current contract's shape right after it (right after
+      // the renewal offer when the sheet has one) ──────────────────────────────────────────────────────────────
       var C0 = L.col, cS = C0.curSupplier, cT = C0.curTotal;
       var WM = L.mix ? cT - cS + 1 : 0;
-      var m0 = L.supStart, m1 = m0 + WM - 1;
+      var RW = hasRenSheet ? W : 0;                            // the renewal offer's block, before the mix
+      var m0 = L.supStart + RW, m1 = m0 + WM - 1;
       var mc = function (c) { return c - cS + m0; };          // a current-contract column, on the mix block
 
       // ── how many cards the sheet needs: the most any term has ─────────────────────────────────
       var S = 0;
       terms.forEach(function (t) { S = Math.max(S, cardsOf(t).length); });
-      var supCol = function (j, off) { return L.supStart + WM + j * W + off; };
-      var lastCol = Math.max(L.supStart - 1 + WM, supCol(S - 1, W - 1));
+      // card 0 is the renewal offer when the sheet has one: first, then the mix, then the suppliers
+      var supCol = function (j, off) {
+        if (RW) return j === 0 ? L.supStart + off : L.supStart + RW + WM + (j - 1) * W + off;
+        return L.supStart + WM + j * W + off;
+      };
+      var lastCol = Math.max(L.supStart - 1 + RW + WM, supCol(S - 1, W - 1));
 
       // ── the merges, read per block and per role so they can be laid down again at any size ─────
       var mergeRe = /<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g, mm;
@@ -679,7 +704,9 @@
         var b = Math.min(k, NB - 1), t0 = L.titles[b];
         var sups = term.suppliers || [], cards = cardsOf(term), nC = cards.length;
         var hasRen = !!(cards[0] && cards[0].renewal);
-        var B = { sups: sups, cards: cards, renewal: hasRen, b: b, k: k };
+        // the offer's prices at this term: none (its block shows "No price" and nothing is compared with it), some, or all
+        var renHave = hasRen ? cards[0].have : 0, renPartial = hasRen && renHave < N;
+        var B = { sups: sups, cards: cards, renewal: hasRen, renHave: renHave, b: b, k: k };
         B.title = emit(t0, function (row, t) {
           copyLeft(row, t); copySup(row, t, nC, b); copyMix(row, t);
           setCell(row, 2, 'str', term.months + ' Months', t.cells);
@@ -769,14 +796,19 @@
         B.s1 = R;
         var mixHole = WM ? picks[k].some(function (x) { return !x; }) : false;
         var rng = function (col) { var cn = colName(col); return cn + B.s0 + ':' + cn + B.s1; };
-        var tplTot = T[t0 + 3 + NS], tplVs = T[t0 + 4 + NS];
+        // the Vs rows' template row: the sheet's own (NHH, gas); the 3-rate sheet has none, so they are drawn in the
+        // style of its Total Cost row (19 Dec 2026, 16:33: "it should show vs current and then vs renewal beneath that")
+        var vsTpl = L.vsRow ? t0 + 4 + NS : t0 + 3 + NS, hasVs = !!(L.vsRow || L.vsSynth);
+        var tplTot = T[t0 + 3 + NS], tplVs = T[vsTpl];
         B.tot = emit(t0 + 3 + NS, function (row, t) {
           copyLeft(row, t); copySup(row, t, nC, b);
           var ct = colName(L.col.curTotal);
           setCell(row, L.curTotValue, 'f', 'SUM(' + ct + B.s0 + ':' + ct + B.s1 + ')', t.cells);
           cards.forEach(function (s, j) {
             var tc = colName(supCol(j, L.sup.total));
-            setCell(row, supCol(j, L.sup.totValue), 'f', 'SUM(' + tc + B.s0 + ':' + tc + B.s1 + ')');
+            // an offer with no price at this term: "No price", not a sum of nothing that reads as £0
+            if (s.renewal && !s.have) setCell(row, supCol(j, L.sup.totValue), 'str', NO_PRICE);
+            else setCell(row, supCol(j, L.sup.totValue), 'f', 'SUM(' + tc + B.s0 + ':' + tc + B.s1 + ')');
           });
           if (WM) mixTotalRow(row, tplTot, TOT_WORDS, 'SUM(' + rng(m1) + ')');
         });
@@ -787,28 +819,55 @@
         var likeForLike = function (totCol, otherTotCol) {
           return 'SUMIF(' + rng(totCol) + ',"<>' + NO_PRICE + '",' + rng(otherTotCol) + ')';
         };
-        if (L.vsRow) B.vs = emit(t0 + 4 + NS, function (row, t) {
-          copyLeft(row, t); copySup(row, t, nC, b);
+        // a Vs row's cells: the template's own Vs row (NHH, gas), or (3 rate) the Total Cost row's cards relabelled,
+        // nothing under the current contract
+        var vsCells = function (row, t, words) {
+          if (L.vsRow) { copyLeft(row, t); copySup(row, t, nC, b); return; }
+          copySup(row, t, nC, b);
+          cards.forEach(function (s, j) { setCell(row, supCol(j, 0), 'str', words); });
+        };
+        // both sides over the meters both priced: this side's cost of them, less the other side's (an offer that
+        // misses a meter is compared on the others only)
+        var bothPriced = function (aCol, bCol) {
+          return diffF('SUMIF(' + rng(bCol) + ',"<>' + NO_PRICE + '",' + rng(aCol) + ')', 'SUMIF(' + rng(aCol) + ',"<>' + NO_PRICE + '",' + rng(bCol) + ')');
+        };
+        if (hasVs) B.vs = emit(vsTpl, function (row, t) {
+          vsCells(row, t, VS_WORDS);
           cards.forEach(function (s, j) {
+            // no offer at this term: nothing to compare it with
+            if (s.renewal && !s.have) { setCell(row, supCol(j, L.sup.vsValue), 'str', NO_PRICE); return; }
             var sum = colName(supCol(j, L.sup.totValue)) + B.tot;
             var base = s.partial ? likeForLike(supCol(j, L.sup.total), L.col.curTotal) : curBase;
             setCell(row, supCol(j, L.sup.vsValue), 'f', diffF(sum, base));
           });
           if (WM) mixTotalRow(row, tplVs, VS_WORDS, diffF(colName(m1) + B.tot, mixHole ? likeForLike(m1, cT) : curBase));
         });
-        // 19 Dec 2026: Vs Renewal, under Vs Current, for every supplier and the mix (not the offer itself)
-        if (L.vsRow && hasRen) B.vsr = emit(t0 + 4 + NS, function (row, t) {
-          copyLeft(row, t); copySup(row, t, nC, b);
+        // 19 Dec 2026: Vs Renewal, under Vs Current, for every supplier and the mix (not the offer itself), on a term
+        // the offer has a price for
+        if (hasVs && hasRen && renHave) B.vsr = emit(vsTpl, function (row, t) {
+          vsCells(row, t, VSR_WORDS);
           for (var off = 0; off < W; off++) delete row.cells[supCol(0, off)];
-          var renSum = '$' + colName(supCol(0, L.sup.totValue)) + '$' + B.tot;
+          var renSum = '$' + colName(supCol(0, L.sup.totValue)) + '$' + B.tot, renTot = supCol(0, L.sup.total);
+          // a part offer and a line that share no meter: nothing to compare, so "No price" (a sum over no meters reads £0)
+          var renRows = cards[0].rows;
+          var shares = function (rows) { return (rows || []).some(function (q, i) { return q && renRows[i]; }); };
           cards.forEach(function (s, j) {
             if (j === 0) return;
             setCell(row, supCol(j, 0), 'str', VSR_WORDS);
             var sum = colName(supCol(j, L.sup.totValue)) + B.tot;
-            var base = s.partial ? likeForLike(supCol(j, L.sup.total), supCol(0, L.sup.total)) : renSum;
+            if (renPartial) {
+              if (shares(s.rows)) setCell(row, supCol(j, L.sup.vsValue), 'f', bothPriced(supCol(j, L.sup.total), renTot));
+              else setCell(row, supCol(j, L.sup.vsValue), 'str', NO_PRICE);
+              return;
+            }
+            var base = s.partial ? likeForLike(supCol(j, L.sup.total), renTot) : renSum;
             setCell(row, supCol(j, L.sup.vsValue), 'f', diffF(sum, base));
           });
-          if (WM) mixTotalRow(row, tplVs, VSR_WORDS, diffF(colName(m1) + B.tot, mixHole ? likeForLike(m1, supCol(0, L.sup.total)) : renSum));
+          if (WM) {
+            mixTotalRow(row, tplVs, VSR_WORDS, renPartial ? bothPriced(m1, renTot)
+                                                          : diffF(colName(m1) + B.tot, mixHole ? likeForLike(m1, renTot) : renSum));
+            if (renPartial && !shares(picks[k])) row.cells[m1] = { s: row.cells[m1].s, other: row.cells[m1].other, kind: 'str', value: NO_PRICE };
+          }
         });
         // the spacer rows after this block: the template's own (after its first or second block); after the last
         // block, whatever the template has between its last block and the footer (the 3-rate sheet: rows 24-25)
@@ -869,6 +928,11 @@
             mList.push([c, r, c + m.span, r + m.dr]);
             // Vs Renewal is a Vs Current row: the same merges, on every card but the offer itself
             if (m.role === 'vs' && B.vsr != null && j > 0) mList.push([c, B.vsr, c + m.span, B.vsr + m.dr]);
+            // (3 rate) the Vs rows are drawn as the Total Cost row: its merges, on them too
+            if (L.vsSynth && m.role === 'tot') {
+              if (B.vs != null) mList.push([c, B.vs, c + m.span, B.vs + m.dr]);
+              if (B.vsr != null && j > 0) mList.push([c, B.vsr, c + m.span, B.vsr + m.dr]);
+            }
           }
         });
         // the mix: its title across the block; each total-shaped row's label across all but the last column
@@ -941,7 +1005,7 @@
         .map(function (c) { return '<col min="' + c + '" max="' + c + '" ' + outCols[c] + '/>'; }).join('');
       // what the template set for every column after its last supplier (the gas and 3-rate sheets' style for the
       // empty columns), after the output's last supplier
-      var colEnd = Math.max(L.supStart - 1 + WM, supCol(S - 1, W - 1));
+      var colEnd = Math.max(L.supStart - 1 + RW + WM, supCol(S - 1, W - 1));
       if (tplCols[tplEnd + 1] != null) colsOut += '<col min="' + (colEnd + 1) + '" max="16384" ' + tplCols[tplEnd + 1] + '/>';
 
       var head = S3.head.replace(/<cols>[\s\S]*?<\/cols>/, colsOut ? '<cols>' + colsOut + '</cols>' : '')
@@ -2317,7 +2381,7 @@
           return '<span class="pill p-ok">' + t + ' months: every meter' + (rt && rt.total != null ? ', ' + money(rt.total) + ' a year' : '') + '</span>';
         }
         return '<span class="pill ' + (have ? 'p-warn' : 'p-mute') + '">' + t + ' months: ' + have + ' of ' + list.length + ' meters'
-          + (have ? ' (not on the sheet until every meter has its rates)' : '') + '</span>';
+          + (have ? ' (the rest show No price)' : '') + '</span>';
       }).join('');
     };
     var paintRenStatus = function () { var el = $('msRenStatus'); if (el) el.innerHTML = renStatus(); };
@@ -2594,11 +2658,13 @@
       });
       var run = S.runs[fuel];
       var terms = assemble(shown, run.terms, { threshold: S.threshold, off: S.off });
-      // 19 Dec 2026: the renewal offer, term by term: on the sheet only for a term every meter has a full offer for
+      // 19 Dec 2026: the renewal offer, term by term. 16:33 (Zak: "ensure we can generate the (vs renewal) pricesheet,
+      // even without filling out every small renewal quote"): on the sheet with whatever is filled in, as the engine
+      // draws it (a meter without the offer's rates is "No price", every comparison with it like for like)
       var ren = null, R0 = S.rens[fuel];
       if (R0) {
         var ctx2 = { normRegs: D.normRegs, energyCost: D.energyCost };
-        ren = { name: renTitle(R0), who: canonSupplier(R0.supplier) || 'the supplier', terms: {} };
+        ren = { name: renTitle(R0), who: canonSupplier(R0.supplier) || 'the supplier', terms: {}, auto: !!R0.auto };
         run.terms.forEach(function (t) {
           var rows = shown.map(function (x) {
             var rates = renOffer(x.e, t, R0);
@@ -2611,8 +2677,11 @@
             renFields(x.e).forEach(function (f) { boxes++; if (R0.typed && R0.typed[renBoxKey(x.e.id, t, f)]) typed++; });
           });
           ren.terms[t] = { rows: rows, have: have, complete: complete, typed: typed, boxes: boxes,
-                           total: complete ? rows.reduce(function (a, c) { return a + c.annual; }, 0) : null };
+                           total: have ? rows.reduce(function (a, c) { return c ? a + c.annual : a; }, 0) : null };
         });
+        // the block is on every term of the sheet once the offer has a price at any of them (fillMultisite's own rule;
+        // the sheet's terms are the ones a supplier is on)
+        ren.onSheet = terms.some(function (t) { var r = ren.terms[t.months]; return t.included.length && r && r.have > 0; });
       }
       var curTotal = shown.reduce(function (a, x) { return x.cur.annual == null ? a : a + x.cur.annual; }, 0);
       // the cheapest supplier mix, as the sheet has it: per meter the cheapest supplier on that term's sheet
@@ -2628,23 +2697,31 @@
         picks.forEach(function (pk, i) { if (!pk) return; var c = shown[i].cur; if (c && c.annual != null) curSame += c.annual; else curKnown = false; });
         var total = got.reduce(function (a, pk) { return a + pk.annual; }, 0);
         t.mix = got.length && LAYOUTS[layout].mix ? { picks: picks, keys: keys, covered: got.length, total: total, vsCurrent: curKnown ? total - curSame : null } : null;
-        var rt = ren && ren.terms[t.months];
-        t.ren = rt && rt.complete ? rt : null;
-        if (t.ren) {
-          // compared like for like, as on the sheet: each line against the offer on the meters it priced
-          var vsRen = function (rows, tot) { var same = 0; rows.forEach(function (q, i) { if (q) same += t.ren.rows[i].annual; }); return tot - same; };
-          t.included.concat(t.left).forEach(function (s) { s.vsRenewal = vsRen(s.rows, s.total); });
-          if (t.mix) t.mix.vsRenewal = vsRen(t.mix.picks, t.mix.total);
-          t.ren.vsCurrent = t.ren.total - curTotal;
-          // 19 Dec 2026: an offer that is its supplier's own quote on every meter (the boxes filled from the run) is that
-          // supplier's block already: it goes on the sheet once, as the renewal, as on CES's hand-made Insight sheet.
-          // The mix was picked above with that supplier in, so the mix does not change.
+        var rt = ren && ren.onSheet ? ren.terms[t.months] : null;
+        t.ren = rt || null;
+        if (t.ren && t.ren.have) {
+          // compared like for like, as on the sheet: on the meters both priced (each line against the offer where it
+          // has a price, the offer against what they pay now where it has one)
+          var vsRen = function (rows) {
+            var a = 0, b = 0, n = 0;
+            rows.forEach(function (q, i) { var r = t.ren.rows[i]; if (q && r) { a += q.annual; b += r.annual; n++; } });
+            return n ? a - b : null;                  // no meter both priced: nothing to compare (the sheet says No price)
+          };
+          t.included.concat(t.left).forEach(function (s) { s.vsRenewal = vsRen(s.rows); });
+          if (t.mix) t.mix.vsRenewal = vsRen(t.mix.picks);
+          var curRen = 0, curRenKnown = true;
+          t.ren.rows.forEach(function (r, i) { if (!r) return; var c = shown[i].cur; if (c && c.annual != null) curRen += c.annual; else curRenKnown = false; });
+          t.ren.vsCurrent = curRenKnown ? t.ren.total - curRen : null;
+          // 19 Dec 2026: an offer that is its supplier's own quote (the boxes filled from the run) is that supplier's
+          // block already: it goes on the sheet once, as the renewal, as on CES's hand-made Insight sheet. Since 16:33
+          // that holds for an offer on some of the meters too, when the supplier priced the same meters at the same
+          // prices. The mix was picked above with that supplier in, so the mix does not change.
           var rk = renKeyOf(R0);
           t.included.concat(t.left).forEach(function (s) {
-            if (!rk || s.key !== rk || s.covered !== shown.length) return;
-            if (s.rows.every(function (q, i) { return q && t.ren.rows[i] && Math.abs(q.annual - t.ren.rows[i].annual) < 0.005; })) s.isRenewal = true;
+            if (!rk || s.key !== rk) return;
+            if (s.rows.every(function (q, i) { var r = t.ren.rows[i]; return q && r ? Math.abs(q.annual - r.annual) < 0.005 : !q && !r; })) s.isRenewal = true;
           });
-        }
+        } else if (t.ren) t.ren.vsCurrent = null;
       });
       return { fuel: fuel, layout: layout, ewMeters: ewMeters, list: shown, terms: terms, ren: ren };
     };
@@ -2672,16 +2749,23 @@
         html += '<div class="ms-small">Current contracts cost ' + money(curTotal) + ' a year on this consumption'
           + (curMissing ? ', with ' + curMissing + ' meter' + (curMissing === 1 ? '' : 's') + ' missing their current rates (Vs Current is short by those)' : '') + '.</div>';
         p.terms.forEach(function (t) {
-          // 19 Dec 2026: the mix and the renewal offer as the sheet has them, and Vs renewal when an offer is complete
-          var vr = !!t.ren, cols = vr ? 7 : 6;
+          // 19 Dec 2026: the renewal offer and the mix as the sheet has them (the offer first), and Vs renewal when the
+          // offer has a price at this term
+          var vr = !!(t.ren && t.ren.have), cols = vr ? 7 : 6;
           html += '<table><thead><tr><th>' + t.months + ' months</th><th class="num">Meters priced</th><th class="num">Total a year</th><th class="num">Vs current</th>'
             + (vr ? '<th class="num">Vs renewal</th>' : '') + '<th>Product</th><th></th></tr></thead><tbody>';
           if (t.ren) {
-            html += '<tr class="ms-renrow"><td class="ms-sup"><b>' + esc(p.ren.name) + '</b></td><td class="num">' + p.list.length + ' / ' + p.list.length + '</td>'
-              + '<td class="num"><b>' + money(t.ren.total) + '</b></td><td class="num">' + signed(t.ren.vsCurrent) + '</td><td class="num ms-small">the offer</td>'
-              + '<td class="ms-small">' + (t.ren.typed === 0 ? 'Filled in with the ' + esc(p.ren.who) + ' renewal prices'
-                : t.ren.typed >= t.ren.boxes ? 'Renewal offer, as typed' : 'Filled in, ' + t.ren.typed + ' figure' + (t.ren.typed === 1 ? '' : 's') + ' typed') + '</td>'
-              + '<td><span class="pill p-ren">RENEWAL OFFER</span></td></tr>';
+            var rMiss = p.list.length - t.ren.have;
+            html += '<tr class="ms-renrow"><td class="ms-sup"><b>' + esc(p.ren.name) + '</b></td><td class="num">' + t.ren.have + ' / ' + p.list.length + '</td>'
+              + '<td class="num"><b>' + (t.ren.have ? money(t.ren.total) : 'No price') + '</b></td><td class="num">' + signed(t.ren.vsCurrent) + '</td>'
+              + (vr ? '<td class="num ms-small">the offer</td>' : '')
+              + '<td class="ms-small">' + (!t.ren.have ? 'No renewal rates at ' + t.months + ' months'
+                : !p.ren.auto || t.ren.typed >= t.ren.boxes ? 'Renewal offer, as typed'
+                : t.ren.typed === 0 ? 'Filled in with the ' + esc(p.ren.who) + ' renewal prices'
+                : 'Filled in, ' + t.ren.typed + ' figure' + (t.ren.typed === 1 ? '' : 's') + ' typed') + '</td>'
+              + '<td><span class="pill p-ren">RENEWAL OFFER</span>'
+              + (rMiss && t.ren.have ? ' <span class="pill p-warn" title="These show No price in its block, and it is compared on the other meters only">'
+                + rMiss + ' without its rates</span>' : '') + '</td></tr>';
           }
           if (t.mix) {
             html += '<tr class="ms-mixrow"><td class="ms-sup"><b>Cheapest Supplier Mix</b></td><td class="num">' + t.mix.covered + ' / ' + p.list.length + '</td>'
@@ -2703,11 +2787,12 @@
           });
           html += '</tbody></table>';
         });
-        if (p.ren) {
-          var short = Object.keys(p.ren.terms).filter(function (m) { return !p.ren.terms[m].complete && p.terms.some(function (t) { return String(t.months) === String(m); }); });
-          if (short.length) html += '<div class="note warn" style="margin-top:4px">The renewal offer is not on the ' + short.map(function (m) { return m + ' month'; }).join(', ')
-            + ' sheet yet: it needs every meter\'s rates for that term.</div>';
-          if (p.layout === 'three') html += '<div class="note" style="margin-top:4px">This list goes on CES\'s 3-rate sheet, which has no Vs Current rows: the offer is on it as a block, without Vs Renewal.</div>';
+        if (p.ren && p.ren.onSheet) {
+          var short = p.terms.filter(function (t) { return t.included.length && t.ren && !t.ren.complete; });
+          if (short.length) html += '<div class="note" style="margin-top:4px">The renewal offer is on the sheet with the rates filled in. '
+            + short.map(function (t) { return t.ren.have ? t.months + ' months: ' + (p.list.length - t.ren.have) + ' meter' + (p.list.length - t.ren.have === 1 ? '' : 's') + ' show No price'
+                                                         : t.months + ' months: No price (no rates at that term)'; }).join('; ')
+            + '. Vs Renewal is worked out on the meters both have a price for.</div>';
         }
         var notes = [];
         p.list.forEach(function (x) {
@@ -2778,14 +2863,16 @@
         });
         if (!terms.length) throw new Error('No supplier prices more than ' + S.threshold + '% of the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' meters at any term.');
         var totalKwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
-        // the renewal offer, for the terms on the sheet that every meter has it for, in the sheet's own columns
+        // the renewal offer, in the sheet's own columns, on every term it has a price at; null for a meter without its
+        // rates (the sheet shows No price there; 19 Dec 2026, 16:33)
         var renewal = null;
         if (p.ren) {
           var rt = {};
           terms.forEach(function (t) {
             var r = p.ren.terms[t.months];
-            if (!r || !r.complete) return;
+            if (!r || !r.have) return;
             rt[t.months] = r.rows.map(function (c) {
+              if (!c) return null;
               if (fuel === 'gas') return { unit: c.cols.day, sc: c.sc };
               if (p.layout === 'three') return { day: c.cols3.day, night: c.cols3.night, ew: c.cols3.ew, sc: c.sc };
               return { day: c.cols.day, night: c.cols.night, sc: c.sc };
