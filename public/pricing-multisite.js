@@ -41,6 +41,12 @@
  *        headings are the name alone, every one in the template's first heading style (18pt on the NHH sheet, where
  *        CES's template had the fourth supplier onwards at 12pt), and no logos.
  *
+ *        19 Dec 2026, later (Zak: "automatically select the renewal rates and fill it out automatically to the 1/2/3
+ *        year rates from the NHH multisite, but also have the small option to fill out [by hand]"): the page fills the
+ *        renewal offer from the price run (the supplier's own renewal-book quote). When the offer IS that supplier's
+ *        quote on every meter, its block is not drawn twice: a supplier marked hidden gets no block on the sheet but is
+ *        still weighed by the mix, so the mix is what it was.
+ *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
@@ -50,7 +56,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-19.1';
+  var VERSION = '2026-12-19.2';
   var NO_PRICE = 'No price';
 
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". 16 Dec 2026: "please add the NHH multisite and gas
@@ -454,10 +460,12 @@
         });
       }
       // Each term's blocks of the supplier width ("cards"): the renewal offer first when the term has one, then the
-      // suppliers. Every card is drawn the way a supplier is.
+      // suppliers. Every card is drawn the way a supplier is. A supplier marked hidden (19 Dec 2026: its own quote is
+      // the renewal offer, already drawn as the renewal block) gets no block; the mix below still weighs it.
       var cardsOf = function (term) {
         var ren = renOf(term.months);
-        return (ren ? [{ name: renName, renewal: true, partial: false, logo: null, rows: ren }] : []).concat(term.suppliers || []);
+        return (ren ? [{ name: renName, renewal: true, partial: false, logo: null, rows: ren }] : [])
+          .concat((term.suppliers || []).filter(function (s) { return !s.hidden; }));
       };
 
       // ── 19 Dec 2026: the cheapest supplier mix, a block the current contract's shape right after it ───────────
@@ -513,7 +521,8 @@
 
       // ── the cheapest supplier mix: for every term and meter, the supplier on that term's sheet with the lowest Total
       // Cost for that meter (one that cannot price every meter counts for those it can; on a tie the first on the sheet).
-      // The renewal offer is what the quotes are measured against, not one of them, so it is never picked.
+      // The renewal offer is what the quotes are measured against, not one of them, so it is never picked. A supplier
+      // hidden because its quote is the renewal block (19 Dec 2026) is weighed like the rest: the mix does not change.
       var isGas = L.key === 'gas';
       var fig = function (v) { var s0 = v == null || v === '' ? null : num(v); return s0 == null ? 0 : Number(s0); };
       var annualOf = function (m, q) {
@@ -1259,7 +1268,8 @@
       var key = r.supplier_key + '|' + r.term_months;
       if (!best[key] || annual < best[key].annual) {
         best[key] = { supplier_key: r.supplier_key, term: Number(r.term_months), annual: annual, cols: cols, cols3: cols3, sc: sc,
-                      product: r.product_display || r.product_name || '', stale: !!r.stale, basis: en.basis, sale: r.sale_type };
+                      product: r.product_display || r.product_name || '', stale: !!r.stale, basis: en.basis, sale: r.sale_type,
+                      regs: { u: x.u, d: x.d, nt: x.nt, ew: x.ew } };
       }
     });
     return { best: best, k: k, misfit: misfit };
@@ -1397,6 +1407,13 @@
     '.ms-root .ms-ren td.ms-meter{white-space:nowrap}',
     '.ms-root .ms-ren td.ms-meter .ms-small{white-space:normal;max-width:230px}',
     '.ms-root .ms-ren .ms-ren-status{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}',
+    '.ms-root .ms-ren:focus{outline:none}',
+    '.ms-root .ms-ren td input.ms-r.ms-book{background:#e6edf9;border-color:var(--cyan-dim)}',
+    '.ms-root .ms-ren .ms-how{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:2px 0 6px}',
+    '.ms-root .ms-linkbtn{background:none;border:0;padding:0;margin:0;font:inherit;font-size:12px;color:var(--cyan);text-decoration:underline;cursor:pointer}',
+    '.ms-root .ms-linkbtn:hover{text-decoration:none}',
+    '.ms-root .ms-linkbtn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:2px}',
+    '.ms-root .ms-ren .ms-why{margin-top:6px}',
     '.ms-root .ms-res tr.ms-renrow td{background:var(--cyan-glow)}',
     '.ms-root .ms-res tr.ms-mixrow td{background:var(--ok-bg)}',
     '.ms-root .pill.p-ren{background:var(--cyan);color:#fff}',
@@ -1432,7 +1449,13 @@
     };
     var addDays = function (iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
     var money = function (v) { return v == null || !isFinite(v) ? '—' : '£' + Math.round(v).toLocaleString('en-GB'); };
-    var signed = function (v) { return v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + '£' + Math.abs(Math.round(v)).toLocaleString('en-GB'); };
+    // the sign goes by the pounds shown: a difference of a fraction of a penny (an offer filled from a quote against that
+    // quote) is £0, not +£0
+    var signed = function (v) {
+      if (v == null || !isFinite(v)) return '—';
+      var r = Math.round(v);
+      return (r > 0 ? '+' : r < 0 ? '−' : '') + '£' + Math.abs(r).toLocaleString('en-GB');
+    };
     var supName = function (k) { return D.supplierName(k); };
     var logoImg = function (k) { var f = D.logoFileFor(k); return f ? '<img src="/supplier-logos/' + esc(f) + '" alt="" loading="lazy" onerror="this.remove()">' : ''; };
     var canonSupplier = function (name) {
@@ -2088,6 +2111,15 @@
     // goes on the sheet as "<Supplier> (Renewal)" right after the mix, with Vs Current under it, once every meter has
     // its rates for that term; every supplier and the mix then get a Vs Renewal row. Typed rates are taken as they are
     // on the letter: no uplift is added. Pasting a block copied from Excel fills the boxes across and down.
+    //
+    // 19 Dec 2026, later (Zak: "Id like it to automatically select the renewal rates and fill it out automatically to
+    // the 1/2/3 year rates from the NHH multisite, but also have the small option to fill out [by hand]"): the boxes
+    // fill themselves from the price run. The desk prices the supplier a meter is with at its start date from that
+    // supplier's RENEWAL book (the sale-type gate in priceEntry), so its quote in the run IS its renewal price: the
+    // "Eon Next (Renewal)" figures on CES's hand-made Insight sheet are exactly the generator's E.ON Next figures, on
+    // every meter and term. Only a renewal is filled (a meter with someone else has no renewal from this supplier). A
+    // filled box is tinted; one typed or pasted over holds the letter's figure, and a later run never overwrites it.
+    // "Type them in instead" empties the filled boxes; "Fill in the X renewal prices" brings them back.
     var REN_LABEL = { u: 'Unit', d: 'Day', nt: 'Night', ew: 'Ev/Wkend', sc: 'SC' };
     var REN_TITLE = { u: 'unit rate (p/kWh)', d: 'day rate (p/kWh)', nt: 'night rate (p/kWh)', ew: 'evening / weekend rate (p/kWh)', sc: 'standing charge (p/day)' };
     /** The boxes a meter's offer needs: one per register ('u' for a one-rate meter or gas), then the standing charge. */
@@ -2121,6 +2153,60 @@
       ren = ren || S.ren;
       var who = canonSupplier(ren && ren.supplier) || 'Current supplier';
       return who + ' (Renewal)';
+    };
+    var renKeyOf = function (ren) { var nm = ren && String(ren.supplier || '').trim(); return nm ? D.supplierKeyOf(nm) || null : null; };
+    var renBoxKey = function (id, t, f) { return id + '|' + t + '|' + f; };
+    var fmtRate = function (v) { return String(Number(Number(v).toFixed(6))); };
+    /**
+     * What a meter's renewal boxes show for one quote: the rates the sheet prints in its columns, so the offer adds up
+     * to exactly the quote; a register the columns leave blank (no consumption on it) takes the quote's own rate.
+     */
+    var fieldsFromQuote = function (e, q, layout) {
+      var c = (layout === 'three' ? q.cols3 : q.cols) || q.cols || q.cols3 || {}, g = q.regs || {};
+      var pick = function () {
+        for (var i = 0; i < arguments.length; i++) { var v = arguments[i]; if (v != null && isFinite(v)) return Number(v); }
+        return null;
+      };
+      var out = {};
+      renFields(e).forEach(function (f) {
+        out[f] = f === 'sc' ? pick(q.sc)
+               : f === 'u' ? pick(c.day, c.night, c.ew, g.u, g.d)
+               : f === 'd' ? pick(c.day, g.d, g.u)
+               : f === 'nt' ? pick(c.night, g.nt, g.u, c.day)
+               : pick(c.ew, g.ew, g.d, g.u, c.day);
+      });
+      return out;
+    };
+    /**
+     * Fill a fuel's offer from its run: every box not typed into takes the offer supplier's quote for that meter and
+     * term, when that supplier is who the meter is with at its start date (the desk asked its renewal book for it).
+     * What cannot be filled is noted per meter for the line under the grid: 'not' (with someone else), or the terms
+     * the supplier has no renewal price for.
+     */
+    var fillFromBook = function (fuel) {
+      var R = S.rens[fuel];
+      if (!R || !R.auto) return;
+      var run = S.runs[fuel], key = renKeyOf(R), layout = run ? layoutFor(fuel) : (fuel === 'gas' ? 'gas' : 'electricity'), why = {};
+      S.basket.forEach(function (e) {
+        if (e.fuel !== fuel || !e.ready) return;
+        var res = run && run.results[e.id], priced = !!(res && !res.err);
+        var mine = !!key && D.supplierKeyOf(e.incumbent || '') === key;
+        var row = (R.rows[e.id] = R.rows[e.id] || {});
+        S.terms.forEach(function (t) {
+          var V = (row[t] = row[t] || {});
+          var q = mine && priced ? res.best[key + '|' + t] || null : null;
+          var vals = q ? fieldsFromQuote(e, q, layout) : null;
+          if (key && priced && !q) {
+            var w = (why[e.id] = why[e.id] || []);
+            if (!mine) { if (w.indexOf('not') < 0) w.push('not'); } else w.push(t);
+          }
+          renFields(e).forEach(function (f) {
+            if (R.typed[renBoxKey(e.id, t, f)]) return;
+            V[f] = vals && vals[f] != null ? fmtRate(vals[f]) : '';
+          });
+        });
+      });
+      R.why = why;
     };
     // the supplier most of the meters on screen are with: whose renewal letter it usually is
     var incumbentOfList = function () {
@@ -2159,6 +2245,41 @@
       }).join('');
     };
     var paintRenStatus = function () { var el = $('msRenStatus'); if (el) el.innerHTML = renStatus(); };
+    var bookTitle = function () { return 'From the ' + (canonSupplier(S.ren && S.ren.supplier) || 'supplier\'s') + ' renewal price in the price run'; };
+    // the line under the supplier box: where the figures come from, and the small switch between filled and typed
+    var renHowHtml = function () {
+      var R = S.ren; if (!R) return '';
+      var who = canonSupplier(R.supplier) || '', name = String(R.supplier || '').trim(), key = renKeyOf(R);
+      if (!R.auto) {
+        return '<span class="ms-small">Type the letter\'s rates in, or paste them from Excel. No uplift is added.</span>'
+          + (key ? '<button type="button" class="ms-linkbtn" id="msRenAuto">Fill in the ' + esc(who) + ' renewal prices</button>' : '');
+      }
+      var filled = 0;
+      quotable().forEach(function (e) {
+        var row = R.rows[e.id] || {};
+        S.terms.forEach(function (t) { var V = row[t] || {}; renFields(e).forEach(function (f) { if (!R.typed[renBoxKey(e.id, t, f)] && V[f] != null && String(V[f]) !== '') filled++; }); });
+      });
+      var txt = !name ? 'Put in who sent the renewal and their renewal prices fill in from the price run, or type the rates in.'
+              : !key ? 'No supplier the desk prices is called "' + esc(name) + '", so nothing can fill in: type the rates in.'
+              : !S.run ? 'Price the meters and the ' + esc(who) + ' renewal prices fill in here.'
+              : !filled ? 'No ' + esc(who) + ' renewal prices to fill in (the note under the boxes says why): type the letter\'s rates in.'
+              : 'Filled in with the ' + esc(who) + ' renewal prices from the price run (the tinted boxes). Type or paste over any box to use the letter\'s figure.';
+      return '<span class="ms-small">' + txt + '</span><button type="button" class="ms-linkbtn" id="msRenManual">Type them in instead</button>';
+    };
+    // under the grid: the meters the run could not fill, and why
+    var renWhyHtml = function () {
+      var R = S.ren; if (!R || !R.auto || !R.why) return '';
+      var who = esc(canonSupplier(R.supplier) || 'The supplier'), notWith = [], noPrice = [];
+      quotable().forEach(function (e) {
+        var w = R.why[e.id]; if (!w || !w.length) return;
+        if (w.indexOf('not') >= 0) notWith.push('<span class="mono">' + esc(e.mpan) + '</span> (' + esc(canonSupplier(e.incumbent) || 'no supplier on record') + ')');
+        else noPrice.push('<span class="mono">' + esc(e.mpan) + '</span> (' + w.join(', ') + ' months)');
+      });
+      var out = [];
+      if (notWith.length) out.push('Not with ' + who + ' at the start date, so there is no renewal from them to fill in: ' + notWith.join(', ') + '.');
+      if (noPrice.length) out.push(who + ' has no renewal price in the books for ' + noPrice.join(', ') + '. Type the letter\'s rates in for those.');
+      return out.length ? '<div class="note warn ms-why">' + out.join('<br>') + '</div>' : '';
+    };
     var paintRen = function () {
       var box = $('msRen'); if (!box) return;
       if (!S.ren) {
@@ -2166,20 +2287,31 @@
           + '<span class="ms-small">For a renewal letter: the offer goes on the sheet next to the mix, and every supplier is measured against it (Vs Renewal).</span></div>';
         return;
       }
+      fillFromBook(S.fuel);                // fills only while the offer is in its filled-in mode
+      // the cursor stays where it was when the panel is drawn again (a run coming back, a meter added)
+      var act = document.activeElement, foc = null;
+      if (act && box.contains(act)) foc = act.dataset && act.dataset.ren ? '#msRen input[data-ren="' + act.dataset.ren + '"]'
+                                          : act.id ? '#' + act.id : act.classList.contains('ms-ren') ? '#msRen .ms-ren' : null;
       var list = quotable(), slots = renSlots(list), terms = S.terms.slice();
-      var head = '<div class="ms-ren-head"><div><b>Renewal offer</b> <span class="ms-small">as on the letter, no uplift added. Paste from Excel to fill across and down.</span></div>'
+      var head = '<div class="ms-ren-head"><div><b>Renewal offer</b></div>'
         + '<button type="button" class="act ghost sm" id="msRenStop">Stop comparing</button></div>'
         + '<div class="ms-bar"><label for="msRenWho" style="margin:0">Renewal offer from</label>'
         + '<input id="msRenWho" class="ms-who" type="text" autocomplete="off" value="' + esc(S.ren.supplier || '') + '" placeholder="who sent the renewal">'
-        + '<span class="ms-small">On the sheet as <b id="msRenName">' + esc(renTitle()) + '</b></span></div>';
-      if (!list.length) { box.innerHTML = '<div class="ms-ren">' + head + '<div class="ms-small" style="margin-top:8px">Add the meters first: a row per meter appears here.</div></div>'; return; }
-      if (!terms.length) { box.innerHTML = '<div class="ms-ren">' + head + '<div class="ms-small" style="margin-top:8px">Tick a term above.</div></div>'; return; }
+        + '<span class="ms-small">On the sheet as <b id="msRenName">' + esc(renTitle()) + '</b></span></div>'
+        + '<div class="ms-how" id="msRenHow">' + renHowHtml() + '</div>';
+      var done = function (inner) {
+        box.innerHTML = '<div class="ms-ren" tabindex="-1">' + head + inner + '</div>';
+        if (foc) { var el = host.querySelector(foc); if (el) el.focus(); }
+      };
+      if (!list.length) return done('<div class="ms-small" style="margin-top:8px">Add the meters first: a row per meter appears here.</div>');
+      if (!terms.length) return done('<div class="ms-small" style="margin-top:8px">Tick a term above.</div>');
       var th1 = '<th rowspan="2">Meter</th>' + terms.map(function (t) {
         return '<th class="ms-term" colspan="' + slots.length + '">' + t + ' months</th>';
       }).join('');
       var th2 = terms.map(function () {
         return slots.map(function (f, i) { return '<th class="' + (i === 0 ? 'ms-t0' : '') + '">' + REN_LABEL[f] + '</th>'; }).join('');
       }).join('');
+      var tip = esc(bookTitle());
       var body = list.map(function (e, r) {
         var R = (S.ren.rows[e.id] = S.ren.rows[e.id] || {});
         var cells = [];
@@ -2188,17 +2320,36 @@
           slots.forEach(function (slot, si) {
             var f = renFieldAt(e, slot), c = ti * slots.length + si, cls = si === 0 ? ' class="ms-t0"' : '';
             if (!f) { cells.push('<td' + (si === 0 ? ' class="ms-t0 ms-na"' : ' class="ms-na"') + '>—</td>'); return; }
-            var bad = parseRate(V[f]) === undefined;
-            cells.push('<td' + cls + '><input class="ms-r' + (bad ? ' bad-num' : '') + '" inputmode="decimal" autocomplete="off" data-ren="' + e.id + '|' + t + '|' + f + '"'
-              + ' data-r="' + r + '" data-c="' + c + '" value="' + esc(V[f] == null ? '' : V[f]) + '" placeholder="—"'
+            var bad = parseRate(V[f]) === undefined, key = renBoxKey(e.id, t, f);
+            var book = !S.ren.typed[key] && V[f] != null && String(V[f]) !== '';
+            cells.push('<td' + cls + '><input class="ms-r' + (bad ? ' bad-num' : '') + (book ? ' ms-book' : '') + '" inputmode="decimal" autocomplete="off" data-ren="' + key + '"'
+              + ' data-r="' + r + '" data-c="' + c + '" value="' + esc(V[f] == null ? '' : V[f]) + '" placeholder="—"' + (book ? ' title="' + tip + '"' : '')
               + ' aria-label="Renewal ' + REN_TITLE[f] + ', ' + t + ' months, ' + esc(e.mpan) + '"></td>');
           });
         });
         return '<tr><td class="ms-meter"><span class="mono">' + esc(e.mpan) + '</span><div class="ms-small">'
           + esc(e.site) + '</div></td>' + cells.join('') + '</tr>';
       }).join('');
-      box.innerHTML = '<div class="ms-ren">' + head + '<div class="scroll"><table><thead><tr>' + th1 + '</tr><tr>' + th2 + '</tr></thead><tbody>' + body + '</tbody></table></div>'
-        + '<div class="ms-ren-status" id="msRenStatus">' + renStatus() + '</div></div>';
+      done('<div class="scroll"><table><thead><tr>' + th1 + '</tr><tr>' + th2 + '</tr></thead><tbody>' + body + '</tbody></table></div>'
+        + '<div class="ms-ren-status" id="msRenStatus">' + renStatus() + '</div><div id="msRenWhy">' + renWhyHtml() + '</div>');
+    };
+    // the boxes, the line under the supplier box and the note brought up to date where they are, without drawing the
+    // panel again (the supplier box is being typed in)
+    var refreshRenBoxes = function () {
+      if (!S.ren) return;
+      fillFromBook(S.fuel);                // fills only while the offer is in its filled-in mode
+      var tip = bookTitle();
+      host.querySelectorAll('#msRen input[data-ren]').forEach(function (el) {
+        var k = el.dataset.ren.split('|'), V = (S.ren.rows[k[0]] || {})[k[1]] || {}, v = V[k[2]] == null ? '' : String(V[k[2]]);
+        var book = !S.ren.typed[el.dataset.ren] && v !== '';
+        if (el.value !== v) el.value = v;
+        el.classList.toggle('ms-book', book);
+        el.classList.toggle('bad-num', parseRate(v) === undefined);
+        if (book) el.title = tip; else el.removeAttribute('title');
+      });
+      var how = $('msRenHow'); if (how) how.innerHTML = renHowHtml();
+      var why = $('msRenWhy'); if (why) why.innerHTML = renWhyHtml();
+      paintRenStatus();
     };
     // one box typed into: kept as typed (a figure that is not one is shown red and left out)
     var setRen = function (el) {
@@ -2206,14 +2357,37 @@
       if (k.length !== 3 || !S.ren) return;
       var row = (S.ren.rows[k[0]] = S.ren.rows[k[0]] || {}), t = (row[k[1]] = row[k[1]] || {});
       t[k[2]] = el.value;
+      // typed (or pasted) over: the letter's figure from now on, never filled over by a later run
+      S.ren.typed[el.dataset.ren] = true;
+      el.classList.remove('ms-book'); el.removeAttribute('title');
       el.classList.toggle('bad-num', parseRate(el.value) === undefined);
     };
     $('msRen').addEventListener('click', function (ev) {
       var b = ev.target.closest('button'); if (!b) return;
       if (b.id === 'msRenStart') {
-        S.ren = { supplier: incumbentOfList(), rows: {} };
+        S.ren = { supplier: incumbentOfList(), rows: {}, typed: {}, auto: true, why: null };
         paintRen(); paintResults();
-        var first = host.querySelector('#msRen input[data-ren]'); if (first) first.focus();
+        // the cursor to the first box when it is empty (to type the letter in); when it is filled, to the panel, so a
+        // stray key press cannot change a figure
+        var first = host.querySelector('#msRen input[data-ren]'), pnl = host.querySelector('#msRen .ms-ren');
+        if (first && first.value === '') first.focus(); else if (pnl) pnl.focus();
+      }
+      if (b.id === 'msRenManual' && S.ren) {
+        // "the small option to fill out" by hand: the filled boxes empty, the typed ones stay
+        S.ren.auto = false; S.ren.why = null;
+        Object.keys(S.ren.rows).forEach(function (id) {
+          Object.keys(S.ren.rows[id]).forEach(function (t) {
+            var V = S.ren.rows[id][t];
+            Object.keys(V).forEach(function (f) { if (!S.ren.typed[renBoxKey(id, t, f)]) V[f] = ''; });
+          });
+        });
+        paintRen(); paintResults();
+        var f1 = host.querySelector('#msRen input[data-ren]'); if (f1) f1.focus();
+      }
+      if (b.id === 'msRenAuto' && S.ren) {
+        S.ren.auto = true;
+        paintRen(); paintResults();
+        var mb = $('msRenManual'); if (mb) mb.focus();
       }
       if (b.id === 'msRenStop') {
         S.ren = null;
@@ -2223,7 +2397,12 @@
     });
     $('msRen').addEventListener('input', function (ev) {
       var el = ev.target;
-      if (el.id === 'msRenWho' && S.ren) { S.ren.supplier = el.value; var nm = $('msRenName'); if (nm) nm.textContent = renTitle(); paintResults(); return; }
+      if (el.id === 'msRenWho' && S.ren) {
+        S.ren.supplier = el.value;
+        var nm = $('msRenName'); if (nm) nm.textContent = renTitle();
+        refreshRenBoxes(); paintResults();
+        return;
+      }
       if (el.dataset.ren) { setRen(el); paintRenStatus(); paintResults(); }
     });
     // A block pasted from Excel (tabs between cells, a line per row) fills the boxes from the one pasted into, across
@@ -2298,7 +2477,10 @@
         S.busy = false; paintPriceBtn();
         var errs = list.filter(function (e) { return results[e.id].err; }).length;
         prog.textContent = 'Priced ' + (list.length - errs) + ' of ' + list.length + (errs ? ' (' + errs + ' failed: see the results)' : '') + '.';
+        // 19 Dec 2026: an open renewal offer in its filled-in mode fills (or refreshes) its boxes from this run
+        fillFromBook(fuel);
         paintResults();
+        if (fuel === S.fuel) paintRen();
       });
     });
 
@@ -2310,6 +2492,14 @@
       return run.ids.map(byId).filter(function (e) { return e && e.fuel === fuel && e.include && !e.blocked && run.results[e.id] && !run.results[e.id].err; })
         .map(function (e) { return { e: e, mpan: e.mpan, result: run.results[e.id], cur: currentOf(e, ctx) }; });
     };
+    // which sheet a fuel's run goes on (also what the renewal boxes are filled from): see plan()
+    var layoutFor = function (fuel, list) {
+      if (fuel === 'gas') return 'gas';
+      list = list || fuelEntries(fuel);
+      var ew = list.some(function (x) { return EW_TYPES[x.e.rs]; });
+      var needs3 = list.some(function (x) { return Object.keys(x.result.best).some(function (b) { return !x.result.best[b].cols; }); });
+      return ew || needs3 ? 'three' : 'electricity';
+    };
     /**
      * What a fuel's workbook will hold. Electricity goes on CES's 3-rate sheet when any meter on it is evening /
      * weekend (CES, 15 Dec 2026), otherwise on the NHH sheet; a price is on the sheet only when that sheet's columns
@@ -2319,8 +2509,7 @@
       var list = fuelEntries(fuel);
       if (!list.length) return null;
       var ewMeters = fuel === 'gas' ? [] : list.filter(function (x) { return EW_TYPES[x.e.rs]; });
-      var needs3 = fuel !== 'gas' && list.some(function (x) { return Object.keys(x.result.best).some(function (b) { return !x.result.best[b].cols; }); });
-      var layout = fuel === 'gas' ? 'gas' : (ewMeters.length || needs3 ? 'three' : 'electricity');
+      var layout = layoutFor(fuel, list);
       var colKey = layout === 'three' ? 'cols3' : 'cols';
       var shown = list.map(function (x) {
         var best = {};
@@ -2333,7 +2522,7 @@
       var ren = null, R0 = S.rens[fuel];
       if (R0) {
         var ctx2 = { normRegs: D.normRegs, energyCost: D.energyCost };
-        ren = { name: renTitle(R0), terms: {} };
+        ren = { name: renTitle(R0), who: canonSupplier(R0.supplier) || 'the supplier', terms: {} };
         run.terms.forEach(function (t) {
           var rows = shown.map(function (x) {
             var rates = renOffer(x.e, t, R0);
@@ -2341,8 +2530,11 @@
             var c = contractOf(x.e, rates, ctx2);
             return c.annual != null && c[colKey] ? c : null;
           });
-          var have = rows.filter(Boolean).length, complete = have === shown.length;
-          ren.terms[t] = { rows: rows, have: have, complete: complete,
+          var have = rows.filter(Boolean).length, complete = have === shown.length, typed = 0, boxes = 0;
+          shown.forEach(function (x) {
+            renFields(x.e).forEach(function (f) { boxes++; if (R0.typed && R0.typed[renBoxKey(x.e.id, t, f)]) typed++; });
+          });
+          ren.terms[t] = { rows: rows, have: have, complete: complete, typed: typed, boxes: boxes,
                            total: complete ? rows.reduce(function (a, c) { return a + c.annual; }, 0) : null };
         });
       }
@@ -2368,6 +2560,14 @@
           t.included.concat(t.left).forEach(function (s) { s.vsRenewal = vsRen(s.rows, s.total); });
           if (t.mix) t.mix.vsRenewal = vsRen(t.mix.picks, t.mix.total);
           t.ren.vsCurrent = t.ren.total - curTotal;
+          // 19 Dec 2026: an offer that is its supplier's own quote on every meter (the boxes filled from the run) is that
+          // supplier's block already: it goes on the sheet once, as the renewal, as on CES's hand-made Insight sheet.
+          // The mix was picked above with that supplier in, so the mix does not change.
+          var rk = renKeyOf(R0);
+          t.included.concat(t.left).forEach(function (s) {
+            if (!rk || s.key !== rk || s.covered !== shown.length) return;
+            if (s.rows.every(function (q, i) { return q && t.ren.rows[i] && Math.abs(q.annual - t.ren.rows[i].annual) < 0.005; })) s.isRenewal = true;
+          });
         }
       });
       return { fuel: fuel, layout: layout, ewMeters: ewMeters, list: shown, terms: terms, ren: ren };
@@ -2403,7 +2603,9 @@
           if (t.ren) {
             html += '<tr class="ms-renrow"><td class="ms-sup"><b>' + esc(p.ren.name) + '</b></td><td class="num">' + p.list.length + ' / ' + p.list.length + '</td>'
               + '<td class="num"><b>' + money(t.ren.total) + '</b></td><td class="num">' + signed(t.ren.vsCurrent) + '</td><td class="num ms-small">the offer</td>'
-              + '<td class="ms-small">Renewal offer, as typed</td><td><span class="pill p-ren">RENEWAL OFFER</span></td></tr>';
+              + '<td class="ms-small">' + (t.ren.typed === 0 ? 'Filled in with the ' + esc(p.ren.who) + ' renewal prices'
+                : t.ren.typed >= t.ren.boxes ? 'Renewal offer, as typed' : 'Filled in, ' + t.ren.typed + ' figure' + (t.ren.typed === 1 ? '' : 's') + ' typed') + '</td>'
+              + '<td><span class="pill p-ren">RENEWAL OFFER</span></td></tr>';
           }
           if (t.mix) {
             html += '<tr class="ms-mixrow"><td class="ms-sup"><b>Cheapest Supplier Mix</b></td><td class="num">' + t.mix.covered + ' / ' + p.list.length + '</td>'
@@ -2414,7 +2616,8 @@
           if (!t.included.length) html += '<tr><td colspan="' + cols + '" class="ms-small">No supplier prices more than ' + S.threshold + '% of these meters at ' + t.months + ' months.</td></tr>';
           t.included.concat(t.left).forEach(function (s) {
             var prods = Object.keys(s.products);
-            var status = s.state === 'in' ? (s.partial ? '<span class="pill p-warn" title="Not priced: ' + esc(s.missing.join(', ')) + '">on the sheet, ' + (p.list.length - s.covered) + ' without a price</span>' : '<span class="pill p-ok">on the sheet</span>')
+            var status = s.isRenewal ? '<span class="pill p-ren" title="Its own prices are the renewal offer: one block on the sheet, and the mix can still pick it">on the sheet as the renewal offer</span>'
+              : s.state === 'in' ? (s.partial ? '<span class="pill p-warn" title="Not priced: ' + esc(s.missing.join(', ')) + '">on the sheet, ' + (p.list.length - s.covered) + ' without a price</span>' : '<span class="pill p-ok">on the sheet</span>')
               : s.state === 'off' ? '<span class="pill p-mute">not ticked</span>'
               : '<span class="pill p-mute">left out: ' + Math.round(s.pct) + '%, not above ' + S.threshold + '%</span>';
             html += '<tr class="' + (s.state === 'in' ? '' : 'ms-left') + '"><td class="ms-sup">' + logoImg(s.key) + ' ' + esc(supName(s.key)) + (s.stale ? ' <span class="pill p-warn" title="From the last working day\'s book: they reprice daily, so check their portal before contracting">yesterday\'s book</span>' : '') + '</td>'
@@ -2488,7 +2691,7 @@
       return Promise.resolve().then(function () {
         var terms = p.terms.filter(function (t) { return t.included.length; }).map(function (t) {
           return { months: t.months, suppliers: t.included.map(function (s) {
-            return { name: supName(s.key) + (s.partial ? ' (' + s.covered + '/' + p.list.length + ' sites)' : ''), partial: s.partial, logo: null,
+            return { name: supName(s.key) + (s.partial ? ' (' + s.covered + '/' + p.list.length + ' sites)' : ''), partial: s.partial, logo: null, hidden: !!s.isRenewal,
                      rows: s.rows.map(function (q) {
                        if (!q) return null;
                        if (fuel === 'gas') return { unit: q.cols.day, sc: q.sc };
