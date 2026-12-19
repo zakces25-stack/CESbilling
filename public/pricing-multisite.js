@@ -31,6 +31,16 @@
  *        and Vs Current under it. Full supplier names ("keep the full name of suppliers"). Not on the 3-rate sheet
  *        ("dont add this feature to the 3 rate sheet").
  *
+ *        19 Dec 2026 (CES, with two sheets: the generator's own NHH workbook with the mix moved by hand, and a hand-made
+ *        one with a renewal comparison): "Lets get rid of the second cheapest supplier mix tab and move it to where
+ *        demonstrated in the other pricesheet for all pricesheets and add the compare to renewal option". The mix is no
+ *        longer a second tab: it is a block on the first sheet right after the current contract ("move the cheapest
+ *        supplier mix to just infront of the current contract"). A renewal offer, when one is typed in, is the next
+ *        block ("E.ON Next (Renewal)"), with Vs Current under it, and every supplier (and the mix) gets a Vs Renewal
+ *        row under its Vs Current. "First we have to pick a logo or name (has to be size 18 font)": the supplier
+ *        headings are the name alone, every one in the template's first heading style (18pt on the NHH sheet, where
+ *        CES's template had the fourth supplier onwards at 12pt), and no logos.
+ *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
@@ -40,7 +50,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-17.2';
+  var VERSION = '2026-12-19.1';
   var NO_PRICE = 'No price';
 
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". 16 Dec 2026: "please add the NHH multisite and gas
@@ -167,7 +177,10 @@
       cust: 2, curLabel: 9, curTotValue: 14,
       sup: { day: 0, night: 1, cap: 2, fits: 3, sc: 4, total: 5, totValue: 4, vsValue: 5 },
       commission: true,
-      mix: true,                   // 17 Dec 2026: the "Cheapest supplier mix" tab
+      mix: true,                   // the "Cheapest Supplier Mix" block (17 Dec 2026 a tab; 19 Dec 2026 after the current contract)
+      // 19 Dec 2026: every supplier heading in the first block's style. CES's template has its first three supplier
+      // headings at 18pt and the other six at 12pt ("has to be size 18 font").
+      headStyleBlock: 0,
     },
     gas: {
       key: 'gas', label: 'Gas', file: 'gas-multisite.xlsx', title: 'Gas Multisite v3',
@@ -179,6 +192,7 @@
       sup: { unit: 0, sc: 1, total: 2, totValue: 1, vsValue: 2 },
       commission: true,
       mix: true,
+      headStyleBlock: 0,
     },
     // 15 Dec 2026 (CES): "for any eve/weekend meter please use the attached multisite formatting" (Elec Multisite
     // 3 rates, a hotel's sheet). Day, Night and Ev/Wkend EAC; the current contract with its own
@@ -384,7 +398,9 @@
    *                               { supplier, day, night, ew, sc } (3 rate) } ],
    *          terms: [ { months, suppliers: [ { name, partial, logo: { name, bytes, w, h } | null,
    *                                             rows: [ { day, night, sc } | { unit, sc } | { day, night, ew, sc } | null,
-   *                                                     one per meter ] } ] } ] }
+   *                                                     one per meter ] } ] } ],
+   *          renewal: { name: 'E.ON Next (Renewal)', terms: { 12: [ one row per meter, shaped as a supplier's ], ... } }
+   *                   (optional; a term is given a renewal block only when every meter has a row) }
    *
    * Resolves { bytes, notes, layout }.
    */
@@ -424,11 +440,37 @@
       var srcBlock = function (b, j) { return L.styleBlock != null ? L.styleBlock : Math.min(j, avail[b] - 1); };
       var colBlock = function (j) { return L.styleBlock != null ? L.styleBlock : Math.min(j, TB.length - 1); };
 
-      // ── how many supplier blocks the sheet needs: the most any term has ──────────────────────
+      // ── 19 Dec 2026: the renewal offer. A term has a renewal block only when every meter has the offer's rates ──
+      var renName = spec.renewal && spec.renewal.name ? String(spec.renewal.name) : null;
+      var renOf = function (months) {
+        var tt = renName && spec.renewal.terms ? spec.renewal.terms[months] : null;
+        return tt && tt.length === N && tt.every(Boolean) ? tt : null;
+      };
+      if (renName && spec.renewal.terms) {
+        Object.keys(spec.renewal.terms).forEach(function (mo) {
+          if (terms.some(function (t) { return String(t.months) === String(mo); }) && !renOf(mo)) {
+            notes.push('The renewal offer at ' + mo + ' months does not have every meter, so that block has no renewal.');
+          }
+        });
+      }
+      // Each term's blocks of the supplier width ("cards"): the renewal offer first when the term has one, then the
+      // suppliers. Every card is drawn the way a supplier is.
+      var cardsOf = function (term) {
+        var ren = renOf(term.months);
+        return (ren ? [{ name: renName, renewal: true, partial: false, logo: null, rows: ren }] : []).concat(term.suppliers || []);
+      };
+
+      // ── 19 Dec 2026: the cheapest supplier mix, a block the current contract's shape right after it ───────────
+      var C0 = L.col, cS = C0.curSupplier, cT = C0.curTotal;
+      var WM = L.mix ? cT - cS + 1 : 0;
+      var m0 = L.supStart, m1 = m0 + WM - 1;
+      var mc = function (c) { return c - cS + m0; };          // a current-contract column, on the mix block
+
+      // ── how many cards the sheet needs: the most any term has ─────────────────────────────────
       var S = 0;
-      terms.forEach(function (t) { S = Math.max(S, (t.suppliers || []).length); });
-      var supCol = function (j, off) { return L.supStart + j * W + off; };
-      var lastCol = Math.max(L.supStart - 1, supCol(S - 1, W - 1));
+      terms.forEach(function (t) { S = Math.max(S, cardsOf(t).length); });
+      var supCol = function (j, off) { return L.supStart + WM + j * W + off; };
+      var lastCol = Math.max(L.supStart - 1 + WM, supCol(S - 1, W - 1));
 
       // ── the merges, read per block and per role so they can be laid down again at any size ─────
       var mergeRe = /<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g, mm;
@@ -469,6 +511,30 @@
         return midCache[s];
       };
 
+      // ── the cheapest supplier mix: for every term and meter, the supplier on that term's sheet with the lowest Total
+      // Cost for that meter (one that cannot price every meter counts for those it can; on a tie the first on the sheet).
+      // The renewal offer is what the quotes are measured against, not one of them, so it is never picked.
+      var isGas = L.key === 'gas';
+      var fig = function (v) { var s0 = v == null || v === '' ? null : num(v); return s0 == null ? 0 : Number(s0); };
+      var annualOf = function (m, q) {
+        return isGas ? (fig(q.unit) * fig(m.aq) + fig(q.sc) * 365) / 100
+                     : (fig(q.day) * fig(m.day) + fig(q.night) * fig(m.night) + fig(q.sc) * 365) / 100;
+      };
+      var fullName = function (name) { return String(name == null ? '' : name).replace(/\s*\(\d+\/\d+ sites\)\s*$/, ''); };
+      var picks = !L.mix ? [] : terms.map(function (term) {
+        return meters.map(function (m, i) {
+          var best = null;
+          (term.suppliers || []).forEach(function (s, j) {
+            var q = (s.rows || [])[i];
+            if (!q) return;                                   // "No price" on the sheet
+            var a = annualOf(m, q);
+            if (best == null || a < best.annual - 1e-9) best = { j: j, annual: a, name: fullName(s.name), q: q };
+          });
+          return best;
+        });
+      });
+      var MIX_TITLE = 'Cheapest Supplier Mix';
+
       // ── the rows ───────────────────────────────────────────────────────────────────────────
       var out = [];          // { r, attrs, cells: { col: cellSpec } }
       var R = 0;
@@ -484,37 +550,75 @@
       var copyLeft = function (row, t) {
         Object.keys(t.cells).forEach(function (c) { c = Number(c); if (c < L.supStart) row.cells[c] = carry(t.cells[c]); });
       };
-      // the supplier area for `count` suppliers, each from its template block in template term block b
-      var copySup = function (row, t, count, b) {
+      // the cards for `count` cards, each from its template block in template term block b (or, for the heading row,
+      // the one block every heading is drawn from)
+      var copySup = function (row, t, count, b, pick) {
         for (var j = 0; j < count; j++) {
-          var src = TB[srcBlock(b, j)];
+          var src = TB[pick ? pick(b, j) : srcBlock(b, j)];
           for (var off = 0; off < W; off++) {
             var tc = t.cells[src[off]];
             if (tc) row.cells[supCol(j, off)] = carry(tc);
           }
         }
       };
+      var headSrc = function (b, j) { return L.headStyleBlock != null ? L.headStyleBlock : srcBlock(b, j); };
+      // the mix block, on rows shaped like the current contract's: that row's current-contract cells, moved across
+      var copyMix = function (row, t, labels) {
+        if (!WM) return;
+        for (var c = cS; c <= cT; c++) {
+          var tc = t.cells[c];
+          if (!tc) continue;
+          var x = carry(tc);
+          row.cells[mc(c)] = labels || !x ? x : { s: x.s, other: x.other, kind: 'blank' };
+        }
+      };
       var setCell = function (row, col, kind, value, tplRowCells) {
         var base = row.cells[col] || carry(tplRowCells && tplRowCells[col]) || { s: null, other: '' };
         row.cells[col] = { s: base.s, other: base.other, kind: value == null || value === '' ? 'blank' : kind, value: value };
       };
+      // the comparison under a total: "(a-b)" on the NHH and 3-rate sheets, "SUM(a-b)" as CES's gas sheet writes it
+      var diffF = function (a, b) { return isGas ? 'SUM(' + a + '-' + b + ')' : '(' + a + '-' + b + ')'; };
+      // the words the template itself puts under a supplier ("Total Cost"; "Vs Current" on the NHH sheet, "vs Current"
+      // on the gas sheet), so the mix block and the Vs Renewal rows read the same way as the rest of that sheet
+      var sst = (strings || '').match(/<si>[\s\S]*?<\/si>/g) || [];
+      var labelText = function (tc, fallback) {
+        if (!tc || tc.t !== 's') return fallback;
+        var si = sst[Number((tc.inner.match(/<v>(\d+)<\/v>/) || [])[1])];
+        if (!si) return fallback;
+        var txt = (si.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || []).map(function (x) { return x.replace(/<[^>]+>/g, ''); }).join('');
+        txt = txt.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").trim();
+        return txt || fallback;
+      };
+      var tplLabel = function (row, fallback) { var tr = T[row]; return labelText(tr && tr.cells[TB[0][0]], fallback); };
+      var TOT_WORDS = tplLabel(L.titles[0] + 3 + NS, 'Total Cost');
+      var VS_WORDS = L.vsRow ? tplLabel(L.titles[0] + 4 + NS, 'Vs Current') : 'Vs Current';
+      var VSR_WORDS = /current/i.test(VS_WORDS) ? VS_WORDS.replace(/current/i, function (w) { return w[0] === 'C' ? 'Renewal' : 'renewal'; }) : 'Vs Renewal';
+      // the template's first supplier block on a total-shaped row: its label, its middle and its last cell (the mix
+      // block's Total Cost, Vs Current and Vs Renewal rows are drawn from these, as on the 17 Dec tab)
+      var mixTotalRow = function (row, tr, label, f) {
+        var src = TB[0], lab = carry(tr.cells[src[0]]), mid = tr.cells[src[1]] || {}, end = tr.cells[src[W - 1]] || {};
+        row.cells[m0] = { s: lab ? lab.s : null, other: lab ? lab.other : '', kind: 'str', value: label };
+        for (var c = m0 + 1; c < m1; c++) row.cells[c] = { s: mid.s || null, other: mid.other || '', kind: 'blank' };
+        row.cells[m1] = { s: end.s || null, other: end.other || '', kind: 'f', value: f };
+      };
       // the template's rows before the first block (row 1)
       for (var r0 = 1; r0 < L.titles[0]; r0++) emit(r0, copyLeft);
 
-      var blocks = [];       // per output term: { title, head, s0, s1, tot, vs }
+      var blocks = [];       // per output term: { title, head, cols, s0, s1, tot, vs, vsr }
       var firstTot = null;
       terms.forEach(function (term, k) {
         var b = Math.min(k, NB - 1), t0 = L.titles[b];
-        var sups = term.suppliers || [];
-        var B = { sups: sups, b: b };
+        var sups = term.suppliers || [], cards = cardsOf(term), nC = cards.length;
+        var hasRen = !!(cards[0] && cards[0].renewal);
+        var B = { sups: sups, cards: cards, renewal: hasRen, b: b, k: k };
         B.title = emit(t0, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length, b);
+          copyLeft(row, t); copySup(row, t, nC, b); copyMix(row, t);
           setCell(row, 2, 'str', term.months + ' Months', t.cells);
         });
         B.head = emit(t0 + 1, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length, b);
+          copyLeft(row, t); copySup(row, t, nC, b, headSrc); copyMix(row, t);
           setCell(row, L.cust, 'str', spec.customer || '', t.cells);
-          sups.forEach(function (s, j) {
+          cards.forEach(function (s, j) {
             // the template's sample names (gas: Ecotricity, EDF ...; 3 rate: Crown Gas & Power, Pozitive ...) never survive
             for (var off = 0; off < W; off++) {
               var c = supCol(j, off);
@@ -522,8 +626,9 @@
             }
             setCell(row, supCol(j, 0), 'str', s.name);
           });
+          if (WM) setCell(row, m0, 'str', MIX_TITLE);
         });
-        B.cols = emit(t0 + 2, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length, b); });
+        B.cols = emit(t0 + 2, function (row, t) { copyLeft(row, t); copySup(row, t, nC, b); copyMix(row, t, true); });
         B.s0 = R + 1;
         meters.forEach(function (m, i) {
           var shape = N === 1 ? 'last' : (i === 0 ? 'first' : (i === N - 1 ? 'last' : 'mid'));
@@ -548,47 +653,91 @@
               c = Number(c);
               if (c < L.supStart) row.cells[c] = { s: st(tL.cells[c].s, c, tLF.cells[c]), other: tL.cells[c].other, kind: 'blank' };
             });
-            for (var j = 0; j < sups.length; j++) {
+            for (var j = 0; j < nC; j++) {
               var src = TB[srcBlock(sb, j)];
               for (var off = 0; off < W; off++) {
                 var tc = tS.cells[src[off]];
                 if (tc) row.cells[supCol(j, off)] = { s: st(tc.s, null, tSF.cells[src[off]]), other: tc.other, kind: 'blank' };
               }
             }
-            fillSiteRow(L, row, m, sups, i, supCol);
+            fillSiteRow(L, row, m, cards, i, supCol);
+            if (WM) {
+              // the mix: the current contract's own cells for this row, the supplier picked in bold, its rates and the
+              // current contract's formula moved across
+              for (var c2 = cS; c2 <= cT; c2++) if (row.cells[c2]) row.cells[mc(c2)] = { s: row.cells[c2].s, other: row.cells[c2].other, kind: 'blank' };
+              var p = picks[k][i], supS = row.cells[cS] ? row.cells[cS].s : null;
+              var put = function (col, kind, v) {
+                var x = row.cells[col] || { s: null, other: '' };
+                row.cells[col] = { s: x.s, other: x.other, kind: v == null || v === '' ? 'blank' : kind, value: v };
+              };
+              var nOut = function (v) { return v == null || v === '' ? null : num(v); };
+              row.cells[m0] = { s: supS == null ? supS : String(styleOps().bold(Number(supS))), other: row.cells[cS] ? row.cells[cS].other : '',
+                                kind: 'str', value: p ? p.name : NO_PRICE };
+              var r = row.r;
+              if (!p) put(mc(cT), 'str', NO_PRICE);
+              else if (isGas) {
+                put(mc(C0.curUnit), 'n', nOut(p.q.unit));
+                put(mc(C0.curSc), 'n', nOut(p.q.sc));
+                put(mc(cT), 'f', gasTotal(colName(mc(C0.curUnit)), colName(mc(C0.curSc)), r));
+              } else {
+                put(mc(C0.curDay), 'n', nOut(p.q.day));
+                put(mc(C0.curNight), 'n', nOut(p.q.night));
+                put(mc(C0.curSc), 'n', nOut(p.q.sc));
+                put(mc(cT), 'f', nhhTotal(colName(mc(C0.curDay)), colName(mc(C0.curNight)), colName(mc(C0.curCap)),
+                                          colName(mc(C0.curFits)), colName(mc(C0.curSc)), r));
+              }
+            }
           });
         });
         B.s1 = R;
+        var mixHole = WM ? picks[k].some(function (x) { return !x; }) : false;
+        var rng = function (col) { var cn = colName(col); return cn + B.s0 + ':' + cn + B.s1; };
+        var tplTot = T[t0 + 3 + NS], tplVs = T[t0 + 4 + NS];
         B.tot = emit(t0 + 3 + NS, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length, b);
+          copyLeft(row, t); copySup(row, t, nC, b);
           var ct = colName(L.col.curTotal);
           setCell(row, L.curTotValue, 'f', 'SUM(' + ct + B.s0 + ':' + ct + B.s1 + ')', t.cells);
-          sups.forEach(function (s, j) {
+          cards.forEach(function (s, j) {
             var tc = colName(supCol(j, L.sup.total));
             setCell(row, supCol(j, L.sup.totValue), 'f', 'SUM(' + tc + B.s0 + ':' + tc + B.s1 + ')');
           });
+          if (WM) mixTotalRow(row, tplTot, TOT_WORDS, 'SUM(' + rng(m1) + ')');
         });
         if (firstTot == null) firstTot = B.tot;
+        var curBase = '$' + colName(L.curTotValue) + '$' + firstTot;
+        // A supplier that cannot price every meter is compared on the meters it CAN price: the other side's cost of
+        // those meters only, so a missing site never reads as a saving.
+        var likeForLike = function (totCol, otherTotCol) {
+          return 'SUMIF(' + rng(totCol) + ',"<>' + NO_PRICE + '",' + rng(otherTotCol) + ')';
+        };
         if (L.vsRow) B.vs = emit(t0 + 4 + NS, function (row, t) {
-          copyLeft(row, t); copySup(row, t, sups.length, b);
-          sups.forEach(function (s, j) {
+          copyLeft(row, t); copySup(row, t, nC, b);
+          cards.forEach(function (s, j) {
             var sum = colName(supCol(j, L.sup.totValue)) + B.tot;
-            var base = '$' + colName(L.curTotValue) + '$' + firstTot;
-            // A supplier that cannot price every meter is compared on the meters it CAN price: the current contract's
-            // cost of those meters only, so a missing site never reads as a saving.
-            if (s.partial) {
-              var tc = colName(supCol(j, L.sup.total)), cc = colName(L.col.curTotal);
-              base = 'SUMIF(' + tc + B.s0 + ':' + tc + B.s1 + ',"<>' + NO_PRICE + '",' + cc + B.s0 + ':' + cc + B.s1 + ')';
-            }
-            var f = L.key === 'gas' ? 'SUM(' + sum + '-' + base + ')' : '(' + sum + '-' + base + ')';
-            setCell(row, supCol(j, L.sup.vsValue), 'f', f);
+            var base = s.partial ? likeForLike(supCol(j, L.sup.total), L.col.curTotal) : curBase;
+            setCell(row, supCol(j, L.sup.vsValue), 'f', diffF(sum, base));
           });
+          if (WM) mixTotalRow(row, tplVs, VS_WORDS, diffF(colName(m1) + B.tot, mixHole ? likeForLike(m1, cT) : curBase));
+        });
+        // 19 Dec 2026: Vs Renewal, under Vs Current, for every supplier and the mix (not the offer itself)
+        if (L.vsRow && hasRen) B.vsr = emit(t0 + 4 + NS, function (row, t) {
+          copyLeft(row, t); copySup(row, t, nC, b);
+          for (var off = 0; off < W; off++) delete row.cells[supCol(0, off)];
+          var renSum = '$' + colName(supCol(0, L.sup.totValue)) + '$' + B.tot;
+          cards.forEach(function (s, j) {
+            if (j === 0) return;
+            setCell(row, supCol(j, 0), 'str', VSR_WORDS);
+            var sum = colName(supCol(j, L.sup.totValue)) + B.tot;
+            var base = s.partial ? likeForLike(supCol(j, L.sup.total), supCol(0, L.sup.total)) : renSum;
+            setCell(row, supCol(j, L.sup.vsValue), 'f', diffF(sum, base));
+          });
+          if (WM) mixTotalRow(row, tplVs, VSR_WORDS, diffF(colName(m1) + B.tot, mixHole ? likeForLike(m1, supCol(0, L.sup.total)) : renSum));
         });
         // the spacer rows after this block: the template's own (after its first or second block); after the last
         // block, whatever the template has between its last block and the footer (the 3-rate sheet: rows 24-25)
         var gb = k < terms.length - 1 ? Math.min(b, NB - 2) : NB - 1;
         var g0 = L.titles[gb] + blockLen, g1 = k < terms.length - 1 ? (gb + 1 < NB ? L.titles[gb + 1] : g0) : L.footer;
-        for (var g = g0; g < g1; g++) emit(g, function (row, t) { copyLeft(row, t); copySup(row, t, sups.length, gb); });
+        for (var g = g0; g < g1; g++) emit(g, function (row, t) { copyLeft(row, t); copySup(row, t, nC, gb); copyMix(row, t); });
         blocks.push(B);
       });
       // the footer: the note, the commission paragraph and everything below, as the template has them
@@ -606,7 +755,7 @@
       // the 3-rate one is 28, which would put the logo on the name: that row is made tall enough for both.
       var LOGO_HEAD_PT = 39;
       blocks.forEach(function (B) {
-        if (!B.sups.some(function (s) { return s.logo && s.logo.bytes; })) return;
+        if (!B.cards.some(function (s) { return s.logo && s.logo.bytes; })) return;
         var row = out[B.head - 1];
         var ht = Number(((row.attrs || '').match(/\bht="([\d.]+)"/) || [])[1]) || 15;
         if (ht >= LOGO_HEAD_PT) return;
@@ -636,12 +785,19 @@
           var r = rowOf[m.role];
           if (r == null) return;
           if (m.left) { mList.push([m.left[0], r, m.left[1], r + m.dr]); return; }
-          for (var j = 0; j < B.sups.length; j++) {
+          for (var j = 0; j < B.cards.length; j++) {
             if (srcBlock(B.b, j) !== m.j) continue;
             var c = supCol(j, m.off);
             mList.push([c, r, c + m.span, r + m.dr]);
+            // Vs Renewal is a Vs Current row: the same merges, on every card but the offer itself
+            if (m.role === 'vs' && B.vsr != null && j > 0) mList.push([c, B.vsr, c + m.span, B.vsr + m.dr]);
           }
         });
+        // the mix: its title across the block; each total-shaped row's label across all but the last column
+        if (WM) {
+          mList.push([m0, B.head, m1, B.head]);
+          [B.tot, B.vs, B.vsr].forEach(function (r) { if (r != null) mList.push([m0, r, m1 - 1, r]); });
+        }
       });
       footMerges.forEach(function (m) { mList.push([m[0], m[1] + delta, m[2], m[3] + delta]); });
       var mOut = mList.map(function (m) { return mref(m[0], m[1], m[2], m[3]); });
@@ -673,6 +829,19 @@
       };
       L.hideCols.forEach(hide);
       for (var j2 = 0; j2 < S; j2++) L.hideSupOffsets.forEach(function (o) { hide(supCol(j2, o)); });
+      // the mix block takes the current contract's widths (NHH: Capacity and FITs hidden); its supplier column is
+      // wide enough for the longest full name picked, in bold (on the gas sheet "United Gas & Power" needs 22)
+      if (WM) {
+        for (var c5 = cS; c5 <= cT; c5++) if (outCols[c5] != null) outCols[mc(c5)] = outCols[c5];
+        var longestPick = 0;
+        picks.forEach(function (ps) { ps.forEach(function (x) { longestPick = Math.max(longestPick, (x ? x.name : NO_PRICE).length); }); });
+        var needW = Math.min(60, Math.ceil(longestPick * 1.1) + 2);
+        var supA = outCols[m0], supW = supA ? Number((supA.match(/\bwidth="([\d.]+)"/) || [])[1]) : defW;
+        if (needW > (isFinite(supW) ? supW : defW)) {
+          var restS = (supA || '').replace(/\s*\bwidth="[^"]*"/, '').replace(/\s*\bbestFit="[^"]*"/, '').replace(/\s*\bcustomWidth="[^"]*"/, '').trim();
+          outCols[m0] = ('width="' + needW + '" ' + restS + ' customWidth="1"').replace(/\s+/g, ' ');
+        }
+      }
       // Columns that grow to their longest text, never narrower than CES made them. The 3-rate sheet's site column is
       // 31 wide and cut a long address ("91-95 Example Road, Exampletown, EX1 1AA") off at the date; its current-supplier column
       // is 11 wide, which CES's "Crown" fits and "Crown Gas & Power" does not (it wrapped over the row below).
@@ -694,7 +863,7 @@
         .map(function (c) { return '<col min="' + c + '" max="' + c + '" ' + outCols[c] + '/>'; }).join('');
       // what the template set for every column after its last supplier (the gas and 3-rate sheets' style for the
       // empty columns), after the output's last supplier
-      var colEnd = Math.max(L.supStart - 1, supCol(S - 1, W - 1));
+      var colEnd = Math.max(L.supStart - 1 + WM, supCol(S - 1, W - 1));
       if (tplCols[tplEnd + 1] != null) colsOut += '<col min="' + (colEnd + 1) + '" max="16384" ' + tplCols[tplEnd + 1] + '/>';
 
       var head = S3.head.replace(/<cols>[\s\S]*?<\/cols>/, colsOut ? '<cols>' + colsOut + '</cols>' : '')
@@ -715,7 +884,7 @@
         return Math.floor(((256 * w + Math.floor(128 / 7)) / 256) * 7);
       };
       blocks.forEach(function (B) {
-        B.sups.forEach(function (s, j) {
+        B.cards.forEach(function (s, j) {
           var lg = s.logo;
           if (!lg || !lg.bytes || !(lg.w > 0) || !(lg.h > 0)) return;
           if (!media[lg.name]) { mediaN += 1; media[lg.name] = { n: mediaN, bytes: lg.bytes }; }
@@ -790,158 +959,12 @@
 
       edits['xl/worksheets/sheet1.xml'] = head + body + tail;
 
-      // ── 17 Dec 2026 (CES): the "Cheapest supplier mix" tab ─────────────────────────────────────────
-      // Zak's hand-made tab on a customer's gas multisite, measured: for every term and every meter, the supplier on
-      // that term's sheet with the lowest Total Cost for that meter (a supplier that cannot price every meter counts
-      // for the ones it can), its rates, and the same Total Cost formula; then Total Cost and Vs Current. The site
-      // columns and the current contract are the first sheet's, row for row. The block is the current contract's own
-      // shape and styles, so it reads as a second "Current Contract" box: its title is "Cheapest Supplier Mix" and the
-      // supplier picked is in bold. Its Total Cost and Vs Current rows are styled as the first supplier's.
-      var mix = null;
-      if (L.mix) {
-        var MIX_SHEET = 'Cheapest supplier mix', MIX_TITLE = 'Cheapest Supplier Mix';
-        var C0 = L.col, cS = C0.curSupplier, cT = C0.curTotal, WM = cT - cS + 1;
-        var m0 = L.supStart, m1 = m0 + WM - 1;                 // the mix block's columns
-        var mc = function (c) { return c - cS + m0; };         // a current-contract column, on the mix block
-        var isGas = L.key === 'gas';
-        // the figures exactly as the first sheet holds them (num() is what the cells carry), blank as nought
-        var fig = function (v) { var s = v == null || v === '' ? null : num(v); return s == null ? 0 : Number(s); };
-        var annual = function (m, q) {
-          return isGas ? (fig(q.unit) * fig(m.aq) + fig(q.sc) * 365) / 100
-                       : (fig(q.day) * fig(m.day) + fig(q.night) * fig(m.night) + fig(q.sc) * 365) / 100;
-        };
-        var fullName = function (name) { return String(name == null ? '' : name).replace(/\s*\(\d+\/\d+ sites\)\s*$/, ''); };
-        var picks = blocks.map(function (B) {
-          return meters.map(function (m, i) {
-            var best = null;
-            B.sups.forEach(function (s, j) {
-              var q = (s.rows || [])[i];
-              if (!q) return;                                   // "No price" on the first sheet
-              var a = annual(m, q);
-              if (best == null || a < best.annual - 1e-9) best = { j: j, annual: a, name: fullName(s.name), q: q };
-            });
-            return best;
-          });
-        });
-        var role = {};
-        blocks.forEach(function (B, k) {
-          role[B.title] = { kind: 'title', k: k }; role[B.head] = { kind: 'head', k: k }; role[B.cols] = { kind: 'cols', k: k };
-          for (var rr = B.s0; rr <= B.s1; rr++) role[rr] = { kind: 'site', k: k, i: rr - B.s0 };
-          role[B.tot] = { kind: 'tot', k: k };
-          if (B.vs != null) role[B.vs] = { kind: 'vs', k: k };
-        });
-        var mixMerges = mList.filter(function (m) { return m[2] < m0; });
-        var nOut = function (v) { return v == null || v === '' ? null : num(v); };
-        var mixBody = out.map(function (row) {
-          var cells = {};
-          Object.keys(row.cells).forEach(function (c) { if (Number(c) < m0 && row.cells[c]) cells[c] = row.cells[c]; });
-          var ro = role[row.r];
-          if (ro) {
-            var B = blocks[ro.k], r = row.r;
-            var styleAt = function (c) { var x = row.cells[c]; return { s: x ? x.s : null, other: x ? x.other : '' }; };
-            if (ro.kind === 'title' || ro.kind === 'head' || ro.kind === 'site') {
-              for (var c = cS; c <= cT; c++) if (row.cells[c]) cells[mc(c)] = { s: row.cells[c].s, other: row.cells[c].other, kind: 'blank' };
-            }
-            if (ro.kind === 'head') {
-              cells[m0] = { s: styleAt(cS).s, other: styleAt(cS).other, kind: 'str', value: MIX_TITLE };
-              mixMerges.push([m0, r, m1, r]);
-            } else if (ro.kind === 'cols') {
-              for (var c2 = cS; c2 <= cT; c2++) if (row.cells[c2]) cells[mc(c2)] = row.cells[c2];   // the same headings
-            } else if (ro.kind === 'site') {
-              var p = picks[ro.k][ro.i], sup = styleAt(cS);
-              var supS = sup.s == null ? sup.s : String(styleOps().bold(Number(sup.s)));
-              var put = function (col, kind, v) {
-                var st = cells[col] || { s: null, other: '' };
-                cells[col] = { s: st.s, other: st.other, kind: v == null || v === '' ? 'blank' : kind, value: v };
-              };
-              cells[m0] = { s: supS, other: sup.other, kind: 'str', value: p ? p.name : NO_PRICE };
-              if (!p) put(mc(cT), 'str', NO_PRICE);
-              else if (isGas) {
-                put(mc(C0.curUnit), 'n', nOut(p.q.unit));
-                put(mc(C0.curSc), 'n', nOut(p.q.sc));
-                put(mc(cT), 'f', gasTotal(colName(mc(C0.curUnit)), colName(mc(C0.curSc)), r));
-              } else {
-                put(mc(C0.curDay), 'n', nOut(p.q.day));
-                put(mc(C0.curNight), 'n', nOut(p.q.night));
-                put(mc(C0.curSc), 'n', nOut(p.q.sc));
-                put(mc(cT), 'f', nhhTotal(colName(mc(C0.curDay)), colName(mc(C0.curNight)), colName(mc(C0.curCap)),
-                                          colName(mc(C0.curFits)), colName(mc(C0.curSc)), r));
-              }
-            } else if (ro.kind === 'tot' || ro.kind === 'vs') {
-              // the template's first supplier block on the same row: its label, its middle and its last cell
-              var tr = T[L.titles[B.b] + (ro.kind === 'tot' ? 3 : 4) + NS] || { cells: {} }, src = TB[srcBlock(B.b, 0)];
-              var lab = carry(tr.cells[src[0]]), mid = tr.cells[src[1]] || {}, end = tr.cells[src[W - 1]] || {};
-              cells[m0] = lab && lab.kind === 'label' ? lab
-                        : { s: lab ? lab.s : null, other: lab ? lab.other : '', kind: 'str', value: ro.kind === 'tot' ? 'Total Cost' : 'Vs Current' };
-              for (var c3 = m0 + 1; c3 < m1; c3++) cells[c3] = { s: mid.s || null, other: mid.other || '', kind: 'blank' };
-              var tcol = colName(m1), f;
-              if (ro.kind === 'tot') f = 'SUM(' + tcol + B.s0 + ':' + tcol + B.s1 + ')';
-              else {
-                // compared like for like, as a partial supplier is on the first sheet, if a meter has no price at all
-                var base = picks[ro.k].some(function (x) { return !x; })
-                  ? 'SUMIF(' + tcol + B.s0 + ':' + tcol + B.s1 + ',"<>' + NO_PRICE + '",' + colName(cT) + B.s0 + ':' + colName(cT) + B.s1 + ')'
-                  : '$' + colName(L.curTotValue) + '$' + firstTot;
-                f = isGas ? 'SUM(' + tcol + B.tot + '-' + base + ')' : '(' + tcol + B.tot + '-' + base + ')';
-              }
-              cells[m1] = { s: end.s || null, other: end.other || '', kind: 'f', value: f };
-              mixMerges.push([m0, r, m1 - 1, r]);
-            }
-          }
-          return rowXml(row, cells);
-        }).join('');
-        // columns: the first sheet's up to the current contract; the mix block takes the current contract's widths
-        // (NHH: Capacity and FITs hidden), its supplier column wide enough for the longest full name, in bold
-        var mixCols = {};
-        Object.keys(outCols).forEach(function (c) { if (Number(c) < m0) mixCols[c] = outCols[c]; });
-        for (var c4 = cS; c4 <= cT; c4++) if (outCols[c4] != null) mixCols[mc(c4)] = outCols[c4];
-        var longest = 0;
-        picks.forEach(function (ps) { ps.forEach(function (x) { longest = Math.max(longest, (x ? x.name : NO_PRICE).length); }); });
-        var needW = Math.min(60, Math.ceil(longest * 1.1) + 2);
-        var supA = mixCols[m0], supW = supA ? Number((supA.match(/\bwidth="([\d.]+)"/) || [])[1]) : defW;
-        if (needW > (isFinite(supW) ? supW : defW)) {
-          var restS = (supA || '').replace(/\s*\bwidth="[^"]*"/, '').replace(/\s*\bbestFit="[^"]*"/, '').replace(/\s*\bcustomWidth="[^"]*"/, '').trim();
-          mixCols[m0] = ('width="' + needW + '" ' + restS + ' customWidth="1"').replace(/\s+/g, ' ');
-        }
-        var mixColsXml = Object.keys(mixCols).map(Number).sort(function (a, b) { return a - b; })
-          .map(function (c) { return '<col min="' + c + '" max="' + c + '" ' + mixCols[c] + '/>'; }).join('');
-        if (tplCols[tplEnd + 1] != null) mixColsXml += '<col min="' + (m1 + 1) + '" max="16384" ' + tplCols[tplEnd + 1] + '/>';
-        var mixHead = head.replace(/\s+tabSelected="1"/, '').replace(/(<worksheet\b[^>]*?)\s+xr:uid="[^"]*"/, '$1')
-          .replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:' + colName(m1) + R + '"/>');
-        mixHead = /<cols>[\s\S]*?<\/cols>/.test(mixHead) ? mixHead.replace(/<cols>[\s\S]*?<\/cols>/, '<cols>' + mixColsXml + '</cols>')
-                                                         : mixHead.replace(/<sheetData>$/, '<cols>' + mixColsXml + '</cols><sheetData>');
-        // no logos and no printer part on this sheet: what the template's tail points at stays with the first sheet
-        var mixMergeXml = '<mergeCells count="' + mixMerges.length + '">' + mixMerges.map(function (m) { return mref(m[0], m[1], m[2], m[3]); }).join('') + '</mergeCells>';
-        var mixTail = /<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/.test(S3.tail)
-          ? S3.tail.replace(/<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/, mixMergeXml)
-          : S3.tail.replace('</sheetData>', '</sheetData>' + mixMergeXml);
-        mixTail = mixTail.replace(/(<pageSetup\b[^>]*?)\s+r:id="[^"]*"/, '$1').replace(/<\w+\b[^>]*\br:id="[^"]*"[^>]*\/>/g, '');
-        var sheetN = 2;
-        while (zip.byName['xl/worksheets/sheet' + sheetN + '.xml']) sheetN += 1;
-        var mixPart = 'xl/worksheets/sheet' + sheetN + '.xml';
-        added.push({ name: mixPart, data: mixHead + mixBody + mixTail });
-        var sheetIds = (book.match(/<sheet\b[^>]*\bsheetId="\d+"/g) || []).map(function (x) { return Number(x.match(/sheetId="(\d+)"/)[1]); });
-        book = book.replace('</sheets>', '<sheet name="' + xesc(MIX_SHEET) + '" sheetId="' + (Math.max.apply(null, sheetIds.concat([0])) + 1) + '" r:id="rIdMsMix"/></sheets>');
-        bookRels = (bookRels || '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>')
-          .replace('</Relationships>', '<Relationship Id="rIdMsMix" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + sheetN + '.xml"/></Relationships>');
-        edits['xl/_rels/workbook.xml.rels'] = bookRels;
-        if (types) types = types.replace('</Types>', '<Override PartName="/' + mixPart + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
-        // the file's own list of its sheets (Excel's "TitlesOfParts"), where the template keeps one
-        if (appXml) {
-          var hp = appXml.match(/(<vt:lpstr>Worksheets<\/vt:lpstr><\/vt:variant><vt:variant><vt:i4>)(\d+)(<\/vt:i4>)/);
-          var tp = appXml.match(/(<TitlesOfParts><vt:vector size=")(\d+)(" baseType="lpstr">)([\s\S]*?)(<\/vt:vector>)/);
-          if (hp && tp) {
-            var nWs = Number(hp[2]), titles = tp[4].match(/<vt:lpstr>[\s\S]*?<\/vt:lpstr>/g) || [];
-            titles.splice(nWs, 0, '<vt:lpstr>' + xesc(MIX_SHEET) + '</vt:lpstr>');
-            edits['docProps/app.xml'] = appXml.replace(hp[0], hp[1] + (nWs + 1) + hp[3])
-              .replace(tp[0], tp[1] + (Number(tp[2]) + 1) + tp[3] + titles.join('') + tp[5]);
-          }
-        }
-        mix = { sheet: mixPart, name: MIX_SHEET, cols: [colName(m0), colName(m1)],
-                terms: blocks.map(function (B, k) {
-                  return { months: terms[k].months, rows: [B.s0, B.s1], tot: B.tot, vs: B.vs,
-                           picks: picks[k].map(function (x) { return x ? { supplier: x.name, annual: Math.round(x.annual * 100) / 100 } : null; }) };
-                }) };
-      }
+      // What the mix picked, for the page and the tests (19 Dec 2026: on the first sheet, no second tab).
+      var mix = !WM ? null : { cols: [colName(m0), colName(m1)],
+        terms: blocks.map(function (B, k) {
+          return { months: terms[k].months, rows: [B.s0, B.s1], tot: B.tot, vs: B.vs, vsr: B.vsr == null ? null : B.vsr,
+                   picks: picks[k].map(function (x) { return x ? { supplier: x.name, annual: Math.round(x.annual * 100) / 100 } : null; }) };
+        }) };
 
       if (styleBook && styleBook.changed()) edits['xl/styles.xml'] = styleBook.xml();
 
@@ -1242,8 +1265,13 @@
     return { best: best, k: k, misfit: misfit };
   }
   /** The current contract's sheet columns and annual cost, measured the desk's way (contractAnnual: energyCost, rs null). */
-  function currentOf(e, ctx) {
-    var c = e.current || {};
+  function currentOf(e, ctx) { return contractOf(e, e.current || {}, ctx); }
+  /**
+   * Any contract's rates ({ u, d, nt, ew, sc }, as typed) on this meter: the current contract, and since 19 Dec 2026 the
+   * renewal offer, which goes on the sheet the way the current contract does.
+   */
+  function contractOf(e, c, ctx) {
+    c = c || {};
     var k = kwhOf(e);
     var n = function (v) { if (v == null || String(v).trim() === '') return null; var x = Number(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
     var rates = { u: n(c.u), d: n(c.d), nt: n(c.nt), ew: n(c.ew) };
@@ -1348,6 +1376,31 @@
     '.ms-root textarea{min-height:76px;font-family:"JetBrains Mono",monospace;font-size:12px}',
     '.ms-root .ms-sep{height:1px;background:var(--line);margin:14px 0}',
     '.ms-root .ms-dl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 12px}',
+    // 19 Dec 2026: the NHH / Gas filter at the top, the dates on the found meters, the renewal offer grid
+    '.ms-root .ms-seg{display:inline-flex;border:1px solid var(--line-2);border-radius:10px;overflow:hidden;margin:4px 0 10px;background:var(--panel-2)}',
+    '.ms-root .ms-seg button{border:0;border-radius:0;background:transparent;color:var(--text);font-size:13px;font-weight:600;padding:8px 16px;cursor:pointer;margin:0;box-shadow:none}',
+    '.ms-root .ms-seg button + button{border-left:1px solid var(--line-2)}',
+    '.ms-root .ms-seg button.on{background:var(--cyan);color:#fff}',
+    '.ms-root .ms-seg button:focus-visible{outline:2px solid var(--cyan);outline-offset:-3px}',
+    '.ms-root .ms-seg .ms-fn{font-weight:500;opacity:.85;margin-left:4px}',
+    '.ms-root th button.ms-sort{border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;box-shadow:none}',
+    '.ms-root .ms-date{white-space:nowrap}',
+    '.ms-root .ms-ren{border:1px solid var(--cyan-dim);background:var(--cyan-glow);border-radius:10px;padding:12px 14px;margin-top:6px}',
+    '.ms-root .ms-ren-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}',
+    '.ms-root .ms-ren-head b{font-size:13px}',
+    '.ms-root .ms-ren table{margin:8px 0 6px}',
+    '.ms-root .ms-ren th.ms-term{text-align:center;border-left:2px solid var(--line-2)}',
+    '.ms-root .ms-ren td.ms-t0,.ms-root .ms-ren th.ms-t0{border-left:2px solid var(--line-2)}',
+    '.ms-root .ms-ren td input.ms-r{width:66px}',
+    '.ms-root .ms-ren td.ms-na{color:var(--muted);text-align:center}',
+    '.ms-root .ms-ren input.ms-who{flex:0 0 240px;width:240px;min-width:0;height:32px;padding:5px 9px;font-size:13px}',
+    '.ms-root .ms-ren td.ms-meter{white-space:nowrap}',
+    '.ms-root .ms-ren td.ms-meter .ms-small{white-space:normal;max-width:230px}',
+    '.ms-root .ms-ren .ms-ren-status{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}',
+    '.ms-root .ms-res tr.ms-renrow td{background:var(--cyan-glow)}',
+    '.ms-root .ms-res tr.ms-mixrow td{background:var(--ok-bg)}',
+    '.ms-root .pill.p-ren{background:var(--cyan);color:#fff}',
+    '.ms-root .pill.p-mix{background:var(--ok);color:#fff}',
   ].join('\n');
 
   function mount(host, deps) {
@@ -1357,11 +1410,21 @@
     }
     // 17 Dec 2026: what one multisite holds, as the page opens; Reset puts S back to this (blank). live (which books
     // are live), seq, nid and gen run on across Resets: gen counts them, so an answer for the old list is dropped.
+    // 19 Dec 2026: the page shows one fuel at a time (fuel, the filter at the top, kept across Resets); each fuel keeps
+    // its own price run (runs) and its own renewal offer (rens: an electricity letter is not the gas one); S.run and
+    // S.ren are the ones for the fuel on screen.
     var blank = function () {
-      return { basket: [], found: [], foundCust: [], terms: [12, 24, 36], uplift: '0.00', threshold: 60, e7Day: 75,
-               customer: '', customerAuto: true, off: {}, run: null, busy: false };
+      return { basket: [], found: [], foundCust: [], foundDates: {}, foundDatesBusy: false, foundSort: 1, searched: false,
+               terms: [12, 24, 36], uplift: '0.00', threshold: 60, e7Day: 75,
+               customer: '', customerAuto: true, off: {}, runs: { electricity: null, gas: null }, busy: false, rens: { electricity: null, gas: null } };
     };
-    var S = Object.assign(blank(), { live: null, seq: 0, nid: 0, gen: 0 });
+    var S = Object.assign(blank(), { live: null, seq: 0, nid: 0, gen: 0, fuel: 'electricity' });
+    Object.defineProperty(S, 'run', { enumerable: false, configurable: true,
+      get: function () { return S.runs[S.fuel] || null; },
+      set: function (v) { S.runs[S.fuel] = v; } });
+    Object.defineProperty(S, 'ren', { enumerable: false, configurable: true,
+      get: function () { return S.rens[S.fuel] || null; },
+      set: function (v) { S.rens[S.fuel] = v; } });
     var $ = function (id) { return host.querySelector('#' + id); };
     var ALL_TERMS = [12, 18, 24, 30, 36, 48, 60];
     var londonToday = function () {
@@ -1377,6 +1440,68 @@
       return k ? supName(k) : String(name || '').trim();
     };
     var chunk = function (arr, n) { var o = []; for (var i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
+    var dmy = function (iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : ''; };
+    var FUEL_WORD = { electricity: 'NHH', gas: 'gas' }, FUEL_LABEL = { electricity: 'NHH electricity', gas: 'Gas' };
+    var otherFuel = function (f) { return f === 'gas' ? 'electricity' : 'gas'; };
+    /**
+     * 19 Dec 2026 (Zak): "We also need the current contract end date shown (current CED) and the upcoming CSD". A meter's
+     * dates, by defaultStartDate's rules (UtilityClick first, then the portfolio's contracts): the CED is the end of the
+     * contract supplying it now; the upcoming CSD is the day after the last contract on record, a lined-up one
+     * included, which is when the next contract to be quoted starts. start is the date it is priced from (the upcoming
+     * CSD, or tomorrow when that has passed or nothing is on record), why says where that came from.
+     */
+    var meterDates = function (ucRows, contracts, today) {
+      var tomorrow = addDays(today, 1);
+      var d = { ced: null, cedSupplier: '', csd: null, lined: null, ended: null, start: tomorrow, why: '', guessed: false, src: null };
+      var best = (ucRows || []).filter(function (r) { return r.supplied_until; })
+        .sort(function (x, y) { return x.supplied_until < y.supplied_until ? 1 : -1; })[0];
+      if (best) {
+        var s0 = addDays(best.supplied_until, 1);
+        d.src = 'uc';
+        d.ced = best.cur_end || null; d.cedSupplier = best.cur_supplier || '';
+        if (best.next_supplier && best.next_end === best.supplied_until) d.lined = { supplier: best.next_supplier, start: best.next_start || null };
+        d.csd = s0;
+        d.start = s0 > today ? s0 : tomorrow;
+        d.why = ((d.lined && d.lined.supplier) || best.cur_supplier || 'Current supplier') + ' runs to ' + dmy(best.supplied_until)
+          + (s0 <= today ? '; that has passed, so tomorrow' : '');
+        return d;
+      }
+      var ends = (contracts || []).filter(function (x) { return x.contract_end; })
+        .sort(function (x, y) { return x.contract_end < y.contract_end ? 1 : -1; });
+      if (ends.length) {
+        var e0 = ends[0], s2 = addDays(e0.contract_end, 1);
+        d.src = 'contracts';
+        var running = ends.filter(function (x) { return (!x.contract_start || x.contract_start <= today) && x.contract_end >= today; })[0];
+        if (running) { d.ced = running.contract_end; d.cedSupplier = running.supplier || ''; }
+        if (e0.contract_end >= today) {
+          d.csd = s2;
+          if (e0 !== running && e0.contract_start && e0.contract_start > today) d.lined = { supplier: e0.supplier || '', start: e0.contract_start };
+        } else d.ended = e0.contract_end;
+        d.start = s2 > today ? s2 : tomorrow;
+        d.why = (e0.supplier || 'Current supplier') + ' runs to ' + dmy(e0.contract_end) + (s2 <= today ? '; that has passed, so tomorrow' : '');
+        return d;
+      }
+      d.ended = (ucRows || []).map(function (r) { return r.last_end || r.cur_end; }).filter(Boolean).sort().pop() || null;
+      d.guessed = true;
+      d.why = 'No contract end on record, so tomorrow. Set the real date.';
+      return d;
+    };
+    // the rows meterDates reads, for a batch of meters: { mpan: { uc: [...], mc: [...] } }
+    var datesRows = function (mpans) {
+      var got = {};
+      mpans.forEach(function (m) { got[m] = { uc: [], mc: [] }; });
+      return Promise.all(chunk(mpans, 40).map(function (part) {
+        return Promise.all([
+          D.q(D.sb.from('crm_meters_v').select('mpan,cur_supplier,cur_end,next_supplier,next_start,next_end,last_supplier,last_end,supplied_until,contract_state')
+                .in('mpan', part).limit(1000), 'UtilityClick contracts').catch(function () { return []; }),
+          D.q(D.sb.from('meter_contracts').select('mpan,supplier,contract_start,contract_end')
+                .in('mpan', part).order('contract_end', { ascending: false }).limit(1000), 'contracts').catch(function () { return []; }),
+        ]).then(function (r) {
+          (r[0] || []).forEach(function (x) { if (got[x.mpan]) got[x.mpan].uc.push(x); });
+          (r[1] || []).forEach(function (x) { if (got[x.mpan]) got[x.mpan].mc.push(x); });
+        });
+      })).then(function () { return got; });
+    };
 
     host.classList.add('ms-root');
     host.innerHTML = ''
@@ -1384,6 +1509,10 @@
       + '<div class="card"><button type="button" id="msReset" class="act ghost sm ms-reset" title="Start again: clears the meters, '
       + 'the search, the customer name, the settings and the results, as when the page opens.">Reset</button>'
       + '<h2>NHH &amp; Gas Multisite generator</h2>'
+      // 19 Dec 2026 (Zak): "lets add a filter at the top for NHH and for Gas"
+      + '<div class="ms-seg" id="msFuel" role="group" aria-label="Which multisite">'
+      + '<button type="button" data-fuel="electricity" aria-pressed="true" class="on">NHH electricity<span class="ms-fn" data-fn="electricity"></span></button>'
+      + '<button type="button" data-fuel="gas" aria-pressed="false">Gas<span class="ms-fn" data-fn="gas"></span></button></div>'
       + '<div class="sub keep">Tick the meters, check each one\'s start date and consumption, then build CES\'s own multisite sheet '
       + '(HH Multi site v3 for NHH electricity; Elec Multisite 3 rates when any meter on the list is evening / weekend; '
       + 'Gas Multisite v3 for gas) from the live pricebooks, separated by supplier and term. '
@@ -1409,12 +1538,18 @@
       + '</div>'
       + '<label>Terms</label><div id="msTerms" class="ms-terms"></div>'
       + '<div class="ms-sep"></div><label>Suppliers to quote</label><div id="msSups" class="ms-small">Loading the live pricebooks…</div>'
+      + '<div class="ms-sep"></div><div id="msRen"></div>'
       + '<div class="ms-sep"></div><div class="ms-bar"><button id="msPrice" class="act">Price the meters</button><span id="msProg" class="ms-small"></span></div></div>'
       + '<div class="card hide" id="msResCard"><div class="ms-h3">4. Results</div><div id="msResults" class="ms-res"></div></div>';
 
     // ── inputs that change what the server is asked ─────────────────────────────────────────
-    var markStale = function () {
-      if (S.run && !S.run.stale) { S.run.stale = true; paintResults(); }
+    // a change to a meter on screen makes the run for its fuel stale; a change to the terms or the uplift, both runs
+    var markStale = function (which) {
+      var hit = false;
+      (which === true ? ['electricity', 'gas'] : [typeof which === 'string' ? which : S.fuel]).forEach(function (f) {
+        var r = S.runs[f]; if (r && !r.stale) { r.stale = true; hit = true; }
+      });
+      if (hit) paintResults();
     };
     var paintTerms = function () {
       $('msTerms').innerHTML = ALL_TERMS.map(function (t) {
@@ -1426,9 +1561,9 @@
       var t = Number(ev.target.dataset.term); if (!t) return;
       S.terms = ev.target.checked ? S.terms.concat([t]).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; })
                                   : S.terms.filter(function (v) { return v !== t; });
-      markStale();
+      markStale(true); paintRen();
     });
-    $('msUplift').addEventListener('input', function () { S.uplift = this.value; markStale(); });
+    $('msUplift').addEventListener('input', function () { S.uplift = this.value; markStale(true); });
     $('msThr').addEventListener('input', function () {
       var v = Number(String(this.value).replace(',', '.'));
       if (isFinite(v) && v >= 0 && v < 100) { S.threshold = v; this.classList.remove('bad-num'); paintResults(); } else this.classList.add('bad-num');
@@ -1440,7 +1575,7 @@
       // the meters split by the old share (not one held on the meter, not one typed in) take the new one
       var moved = S.basket.filter(function (e) { return e.ready && !e.blocked && e.rs === 'day_night' && /^assumed /.test(e.kwhNote || ''); });
       moved.forEach(function (e) { setKwh(e, kwhOf(e).total, null); });
-      if (moved.length) { paintBasket(); markStale(); }
+      if (moved.length) { paintBasket(); markStale('electricity'); }
     });
     $('msCust').addEventListener('input', function () { S.customer = this.value; S.customerAuto = false; });
 
@@ -1457,19 +1592,17 @@
           paintSups();
         }).catch(function (e) { $('msSups').innerHTML = '<div class="note bad">' + esc(e.message) + '</div>'; });
     };
+    // 19 Dec 2026 (Zak): "lets not have 2 sections for picking the suppliers between gas and electricity, lets just
+    // have one". One list: the suppliers with a live book for the fuel on screen, one tick per supplier.
     var paintSups = function () {
       if (!S.live) return;
-      var fuels = ['electricity', 'gas'];
-      $('msSups').innerHTML = fuels.map(function (f) {
-        var keys = S.live[f].slice().sort(function (a, b) { return supName(a).localeCompare(supName(b)); });
-        if (!keys.length) return '';
-        return '<div class="ms-fuelsups"><div class="ms-small" style="margin-top:6px"><b>' + (f === 'gas' ? 'Gas' : 'NHH electricity')
-          + '</b> &middot; <a href="#" data-all="' + f + '">all</a> &middot; <a href="#" data-none="' + f + '">none</a></div><div class="ms-sups">'
-          + keys.map(function (k) {
-              return '<label class="ms-chk"><input type="checkbox" data-sup="' + esc(f + '|' + k) + '"' + (S.off[f + '|' + k] ? '' : ' checked') + '> '
-                + logoImg(k) + ' ' + esc(supName(k)) + '</label>';
-            }).join('') + '</div></div>';
-      }).join('');
+      var keys = (S.live[S.fuel] || []).slice().sort(function (a, b) { return supName(a).localeCompare(supName(b)); });
+      if (!keys.length) { $('msSups').innerHTML = '<div class="ms-small">No supplier has a live ' + (S.fuel === 'gas' ? 'gas' : 'electricity') + ' book.</div>'; return; }
+      $('msSups').innerHTML = '<div class="ms-small" style="margin-top:2px"><a href="#" data-all="1">all</a> &middot; <a href="#" data-none="1">none</a></div>'
+        + '<div class="ms-sups">' + keys.map(function (k) {
+            return '<label class="ms-chk"><input type="checkbox" data-sup="' + esc(k) + '"' + (S.off[k] ? '' : ' checked') + '> '
+              + logoImg(k) + ' ' + esc(supName(k)) + '</label>';
+          }).join('') + '</div>';
     };
     $('msSups').addEventListener('change', function (ev) {
       var k = ev.target.dataset.sup; if (!k) return;
@@ -1479,8 +1612,8 @@
     $('msSups').addEventListener('click', function (ev) {
       var a = ev.target.closest('a[data-all],a[data-none]'); if (!a) return;
       ev.preventDefault();
-      var f = a.dataset.all || a.dataset.none, on = !!a.dataset.all;
-      (S.live[f] || []).forEach(function (k) { if (on) delete S.off[f + '|' + k]; else S.off[f + '|' + k] = 1; });
+      var on = !!a.dataset.all;
+      (S.live[S.fuel] || []).forEach(function (k) { if (on) delete S.off[k]; else S.off[k] = 1; });
       paintSups(); paintResults();
     });
 
@@ -1504,7 +1637,17 @@
           var custs = {};
           port.forEach(function (m) { if (m.customer_id) custs[m.customer_id] = 1; });
           S.foundCust = Object.keys(custs).slice(0, 6);
+          // the dates come after the list: it shows at once, the dates fill in
+          S.foundDates = {}; S.foundDatesBusy = true; S.searched = true;
           paintFound();
+          var mpans = S.found.map(function (f) { return String(foundFacts(f).mpan); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+          return datesRows(mpans).then(function (got) {
+            if (mine !== S.seq) return;
+            var today = londonToday(), map = {};
+            Object.keys(got).forEach(function (mp) { map[mp] = meterDates(got[mp].uc, got[mp].mc, today); });
+            S.foundDates = map; S.foundDatesBusy = false;
+            paintFound();
+          });
         });
       }).catch(function (e) { if (mine === S.seq) out.innerHTML = '<div class="note bad" style="margin-top:10px">' + esc(e.message) + '</div>'; });
     };
@@ -1515,26 +1658,64 @@
       return { fuel: m.fuel, mpan: m.mpan, cust: m.customer_name || '', site: [m.site_name, m.address_1, m.postcode].filter(Boolean).join(', '),
                aq: m.aq, supplier: m.cur_supplier || m.next_supplier || m.last_supplier, type: m.supply_type };
     };
+    /**
+     * The meters found, for the fuel on screen, with their current CED and upcoming CSD, soonest upcoming CSD first
+     * (19 Dec 2026, Zak: "sort from nearest upcoming CSD to last upcoming CSD"); the heading turns it round. A meter
+     * with no contract on record goes last either way.
+     */
     var paintFound = function () {
       var out = $('msFound');
       if (!S.found.length) { out.innerHTML = '<div class="note" style="margin-top:10px">Nothing in a broker portfolio or the UtilityClick data matched.</div>'; return; }
+      var rows = S.found.map(function (f, i) { return { f: f, i: i, x: foundFacts(f) }; });
+      var shown = rows.filter(function (o) { return o.x.fuel === S.fuel; }), other = rows.length - shown.length, of = otherFuel(S.fuel);
+      var otherNote = other ? '<div class="ms-small" style="margin-top:8px">' + other + ' ' + FUEL_WORD[of] + ' meter' + (other === 1 ? '' : 's')
+        + ' matched too: choose ' + FUEL_LABEL[of] + ' at the top to see ' + (other === 1 ? 'it' : 'them') + '.</div>' : '';
+      if (!shown.length) {
+        out.innerHTML = '<div class="note" style="margin-top:10px">No ' + FUEL_WORD[S.fuel] + ' meters matched.</div>' + otherNote;
+        return;
+      }
+      var dates = S.foundDates || {}, dir = S.foundSort === -1 ? -1 : 1, busy = !!S.foundDatesBusy;
+      var csdOf = function (o) { var d = dates[o.x.mpan]; return d && d.csd ? d.csd : null; };
+      shown.sort(function (a, b) {
+        var da = csdOf(a), db = csdOf(b);
+        if (da && db && da !== db) return da < db ? -dir : dir;
+        if (!da !== !db) return da ? -1 : 1;
+        return a.i - b.i;
+      });
+      var today = londonToday();
+      var cedCell = function (d) {
+        if (!d) return busy ? '<span class="ms-small">…</span>' : '—';
+        if (d.ced) return '<span class="ms-date">' + dmy(d.ced) + '</span>' + (d.cedSupplier ? '<div class="ms-small">' + esc(canonSupplier(d.cedSupplier)) + '</div>' : '');
+        if (d.ended) return '<span class="ms-small">ended ' + dmy(d.ended) + '</span>';
+        return '—';
+      };
+      var csdCell = function (d) {
+        if (!d) return busy ? '<span class="ms-small">…</span>' : '—';
+        if (!d.csd) return '—';
+        return '<span class="ms-date">' + dmy(d.csd) + '</span>' + (d.csd <= today ? ' <span class="ms-small">(passed)</span>' : '')
+          + (d.lined ? '<div class="ms-small">' + esc(canonSupplier(d.lined.supplier)) + ' lined up' + (d.lined.start ? ' from ' + dmy(d.lined.start) : '') + '</div>' : '');
+      };
       var custBtns = S.foundCust.length ? '<div class="ms-cust-add">' + S.foundCust.map(function (id) {
-        return '<button class="act ghost sm" data-cust="' + esc(id) + '">Add every meter of ' + esc(D.custName({ customer_id: id })) + '</button>';
+        return '<button class="act ghost sm" data-cust="' + esc(id) + '">Add every ' + FUEL_WORD[S.fuel] + ' meter of ' + esc(D.custName({ customer_id: id })) + '</button>';
       }).join('') + '</div>' : '';
       out.innerHTML = custBtns + '<div class="scroll" style="margin-top:8px"><table><thead><tr>'
         + '<th><input type="checkbox" id="msFoundAll" aria-label="Tick every meter found"></th><th>MPAN / MPRN</th><th>Fuel</th><th>Customer</th><th>Site</th>'
-        + '<th class="num">EAC / AQ</th><th>Supplier</th><th></th></tr></thead><tbody>'
-        + S.found.map(function (f, i) {
-            var x = foundFacts(f), have = inBasket(x.fuel, x.mpan);
-            return '<tr><td><input type="checkbox" data-found="' + i + '"' + (have ? ' disabled checked' : '') + ' aria-label="Tick ' + esc(x.mpan) + '"></td>'
+        + '<th class="num">EAC / AQ</th><th>Supplier</th><th>Current CED</th>'
+        + '<th aria-sort="' + (dir === 1 ? 'ascending' : 'descending') + '"><button type="button" class="ms-sort" id="msSortCsd" title="Sort the other way">Upcoming CSD '
+        + (dir === 1 ? '&#9650;' : '&#9660;') + '</button></th><th></th></tr></thead><tbody>'
+        + shown.map(function (o) {
+            var f = o.f, x = o.x, have = inBasket(x.fuel, x.mpan), d = dates[x.mpan];
+            return '<tr><td><input type="checkbox" data-found="' + o.i + '"' + (have ? ' disabled checked' : '') + ' aria-label="Tick ' + esc(x.mpan) + '"></td>'
               + '<td class="mono">' + esc(x.mpan) + '</td><td>' + (x.fuel === 'gas' ? 'Gas' : 'Electricity') + (x.type ? ' <span class="ms-small">' + esc(x.type) + '</span>' : '') + '</td>'
               + '<td>' + esc(x.cust) + '</td><td class="ms-site">' + esc(x.site) + '</td>'
               + '<td class="num">' + (Number(x.aq) > 0 ? Math.round(Number(x.aq)).toLocaleString('en-GB') : '—') + '</td>'
               + '<td>' + esc(x.supplier || '—') + '</td>'
+              + '<td>' + cedCell(d) + '</td><td>' + csdCell(d) + '</td>'
               + '<td>' + (f.src === 'uc' ? '<span class="pill p-mute" title="In the UtilityClick data, not in a broker portfolio">UC only</span>' : '')
               + (have ? ' <span class="pill p-ok">added</span>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div>'
-        + '<div class="ms-bar" style="margin-top:10px"><button id="msAddTicked" class="act sm">Add the ticked meters</button><span id="msAddMsg" class="ms-small"></span></div>';
+        + '<div class="ms-bar" style="margin-top:10px"><button id="msAddTicked" class="act sm">Add the ticked meters</button><span id="msAddMsg" class="ms-small"></span></div>'
+        + otherNote;
     };
     $('msGo').addEventListener('click', search);
     $('msQ').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); search(); } });
@@ -1544,6 +1725,7 @@
     });
     $('msFound').addEventListener('click', function (ev) {
       var b = ev.target.closest('button'); if (!b) return;
+      if (b.id === 'msSortCsd') { S.foundSort = S.foundSort === -1 ? 1 : -1; paintFound(); var sb = $('msSortCsd'); if (sb) sb.focus(); return; }
       if (b.id === 'msAddTicked') {
         var picks = [].slice.call(host.querySelectorAll('#msFound input[data-found]:checked:not(:disabled)')).map(function (c) { return S.found[Number(c.dataset.found)]; });
         if (!picks.length) { $('msAddMsg').textContent = 'Tick at least one meter.'; return; }
@@ -1552,9 +1734,16 @@
       if (b.dataset.cust) {
         var gen = S.gen;       // 17 Dec 2026: a Reset before the answer adds nothing
         b.disabled = true;
+        var fuel = S.fuel;      // 19 Dec 2026: the fuel on screen only
         D.presetMeterRows({ customer_id: b.dataset.cust }).then(function (rows) {
           if (gen !== S.gen) return;
-          addMeters((rows || []).filter(function (m) { return m.utility === 'electricity' || m.utility === 'gas'; }).map(function (m) { return { src: 'portfolio', row: m }; }));
+          var mine = (rows || []).filter(function (m) { return m.utility === fuel; });
+          if (!mine.length) {
+            $('msFound').insertAdjacentHTML('afterbegin', '<div class="note warn">' + esc(D.custName({ customer_id: b.dataset.cust })) + ' has no '
+              + FUEL_WORD[fuel] + ' meters in the portfolio.</div>');
+            return;
+          }
+          addMeters(mine.map(function (m) { return { src: 'portfolio', row: m }; }));
         }).catch(function (e) { if (gen === S.gen) $('msFound').insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.message) + '</div>'); })
           .then(function () { b.disabled = false; });
       }
@@ -1585,8 +1774,14 @@
         var ucSeen = {};
         uc.forEach(function (u) { if (!have[u.mpan] && !ucSeen[u.mpan] && (u.fuel === 'electricity' || u.fuel === 'gas')) { ucSeen[u.mpan] = 1; picks.push({ src: 'uc', row: u }); } });
         var missing = ids.filter(function (id) { return !have[id] && !ucSeen[id]; });
-        msg.textContent = (picks.length ? picks.length + ' found.' : '') + (missing.length ? ' Not found anywhere: ' + missing.join(', ') + '.' : '');
-        if (picks.length) addMeters(picks);
+        // 19 Dec 2026: only the fuel on screen goes on the list; the others are named
+        var fuel = S.fuel, of = otherFuel(fuel);
+        var mine = picks.filter(function (f) { return foundFacts(f).fuel === fuel; });
+        var others = picks.filter(function (f) { return foundFacts(f).fuel !== fuel; }).map(function (f) { return foundFacts(f).mpan; });
+        msg.textContent = (mine.length ? mine.length + ' found.' : '')
+          + (others.length ? ' Not added, ' + FUEL_WORD[of] + ': ' + others.join(', ') + ' (choose ' + FUEL_LABEL[of] + ' at the top for ' + (others.length === 1 ? 'it' : 'them') + ').' : '')
+          + (missing.length ? ' Not found anywhere: ' + missing.join(', ') + '.' : '');
+        if (mine.length) addMeters(mine);
       }).catch(function (e) { if (gen === S.gen) msg.textContent = e.message; });
     });
 
@@ -1604,14 +1799,23 @@
       paintFound();
       enrich(fresh).then(function () {
         if (gen !== S.gen) return;       // 17 Dec 2026: Reset while these were being read: they are not on the list
+        sortBasket();
         if (S.customerAuto) {
-          var first = S.basket[0];
+          var first = S.basket.filter(function (e) { return e.fuel === S.fuel; })[0] || S.basket[0];
           S.customer = first ? first.customerName : '';
           $('msCust').value = S.customer;
         }
-        paintBasket();
+        paintBasket(); paintRen();
       });
       markStale();
+    };
+    // 19 Dec 2026: the list (and so the sheet) in upcoming CSD order, soonest first; a meter still being read goes last
+    var sortBasket = function () {
+      var key = function (e) { return e.ready && e.start ? e.start : '9999-12-31'; };
+      S.basket.sort(function (a, b) {
+        var ka = key(a), kb = key(b);
+        return ka < kb ? -1 : ka > kb ? 1 : Number(String(a.id).slice(1)) - Number(String(b.id).slice(1));
+      });
     };
     /**
      * The site as CES write it on a multisite ("Example House, 2 Church Lane, Exampletown, Kent, EX1 1AA"): the
@@ -1708,23 +1912,12 @@
         if (!a.ldz && !e.postcode) flags.push(['warn', 'No gas zone or postcode: only the books priced by region are asked']);
       }
 
-      // start date and who holds the supply then (defaultStartDate's rules: UC first, then the portfolio's contracts)
-      var start = null, lined = null, why = '';
-      var best = ucRows.filter(function (r) { return r.supplied_until; }).sort(function (x, y) { return x.supplied_until < y.supplied_until ? 1 : -1; })[0];
-      if (best) {
-        var s = addDays(best.supplied_until, 1);
-        start = s > today ? s : tomorrow;
-        if (best.next_supplier && best.next_end === best.supplied_until) lined = best.next_supplier;
-        why = (lined || best.cur_supplier || 'Current supplier') + ' runs to ' + best.supplied_until.split('-').reverse().join('/') + (s <= today ? '; that has passed, so tomorrow' : '');
-      } else {
-        var ends = contracts.filter(function (x) { return x.contract_end; });
-        if (ends.length) {
-          var s2 = addDays(ends[0].contract_end, 1);
-          start = s2 > today ? s2 : tomorrow;
-          why = (ends[0].supplier || 'Current supplier') + ' runs to ' + ends[0].contract_end.split('-').reverse().join('/') + (s2 <= today ? '; that has passed, so tomorrow' : '');
-        } else { start = tomorrow; why = 'No contract end on record, so tomorrow. Set the real date.'; flags.push(['warn', 'Start date guessed']); }
-      }
-      e.start = start; e.startWhy = why;
+      // start date and who holds the supply then (defaultStartDate's rules: UC first, then the portfolio's contracts);
+      // 19 Dec 2026: the same reading gives the current CED shown with it (meterDates)
+      var dt = meterDates(ucRows, contracts, today);
+      if (dt.guessed) flags.push(['warn', 'Start date guessed']);
+      e.start = dt.start; e.startWhy = dt.why; e.ced = dt.ced; e.cedSupplier = dt.cedSupplier;
+      var lined = dt.lined && dt.src === 'uc' ? dt.lined.supplier : null;
       var lineUp = !!lined && String(lined).trim().toLowerCase() !== String(a.supplier || '').trim().toLowerCase();
       e.incumbent = lineUp ? lined : (a.supplier || '');
 
@@ -1779,14 +1972,24 @@
         : 'assumed ' + regs.map(function (r) { return (share[r] || 0) + '% ' + REG_WORDS[r]; }).join(' / '));
     };
 
+    var shownBasket = function () { return S.basket.filter(function (e) { return e.fuel === S.fuel; }); };
+    var paintFuel = function () {
+      host.querySelectorAll('#msFuel button[data-fuel]').forEach(function (b) {
+        var on = b.dataset.fuel === S.fuel;
+        b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var n = S.basket.filter(function (e) { return e.fuel === b.dataset.fuel; }).length;
+        var sp = b.querySelector('.ms-fn'); if (sp) sp.textContent = n ? ' (' + n + ')' : '';
+      });
+    };
     var paintBasket = function () {
-      var n = S.basket.length;
+      paintFuel();
+      var list = shownBasket(), n = list.length;
       $('msCount').textContent = n ? '(' + n + ')' : '';
       var host2 = $('msBasket');
-      if (!n) { host2.innerHTML = '<div class="ms-small">Nothing yet. Search above and tick the meters to quote.</div>'; paintPriceBtn(); return; }
-      host2.innerHTML = '<div class="scroll"><table><thead><tr><th></th><th>MPAN / MPRN</th><th>Customer &amp; site</th><th>Meter type</th><th>Start date</th>'
+      if (!n) { host2.innerHTML = '<div class="ms-small">Nothing yet. Search above and tick the ' + FUEL_WORD[S.fuel] + ' meters to quote.</div>'; paintPriceBtn(); return; }
+      host2.innerHTML = '<div class="scroll"><table><thead><tr><th></th><th>MPAN / MPRN</th><th>Customer &amp; site</th><th>Meter type</th><th>Start (upcoming CSD)</th>'
         + '<th>Consumption (kWh)</th><th>Current contract <span style="text-transform:none;letter-spacing:0;font-weight:500">(p/kWh, SC p/day)</span></th><th>Checks</th><th></th></tr></thead><tbody>'
-        + S.basket.map(function (e) {
+        + list.map(function (e) {
             if (!e.ready) return '<tr><td></td><td class="mono">' + esc(e.mpan) + '</td><td colspan="7" class="ms-small">Reading this meter…</td></tr>';
             // A meter the sheet cannot carry: why, and nothing to fill in.
             if (e.blocked) return '<tr class="ms-blocked"><td><input type="checkbox" data-inc="' + e.id + '" disabled aria-label="' + esc(e.mpan) + ' cannot be quoted here"></td>'
@@ -1834,7 +2037,11 @@
               + '<td class="mono">' + esc(e.mpan) + '<div class="ms-small">' + (elec ? 'Electricity' : 'Gas') + (e.src === 'uc' ? ' &middot; UC only' : '') + (e.top ? ' &middot; ' + esc(e.top) : '') + '</div></td>'
               + '<td class="ms-site"><b>' + esc(e.customerName) + '</b><div class="ms-small">' + esc(e.site) + '</div></td>'
               + '<td>' + typeCell + '</td>'
-              + '<td><input type="date" class="ms-d" data-start="' + e.id + '" value="' + esc(e.start) + '"><div class="ms-small" style="max-width:150px">' + esc(e.startWhy) + '</div></td>'
+              + '<td><input type="date" class="ms-d" data-start="' + e.id + '" value="' + esc(e.start) + '" aria-label="Start date of ' + esc(e.mpan) + '">'
+              + (e.ced ? '<div class="ms-small" style="max-width:150px"><b>Current CED ' + dmy(e.ced) + '</b>' + (e.cedSupplier ? ' (' + esc(canonSupplier(e.cedSupplier)) + ')' : '') + '</div>' : '')
+              // where the start date came from, unless that is only the current contract's end said again
+              + (e.startWhy && !(e.ced && e.startWhy === e.cedSupplier + ' runs to ' + dmy(e.ced)) ? '<div class="ms-small" style="max-width:150px">' + esc(e.startWhy) + '</div>' : '')
+              + '</td>'
               + '<td>' + kwhCell + '</td><td>' + curCell + '</td><td><div class="ms-flags">' + flags + '</div></td>'
               + '<td><button class="act ghost sm" data-del="' + e.id + '" aria-label="Take ' + esc(e.mpan) + ' off the list">&times;</button></td></tr>';
           }).join('') + '</tbody></table></div>';
@@ -1849,27 +2056,197 @@
     $('msBasket').addEventListener('change', function (ev) {
       var t = ev.target, e;
       if ((e = byId(t.dataset.start))) { e.start = t.value; e.startWhy = ''; markStale(); return; }
-      if ((e = byId(t.dataset.inc))) { e.include = t.checked; t.closest('tr').classList.toggle('ms-off', !t.checked); markStale(); paintPriceBtn(); return; }
+      if ((e = byId(t.dataset.inc))) { e.include = t.checked; t.closest('tr').classList.toggle('ms-off', !t.checked); markStale(); paintPriceBtn(); paintRen(); return; }
       if ((e = byId(t.dataset.type))) {
         var total = kwhOf(e).total;
         e.rs = t.value || null;
         setKwh(e, total, e.attrs && e.attrs.usage_split);
-        paintBasket(); markStale();
+        paintBasket(); markStale(); paintRen();
       }
     });
     $('msBasket').addEventListener('click', function (ev) {
       var b = ev.target.closest('button[data-del]'); if (!b) return;
       S.basket = S.basket.filter(function (e) { return e.id !== b.dataset.del; });
-      paintBasket(); paintFound(); markStale();
+      paintBasket(); paintFound(); markStale(); paintRen();
     });
+    // the date and Clear act on the list on screen (19 Dec 2026: one fuel at a time)
     $('msAllStartGo').addEventListener('click', function () {
       var v = $('msAllStart').value; if (!v) return;
-      S.basket.forEach(function (e) { e.start = v; e.startWhy = 'set for every meter'; });
+      shownBasket().forEach(function (e) { e.start = v; e.startWhy = 'set for every meter'; });
       paintBasket(); markStale();
     });
-    $('msClear').addEventListener('click', function () { S.basket = []; S.run = null; paintBasket(); paintFound(); paintResults(); });
+    $('msClear').addEventListener('click', function () {
+      S.basket = S.basket.filter(function (e) { return e.fuel !== S.fuel; }); S.run = null;
+      paintBasket(); paintFound(); paintResults(); paintRen();
+    });
 
-    var quotable = function () { return S.basket.filter(function (e) { return e.ready && e.include && !e.blocked; }); };
+    var quotable = function () { return S.basket.filter(function (e) { return e.fuel === S.fuel && e.ready && e.include && !e.blocked; }); };
+
+    // ── 19 Dec 2026 (CES): "We also need the compare to renewal option" ─────────────────────────────────────────────
+    // As on Price a meter: one click picks the supplier the meters are with and opens boxes for the offer's rates, here
+    // one row per meter and a group of boxes per term (the incumbent's letter has a price per site and term). A term
+    // goes on the sheet as "<Supplier> (Renewal)" right after the mix, with Vs Current under it, once every meter has
+    // its rates for that term; every supplier and the mix then get a Vs Renewal row. Typed rates are taken as they are
+    // on the letter: no uplift is added. Pasting a block copied from Excel fills the boxes across and down.
+    var REN_LABEL = { u: 'Unit', d: 'Day', nt: 'Night', ew: 'Ev/Wkend', sc: 'SC' };
+    var REN_TITLE = { u: 'unit rate (p/kWh)', d: 'day rate (p/kWh)', nt: 'night rate (p/kWh)', ew: 'evening / weekend rate (p/kWh)', sc: 'standing charge (p/day)' };
+    /** The boxes a meter's offer needs: one per register ('u' for a one-rate meter or gas), then the standing charge. */
+    var renFields = function (e) {
+      if (e.fuel === 'gas') return ['u', 'sc'];
+      var map = { total: 'u', day: 'd', night: 'nt', ew: 'ew' };
+      return (REGS[e.rs] || ['total']).map(function (r) { return map[r]; }).concat(['sc']);
+    };
+    /** A rate as people type it ("26,8", "26.8p", " 26.8 "): a number, null when empty, undefined when not a figure. */
+    var parseRate = function (v) {
+      var t = String(v == null ? '' : v).replace(/\s+/g, '').replace(/p$/i, '').replace(',', '.');
+      if (t === '') return null;
+      if (!/^\d*\.?\d+$/.test(t)) return undefined;
+      var n = Number(t);
+      return isFinite(n) ? n : undefined;
+    };
+    /** One meter's offer at one term: { u | d, nt, ew, sc } as numbers, or null while a box it needs is empty or wrong. */
+    var renOffer = function (e, months, ren) {
+      ren = ren || S.ren;
+      var R = ren && ren.rows[e.id] && ren.rows[e.id][months];
+      if (!R) return null;
+      var need = renFields(e), out = {};
+      for (var i = 0; i < need.length; i++) {
+        var v = parseRate(R[need[i]]);
+        if (v == null) return null;
+        out[need[i]] = v;
+      }
+      return out;
+    };
+    var renTitle = function (ren) {
+      ren = ren || S.ren;
+      var who = canonSupplier(ren && ren.supplier) || 'Current supplier';
+      return who + ' (Renewal)';
+    };
+    // the supplier most of the meters on screen are with: whose renewal letter it usually is
+    var incumbentOfList = function () {
+      var n = {}, best = '', top = 0;
+      quotable().forEach(function (e) {
+        var k = canonSupplier((e.current && e.current.supplier) || e.incumbent || '');
+        if (!k) return;
+        n[k] = (n[k] || 0) + 1;
+        if (n[k] > top) { top = n[k]; best = k; }
+      });
+      return best;
+    };
+    // the grid's columns: one group per term, each the boxes any meter on the list needs, in this order
+    var renSlots = function (list) {
+      if (S.fuel === 'gas') return ['u', 'sc'];
+      var want = { d: 0, nt: 0, ew: 0 };
+      list.forEach(function (e) { renFields(e).forEach(function (f) { if (f === 'u' || f === 'd') want.d = 1; else if (f !== 'sc') want[f] = 1; }); });
+      return ['d', 'nt', 'ew'].filter(function (f) { return want[f]; }).concat(['sc']);
+    };
+    // the box a meter fills in a slot: a one-rate meter's rate sits in the first column
+    var renFieldAt = function (e, slot) {
+      var f = renFields(e);
+      if (slot === 'd') return f.indexOf('d') >= 0 ? 'd' : (f.indexOf('u') >= 0 ? 'u' : null);
+      return f.indexOf(slot) >= 0 ? slot : null;
+    };
+    var renStatus = function () {
+      var p = S.run && !S.run.stale ? plan(S.fuel) : null;
+      return S.terms.map(function (t) {
+        var list = quotable(), have = list.filter(function (e) { return renOffer(e, t); }).length;
+        var rt = p && p.ren && p.ren.terms[t];
+        if (list.length && have === list.length) {
+          return '<span class="pill p-ok">' + t + ' months: every meter' + (rt && rt.total != null ? ', ' + money(rt.total) + ' a year' : '') + '</span>';
+        }
+        return '<span class="pill ' + (have ? 'p-warn' : 'p-mute') + '">' + t + ' months: ' + have + ' of ' + list.length + ' meters'
+          + (have ? ' (not on the sheet until every meter has its rates)' : '') + '</span>';
+      }).join('');
+    };
+    var paintRenStatus = function () { var el = $('msRenStatus'); if (el) el.innerHTML = renStatus(); };
+    var paintRen = function () {
+      var box = $('msRen'); if (!box) return;
+      if (!S.ren) {
+        box.innerHTML = '<div class="ms-bar"><button type="button" class="act ghost sm" id="msRenStart">Compare to renewal offer</button>'
+          + '<span class="ms-small">For a renewal letter: the offer goes on the sheet next to the mix, and every supplier is measured against it (Vs Renewal).</span></div>';
+        return;
+      }
+      var list = quotable(), slots = renSlots(list), terms = S.terms.slice();
+      var head = '<div class="ms-ren-head"><div><b>Renewal offer</b> <span class="ms-small">as on the letter, no uplift added. Paste from Excel to fill across and down.</span></div>'
+        + '<button type="button" class="act ghost sm" id="msRenStop">Stop comparing</button></div>'
+        + '<div class="ms-bar"><label for="msRenWho" style="margin:0">Renewal offer from</label>'
+        + '<input id="msRenWho" class="ms-who" type="text" autocomplete="off" value="' + esc(S.ren.supplier || '') + '" placeholder="who sent the renewal">'
+        + '<span class="ms-small">On the sheet as <b id="msRenName">' + esc(renTitle()) + '</b></span></div>';
+      if (!list.length) { box.innerHTML = '<div class="ms-ren">' + head + '<div class="ms-small" style="margin-top:8px">Add the meters first: a row per meter appears here.</div></div>'; return; }
+      if (!terms.length) { box.innerHTML = '<div class="ms-ren">' + head + '<div class="ms-small" style="margin-top:8px">Tick a term above.</div></div>'; return; }
+      var th1 = '<th rowspan="2">Meter</th>' + terms.map(function (t) {
+        return '<th class="ms-term" colspan="' + slots.length + '">' + t + ' months</th>';
+      }).join('');
+      var th2 = terms.map(function () {
+        return slots.map(function (f, i) { return '<th class="' + (i === 0 ? 'ms-t0' : '') + '">' + REN_LABEL[f] + '</th>'; }).join('');
+      }).join('');
+      var body = list.map(function (e, r) {
+        var R = (S.ren.rows[e.id] = S.ren.rows[e.id] || {});
+        var cells = [];
+        terms.forEach(function (t, ti) {
+          var V = R[t] || {};
+          slots.forEach(function (slot, si) {
+            var f = renFieldAt(e, slot), c = ti * slots.length + si, cls = si === 0 ? ' class="ms-t0"' : '';
+            if (!f) { cells.push('<td' + (si === 0 ? ' class="ms-t0 ms-na"' : ' class="ms-na"') + '>—</td>'); return; }
+            var bad = parseRate(V[f]) === undefined;
+            cells.push('<td' + cls + '><input class="ms-r' + (bad ? ' bad-num' : '') + '" inputmode="decimal" autocomplete="off" data-ren="' + e.id + '|' + t + '|' + f + '"'
+              + ' data-r="' + r + '" data-c="' + c + '" value="' + esc(V[f] == null ? '' : V[f]) + '" placeholder="—"'
+              + ' aria-label="Renewal ' + REN_TITLE[f] + ', ' + t + ' months, ' + esc(e.mpan) + '"></td>');
+          });
+        });
+        return '<tr><td class="ms-meter"><span class="mono">' + esc(e.mpan) + '</span><div class="ms-small">'
+          + esc(e.site) + '</div></td>' + cells.join('') + '</tr>';
+      }).join('');
+      box.innerHTML = '<div class="ms-ren">' + head + '<div class="scroll"><table><thead><tr>' + th1 + '</tr><tr>' + th2 + '</tr></thead><tbody>' + body + '</tbody></table></div>'
+        + '<div class="ms-ren-status" id="msRenStatus">' + renStatus() + '</div></div>';
+    };
+    // one box typed into: kept as typed (a figure that is not one is shown red and left out)
+    var setRen = function (el) {
+      var k = String(el.dataset.ren || '').split('|');
+      if (k.length !== 3 || !S.ren) return;
+      var row = (S.ren.rows[k[0]] = S.ren.rows[k[0]] || {}), t = (row[k[1]] = row[k[1]] || {});
+      t[k[2]] = el.value;
+      el.classList.toggle('bad-num', parseRate(el.value) === undefined);
+    };
+    $('msRen').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      if (b.id === 'msRenStart') {
+        S.ren = { supplier: incumbentOfList(), rows: {} };
+        paintRen(); paintResults();
+        var first = host.querySelector('#msRen input[data-ren]'); if (first) first.focus();
+      }
+      if (b.id === 'msRenStop') {
+        S.ren = null;
+        paintRen(); paintResults();
+        var st = $('msRenStart'); if (st) st.focus();
+      }
+    });
+    $('msRen').addEventListener('input', function (ev) {
+      var el = ev.target;
+      if (el.id === 'msRenWho' && S.ren) { S.ren.supplier = el.value; var nm = $('msRenName'); if (nm) nm.textContent = renTitle(); paintResults(); return; }
+      if (el.dataset.ren) { setRen(el); paintRenStatus(); paintResults(); }
+    });
+    // A block pasted from Excel (tabs between cells, a line per row) fills the boxes from the one pasted into, across
+    // the grid's columns and down its rows, the way Excel would; a column a meter has no box for is skipped.
+    $('msRen').addEventListener('paste', function (ev) {
+      var el = ev.target;
+      if (!el || !el.dataset || !el.dataset.ren) return;
+      var text = (ev.clipboardData || window.clipboardData).getData('text') || '';
+      if (!/[\t\n]/.test(text.replace(/\r?\n$/, ''))) return;            // one value: the box takes it as typed
+      ev.preventDefault();
+      var lines = text.replace(/\r/g, '').split('\n');
+      if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+      var r0 = Number(el.dataset.r), c0 = Number(el.dataset.c), filled = 0;
+      lines.forEach(function (line, dr) {
+        line.split('\t').forEach(function (v, dc) {
+          var box = host.querySelector('#msRen input[data-r="' + (r0 + dr) + '"][data-c="' + (c0 + dc) + '"]');
+          if (!box) return;
+          box.value = String(v).trim();
+          setRen(box); filled++;
+        });
+      });
+      paintRenStatus(); paintResults();
+    });
     var paintPriceBtn = function () {
       var n = quotable().length;
       $('msPrice').textContent = n ? 'Price ' + n + ' meter' + (n === 1 ? '' : 's') : 'Price the meters';
@@ -1878,7 +2255,7 @@
 
     // ── pricing ─────────────────────────────────────────────────────────────────────────────
     $('msPrice').addEventListener('click', function () {
-      var list = quotable(), prog = $('msProg'), gen = S.gen;
+      var list = quotable(), prog = $('msProg'), gen = S.gen, fuel = S.fuel;
       var uplift = Number(String(S.uplift || 0).trim().replace(',', '.'));
       if (!isFinite(uplift) || uplift < 0 || uplift > 10) { prog.textContent = 'The uplift is in pence per kWh, between 0 and 10.'; return; }
       if (!S.terms.length) { prog.textContent = 'Tick at least one term.'; return; }
@@ -1916,7 +2293,8 @@
       };
       Promise.all([worker(), worker(), worker(), worker()]).then(function () {
         if (gen !== S.gen) return;
-        S.run = { at: new Date(), results: results, ids: list.map(function (e) { return e.id; }), terms: terms, uplift: uplift, stale: false };
+        // the run is kept for the fuel that was priced, whichever is on screen when it comes back
+        S.runs[fuel] = { at: new Date(), results: results, ids: list.map(function (e) { return e.id; }), terms: terms, uplift: uplift, stale: false };
         S.busy = false; paintPriceBtn();
         var errs = list.filter(function (e) { return results[e.id].err; }).length;
         prog.textContent = 'Priced ' + (list.length - errs) + ' of ' + list.length + (errs ? ' (' + errs + ' failed: see the results)' : '') + '.';
@@ -1926,10 +2304,11 @@
 
     // ── results: what each fuel's sheet will hold ──────────────────────────────────────────────
     var fuelEntries = function (fuel) {
-      if (!S.run) return [];
+      var run = S.runs[fuel];
+      if (!run) return [];
       var ctx = { normRegs: D.normRegs, energyCost: D.energyCost };
-      return S.run.ids.map(byId).filter(function (e) { return e && e.fuel === fuel && e.include && !e.blocked && S.run.results[e.id] && !S.run.results[e.id].err; })
-        .map(function (e) { return { e: e, mpan: e.mpan, result: S.run.results[e.id], cur: currentOf(e, ctx) }; });
+      return run.ids.map(byId).filter(function (e) { return e && e.fuel === fuel && e.include && !e.blocked && run.results[e.id] && !run.results[e.id].err; })
+        .map(function (e) { return { e: e, mpan: e.mpan, result: run.results[e.id], cur: currentOf(e, ctx) }; });
     };
     /**
      * What a fuel's workbook will hold. Electricity goes on CES's 3-rate sheet when any meter on it is evening /
@@ -1948,9 +2327,50 @@
         Object.keys(x.result.best).forEach(function (b) { if (x.result.best[b][colKey]) best[b] = x.result.best[b]; });
         return { e: x.e, mpan: x.mpan, cur: x.cur, result: Object.assign({}, x.result, { best: best }) };
       });
-      var off = {};
-      Object.keys(S.off).forEach(function (k) { if (k.indexOf(fuel + '|') === 0) off[k.slice(fuel.length + 1)] = 1; });
-      return { fuel: fuel, layout: layout, ewMeters: ewMeters, list: shown, terms: assemble(shown, S.run.terms, { threshold: S.threshold, off: off }) };
+      var run = S.runs[fuel];
+      var terms = assemble(shown, run.terms, { threshold: S.threshold, off: S.off });
+      // 19 Dec 2026: the renewal offer, term by term: on the sheet only for a term every meter has a full offer for
+      var ren = null, R0 = S.rens[fuel];
+      if (R0) {
+        var ctx2 = { normRegs: D.normRegs, energyCost: D.energyCost };
+        ren = { name: renTitle(R0), terms: {} };
+        run.terms.forEach(function (t) {
+          var rows = shown.map(function (x) {
+            var rates = renOffer(x.e, t, R0);
+            if (!rates) return null;
+            var c = contractOf(x.e, rates, ctx2);
+            return c.annual != null && c[colKey] ? c : null;
+          });
+          var have = rows.filter(Boolean).length, complete = have === shown.length;
+          ren.terms[t] = { rows: rows, have: have, complete: complete,
+                           total: complete ? rows.reduce(function (a, c) { return a + c.annual; }, 0) : null };
+        });
+      }
+      var curTotal = shown.reduce(function (a, x) { return x.cur.annual == null ? a : a + x.cur.annual; }, 0);
+      // the cheapest supplier mix, as the sheet has it: per meter the cheapest supplier on that term's sheet
+      terms.forEach(function (t) {
+        var picks = shown.map(function (x, i) {
+          var best = null;
+          t.included.forEach(function (s) { var q = s.rows[i]; if (q && (!best || q.annual < best.annual - 1e-9)) best = { key: s.key, annual: q.annual }; });
+          return best;
+        });
+        var got = picks.filter(Boolean), keys = [];
+        got.forEach(function (pk) { if (keys.indexOf(pk.key) < 0) keys.push(pk.key); });
+        var curSame = 0, curKnown = true;
+        picks.forEach(function (pk, i) { if (!pk) return; var c = shown[i].cur; if (c && c.annual != null) curSame += c.annual; else curKnown = false; });
+        var total = got.reduce(function (a, pk) { return a + pk.annual; }, 0);
+        t.mix = got.length && LAYOUTS[layout].mix ? { picks: picks, keys: keys, covered: got.length, total: total, vsCurrent: curKnown ? total - curSame : null } : null;
+        var rt = ren && ren.terms[t.months];
+        t.ren = rt && rt.complete ? rt : null;
+        if (t.ren) {
+          // compared like for like, as on the sheet: each line against the offer on the meters it priced
+          var vsRen = function (rows, tot) { var same = 0; rows.forEach(function (q, i) { if (q) same += t.ren.rows[i].annual; }); return tot - same; };
+          t.included.concat(t.left).forEach(function (s) { s.vsRenewal = vsRen(s.rows, s.total); });
+          if (t.mix) t.mix.vsRenewal = vsRen(t.mix.picks, t.mix.total);
+          t.ren.vsCurrent = t.ren.total - curTotal;
+        }
+      });
+      return { fuel: fuel, layout: layout, ewMeters: ewMeters, list: shown, terms: terms, ren: ren };
     };
     var paintResults = function () {
       var card = $('msResCard'), out = $('msResults');
@@ -1961,7 +2381,7 @@
         + 'has changed since these were priced. Price the meters again before downloading.</div>');
       var failed = S.run.ids.map(byId).filter(function (e) { return e && S.run.results[e.id] && S.run.results[e.id].err; });
       if (failed.length) parts.push('<div class="note bad">Not priced: ' + failed.map(function (e) { return esc(e.mpan) + ' (' + esc(S.run.results[e.id].err) + ')'; }).join('; ') + '</div>');
-      ['electricity', 'gas'].forEach(function (fuel) {
+      [S.fuel].forEach(function (fuel) {
         var p = plan(fuel);
         if (!p) return;
         var kwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
@@ -1976,8 +2396,22 @@
         html += '<div class="ms-small">Current contracts cost ' + money(curTotal) + ' a year on this consumption'
           + (curMissing ? ', with ' + curMissing + ' meter' + (curMissing === 1 ? '' : 's') + ' missing their current rates (Vs Current is short by those)' : '') + '.</div>';
         p.terms.forEach(function (t) {
-          html += '<table><thead><tr><th>' + t.months + ' months</th><th class="num">Meters priced</th><th class="num">Total a year</th><th class="num">Vs current</th><th>Product</th><th></th></tr></thead><tbody>';
-          if (!t.included.length) html += '<tr><td colspan="6" class="ms-small">No supplier prices more than ' + S.threshold + '% of these meters at ' + t.months + ' months.</td></tr>';
+          // 19 Dec 2026: the mix and the renewal offer as the sheet has them, and Vs renewal when an offer is complete
+          var vr = !!t.ren, cols = vr ? 7 : 6;
+          html += '<table><thead><tr><th>' + t.months + ' months</th><th class="num">Meters priced</th><th class="num">Total a year</th><th class="num">Vs current</th>'
+            + (vr ? '<th class="num">Vs renewal</th>' : '') + '<th>Product</th><th></th></tr></thead><tbody>';
+          if (t.ren) {
+            html += '<tr class="ms-renrow"><td class="ms-sup"><b>' + esc(p.ren.name) + '</b></td><td class="num">' + p.list.length + ' / ' + p.list.length + '</td>'
+              + '<td class="num"><b>' + money(t.ren.total) + '</b></td><td class="num">' + signed(t.ren.vsCurrent) + '</td><td class="num ms-small">the offer</td>'
+              + '<td class="ms-small">Renewal offer, as typed</td><td><span class="pill p-ren">RENEWAL OFFER</span></td></tr>';
+          }
+          if (t.mix) {
+            html += '<tr class="ms-mixrow"><td class="ms-sup"><b>Cheapest Supplier Mix</b></td><td class="num">' + t.mix.covered + ' / ' + p.list.length + '</td>'
+              + '<td class="num"><b>' + money(t.mix.total) + '</b></td><td class="num">' + signed(t.mix.vsCurrent) + '</td>'
+              + (vr ? '<td class="num">' + signed(t.mix.vsRenewal) + '</td>' : '')
+              + '<td class="ms-small">' + esc(t.mix.keys.map(supName).join(', ')) + '</td><td><span class="pill p-mix">on the sheet</span></td></tr>';
+          }
+          if (!t.included.length) html += '<tr><td colspan="' + cols + '" class="ms-small">No supplier prices more than ' + S.threshold + '% of these meters at ' + t.months + ' months.</td></tr>';
           t.included.concat(t.left).forEach(function (s) {
             var prods = Object.keys(s.products);
             var status = s.state === 'in' ? (s.partial ? '<span class="pill p-warn" title="Not priced: ' + esc(s.missing.join(', ')) + '">on the sheet, ' + (p.list.length - s.covered) + ' without a price</span>' : '<span class="pill p-ok">on the sheet</span>')
@@ -1985,10 +2419,17 @@
               : '<span class="pill p-mute">left out: ' + Math.round(s.pct) + '%, not above ' + S.threshold + '%</span>';
             html += '<tr class="' + (s.state === 'in' ? '' : 'ms-left') + '"><td class="ms-sup">' + logoImg(s.key) + ' ' + esc(supName(s.key)) + (s.stale ? ' <span class="pill p-warn" title="From the last working day\'s book: they reprice daily, so check their portal before contracting">yesterday\'s book</span>' : '') + '</td>'
               + '<td class="num">' + s.covered + ' / ' + p.list.length + '</td><td class="num">' + money(s.total) + '</td>'
-              + '<td class="num">' + signed(s.vsCurrent) + '</td><td class="ms-small">' + esc(prods.length > 1 ? prods.map(function (x) { return x + ' (' + s.products[x] + ')'; }).join(', ') : prods[0] || '') + '</td><td>' + status + '</td></tr>';
+              + '<td class="num">' + signed(s.vsCurrent) + '</td>' + (vr ? '<td class="num">' + signed(s.vsRenewal) + '</td>' : '')
+              + '<td class="ms-small">' + esc(prods.length > 1 ? prods.map(function (x) { return x + ' (' + s.products[x] + ')'; }).join(', ') : prods[0] || '') + '</td><td>' + status + '</td></tr>';
           });
           html += '</tbody></table>';
         });
+        if (p.ren) {
+          var short = Object.keys(p.ren.terms).filter(function (m) { return !p.ren.terms[m].complete && p.terms.some(function (t) { return String(t.months) === String(m); }); });
+          if (short.length) html += '<div class="note warn" style="margin-top:4px">The renewal offer is not on the ' + short.map(function (m) { return m + ' month'; }).join(', ')
+            + ' sheet yet: it needs every meter\'s rates for that term.</div>';
+          if (p.layout === 'three') html += '<div class="note" style="margin-top:4px">This list goes on CES\'s 3-rate sheet, which has no Vs Current rows: the offer is on it as a block, without Vs Renewal.</div>';
+        }
         var notes = [];
         p.list.forEach(function (x) {
           var r = x.result, words = [];
@@ -2002,6 +2443,7 @@
       });
       if (!parts.length) parts.push('<div class="note">Nothing priced yet.</div>');
       out.innerHTML = parts.join('');
+      paintRenStatus();
     };
     $('msResults').addEventListener('click', function (ev) {
       var b = ev.target.closest('button[data-dl]'); if (!b) return;
@@ -2014,22 +2456,16 @@
     });
 
     // ── the workbook ───────────────────────────────────────────────────────────────────────────
-    var tplCache = {}, logoCache = {};
+    var tplCache = {};
     var getBytes = function (url) {
       return fetch(url, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error(url + ': HTTP ' + r.status); return r.arrayBuffer(); })
         .then(function (b) { return new Uint8Array(b); });
     };
-    var logoFor = function (key) {
-      var f = D.logoFileFor(key);
-      if (!f || !/\.png$/i.test(f)) return Promise.resolve(null);       // Excel takes PNG (yuenergy.webp has none)
-      if (!logoCache[f]) logoCache[f] = getBytes('/supplier-logos/' + f).then(function (b) {
-        var sz = pngSize(b); return sz ? { name: f, bytes: b, w: sz.w, h: sz.h } : null;
-      }).catch(function () { return null; });
-      return logoCache[f];
-    };
+    // (19 Dec 2026: the sheet no longer carries supplier logos, so none are fetched; fillMultisite still draws one for
+    // a supplier given a logo, should CES want them back.)
     var buildSpec = function (fuel) {
-      // 17 Dec 2026: the run and the name read now, so a Reset while the logos load cannot empty the sheet
-      var p = plan(fuel), run = S.run, customer = ($('msCust').value || '').trim();
+      // 17 Dec 2026: the run and the name read now, so a Reset while the template loads cannot empty the sheet
+      var p = plan(fuel), run = S.runs[fuel], customer = ($('msCust').value || '').trim();
       if (!p) return Promise.reject(new Error('Nothing priced for this fuel.'));
       var L = LAYOUTS[p.layout];
       var meters = p.list.map(function (x) {
@@ -2048,12 +2484,11 @@
         return { mpan: e.mpan, top: e.top, start: e.start, site: e.site, day: sk.day, night: sk.night,
                  current: { supplier: e.current.supplier, known: costed, day: c2 ? c2.day : null, night: c2 ? c2.night : null, sc: costed ? c.sc : null } };
       });
-      var keys = {};
-      p.terms.forEach(function (t) { t.included.forEach(function (s) { keys[s.key] = 1; }); });
-      return Promise.all(Object.keys(keys).map(function (k) { return logoFor(k).then(function (lg) { keys[k] = lg; }); })).then(function () {
+      // 19 Dec 2026 (Zak): "we have to pick a logo or name (has to be size 18 font)": the name, so no logos
+      return Promise.resolve().then(function () {
         var terms = p.terms.filter(function (t) { return t.included.length; }).map(function (t) {
           return { months: t.months, suppliers: t.included.map(function (s) {
-            return { name: supName(s.key) + (s.partial ? ' (' + s.covered + '/' + p.list.length + ' sites)' : ''), partial: s.partial, logo: keys[s.key] || null,
+            return { name: supName(s.key) + (s.partial ? ' (' + s.covered + '/' + p.list.length + ' sites)' : ''), partial: s.partial, logo: null,
                      rows: s.rows.map(function (q) {
                        if (!q) return null;
                        if (fuel === 'gas') return { unit: q.cols.day, sc: q.sc };
@@ -2064,11 +2499,27 @@
         });
         if (!terms.length) throw new Error('No supplier prices more than ' + S.threshold + '% of the ' + (fuel === 'gas' ? 'gas' : 'NHH') + ' meters at any term.');
         var totalKwh = p.list.reduce(function (a, x) { return a + x.result.k.total; }, 0);
-        return { spec: { fuel: fuel, layout: p.layout, customer: customer, uplift: run.uplift, totalKwh: totalKwh, meters: meters, terms: terms }, L: L };
+        // the renewal offer, for the terms on the sheet that every meter has it for, in the sheet's own columns
+        var renewal = null;
+        if (p.ren) {
+          var rt = {};
+          terms.forEach(function (t) {
+            var r = p.ren.terms[t.months];
+            if (!r || !r.complete) return;
+            rt[t.months] = r.rows.map(function (c) {
+              if (fuel === 'gas') return { unit: c.cols.day, sc: c.sc };
+              if (p.layout === 'three') return { day: c.cols3.day, night: c.cols3.night, ew: c.cols3.ew, sc: c.sc };
+              return { day: c.cols.day, night: c.cols.night, sc: c.sc };
+            });
+          });
+          if (Object.keys(rt).length) renewal = { name: p.ren.name, terms: rt };
+        }
+        return { spec: { fuel: fuel, layout: p.layout, customer: customer, uplift: run.uplift, totalKwh: totalKwh, meters: meters, terms: terms, renewal: renewal }, L: L };
       });
     };
     var download = function (fuel) {
-      if (!S.run || S.run.stale) return Promise.reject(new Error('Price the meters again first.'));
+      var run = S.runs[fuel];
+      if (!run || run.stale) return Promise.reject(new Error('Price the meters again first.'));
       if (!($('msCust').value || '').trim()) return Promise.reject(new Error('Put the customer\'s name in first. It goes on the sheet.'));
       return buildSpec(fuel).then(function (b) {
         if (!tplCache[b.L.file]) tplCache[b.L.file] = getBytes('/quote-templates/' + b.L.file);
@@ -2091,7 +2542,7 @@
     // search, a pasted list, a customer's meters, meters being read, a price run) is dropped when it answers.
     var reset = function () {
       S.gen += 1; S.seq += 1;
-      Object.assign(S, blank());
+      Object.assign(S, blank());           // (S.fuel stays: Reset starts the next multisite of the same fuel)
       ['msQ', 'msPaste', 'msAllStart', 'msCust', 'msUplift', 'msThr', 'msE7'].forEach(function (id) {
         var el = $(id);
         if (!el) return;
@@ -2102,16 +2553,33 @@
       $('msPasteMsg').textContent = '';
       $('msFound').innerHTML = '';
       $('msProg').textContent = '';
-      paintTerms(); paintSups(); paintBasket(); paintResults();
+      paintTerms(); paintSups(); paintBasket(); paintResults(); paintRen();
       loadLive();
       $('msQ').focus();
     };
     $('msReset').addEventListener('click', reset);
 
+    // ── 19 Dec 2026 (Zak): "lets add a filter at the top for NHH and for Gas" ──────────────────────────────────────
+    // The page shows one fuel: its found meters, its list, its suppliers, its renewal offer and its results. The other
+    // fuel's list and run are kept, and come back when it is chosen again.
+    var setFuel = function (f) {
+      if (f !== 'electricity' && f !== 'gas') return;
+      if (f === S.fuel) return;
+      S.fuel = f;
+      if (S.searched) paintFound();
+      paintBasket(); paintSups(); paintRen(); paintResults(); paintPriceBtn();
+      $('msProg').textContent = '';
+    };
+    $('msFuel').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button[data-fuel]'); if (!b) return;
+      setFuel(b.dataset.fuel);
+    });
+
     paintBasket();
+    paintRen();
     loadLive();
-    return { state: S, addMeters: addMeters, search: search, buildSpec: buildSpec, download: download, plan: plan, reset: reset,
-             repaint: function () { paintBasket(); paintResults(); } };
+    return { state: S, addMeters: addMeters, search: search, buildSpec: buildSpec, download: download, plan: plan, reset: reset, setFuel: setFuel,
+             repaint: function () { paintBasket(); paintResults(); paintRen(); } };
   }
 
   root.Multisite = {
