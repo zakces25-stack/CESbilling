@@ -29,7 +29,7 @@
  *        the first sheet, then for each term ONE block shaped like the current contract (supplier, its rates, Total
  *        Cost) holding, for every meter, whichever supplier on that term's sheet costs least for it, with Total Cost
  *        and Vs Current under it. Full supplier names ("keep the full name of suppliers"). Not on the 3-rate sheet
- *        ("dont add this feature to the 3 rate sheet").
+ *        ("dont add this feature to the 3 rate sheet") until 19 Dec 2026 (below).
  *
  *        19 Dec 2026 (CES, with two sheets: the generator's own NHH workbook with the mix moved by hand, and a hand-made
  *        one with a renewal comparison): "Lets get rid of the second cheapest supplier mix tab and move it to where
@@ -61,6 +61,12 @@
  *        the current contract's FITs column is hidden, as the NHH sheet's are. Templates are fetched with the module's
  *        version, so a changed template is never served from a cache.
  *
+ *        19 Dec 2026, 15:54 (Zak: "ensure the 3 rate meter also has the cheapest supplier mix section infront of
+ *        current contract section", "in front of" meaning where the NHH and gas sheets have it): the 3-rate sheet gets
+ *        the mix block too, right after Current Rates, shaped like it (Supplier, Day, Night, Ev/Wkend, FITs hidden,
+ *        Standing Charge, Total Cost) with Total Cost under it; the sheet has no Vs Current rows, so neither has the mix.
+ *        A meter's cost for the pick counts its Ev/Wkend kWh, as the row formula does.
+ *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
@@ -70,7 +76,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-19.3';
+  var VERSION = '2026-12-19.4';
   var NO_PRICE = 'No price';
   // 19 Dec 2026: the CES banner. The picture is the HH price sheet's own banner at the height that sheet shows it
   // (1,402,395 EMU, 110.4pt); its row is a little taller, so the row's navy shows above and below it rather than the
@@ -242,8 +248,11 @@
       // its first row's, and every EAC as the Day EAC (#,##0).
       fmtCols: { 6: 3, 7: 3 }, sameFmtDown: true,
       // 19 Dec 2026 (Zak: "hide the FiT calculations"): the current contract's FITs column (M), hidden as the NHH
-      // sheet's are. Its formula still adds it in; nothing is ever put in it (no supplier block has one).
+      // sheet's are. Its formula still adds it in; nothing is ever put in it (no supplier block has one). The mix
+      // block takes the current contract's widths, so its FITs column is hidden too.
       hideCols: [13], hideSupOffsets: [],
+      // 19 Dec 2026, 15:54 (Zak): the Cheapest Supplier Mix, right after Current Rates, as on the NHH and gas sheets
+      mix: true,
       col: { site: 2, start: 3, mpan: 4, day: 5, night: 6, ew: 7, utility: 8,
              curSupplier: 9, curDay: 10, curNight: 11, curEw: 12, curFits: 13, curSc: 14, curTotal: 15 },
       cust: 2, curLabel: 9, curTotValue: 14,
@@ -563,9 +572,10 @@
       // hidden because its quote is the renewal block (19 Dec 2026) is weighed like the rest: the mix does not change.
       var isGas = L.key === 'gas';
       var fig = function (v) { var s0 = v == null || v === '' ? null : num(v); return s0 == null ? 0 : Number(s0); };
+      // (an Ev/Wkend figure only on the 3-rate sheet: an NHH meter and its rates have none, so the term adds nothing there)
       var annualOf = function (m, q) {
         return isGas ? (fig(q.unit) * fig(m.aq) + fig(q.sc) * 365) / 100
-                     : (fig(q.day) * fig(m.day) + fig(q.night) * fig(m.night) + fig(q.sc) * 365) / 100;
+                     : (fig(q.day) * fig(m.day) + fig(q.night) * fig(m.night) + fig(q.ew) * fig(m.ew) + fig(q.sc) * 365) / 100;
       };
       var fullName = function (name) { return String(name == null ? '' : name).replace(/\s*\(\d+\/\d+ sites\)\s*$/, ''); };
       var picks = !L.mix ? [] : terms.map(function (term) {
@@ -738,6 +748,14 @@
                 put(mc(C0.curUnit), 'n', nOut(p.q.unit));
                 put(mc(C0.curSc), 'n', nOut(p.q.sc));
                 put(mc(cT), 'f', gasTotal(colName(mc(C0.curUnit)), colName(mc(C0.curSc)), r));
+              } else if (L.key === 'three') {
+                // 19 Dec 2026: the 3-rate sheet's mix, with its Ev/Wkend rate and the current contract's own row formula
+                put(mc(C0.curDay), 'n', nOut(p.q.day));
+                put(mc(C0.curNight), 'n', nOut(p.q.night));
+                put(mc(C0.curEw), 'n', nOut(p.q.ew));
+                put(mc(C0.curSc), 'n', nOut(p.q.sc));
+                put(mc(cT), 'f', threeTotal(L, colName(mc(C0.curDay)), colName(mc(C0.curNight)), colName(mc(C0.curEw)),
+                                            colName(mc(C0.curSc)), r, colName(mc(C0.curFits))));
               } else {
                 put(mc(C0.curDay), 'n', nOut(p.q.day));
                 put(mc(C0.curNight), 'n', nOut(p.q.night));
