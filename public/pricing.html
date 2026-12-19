@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-19e" />
+  <meta name="build" content="pricing 2026-12-19f" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -1058,7 +1058,16 @@
         <div class="row">
           <div style="flex:2">
             <label for="aqMpan">MPAN / MPRN</label>
-            <input id="aqMpan" class="mono" placeholder="1234567890123" oninput="aqLookup()" />
+            <input id="aqMpan" class="mono" placeholder="MPAN or gas MPRN" oninput="aqLookupSoon()" />
+          </div>
+          <!-- 19 Dec 2026 (Zak): "the aq opportunities section only works for electricity, lets make it viable for gas
+               meters aswell". Gas was only reachable when the MPRN was a portfolio meter; now it is a choice, set from
+               the portfolio or from the number's length (an MPRN is 6 to 10 digits, an MPAN 13) and changeable. -->
+          <div>
+            <label for="aqFuel">Fuel</label>
+            <select id="aqFuel" onchange="aqSetFuel(this.value, true)">
+              <option value="electricity">Electricity</option><option value="gas">Gas</option>
+            </select>
           </div>
           <div>
             <label for="aqNow">Current AQ (kWh)</label>
@@ -1109,8 +1118,9 @@
             <select id="aqSupplier" onchange="aqPaintMissing()"></select></div>
         </div>
         <div class="row hide" id="aqGasRow" style="margin-top:12px">
-          <div><label for="aqLdz">LDZ</label><input id="aqLdz" class="mono" oninput="aqPaintMissing()" placeholder="EA" /></div>
-          <div><label for="aqZone">Exit zone</label><input id="aqZone" class="mono" oninput="aqPaintMissing()" placeholder="EA1" /></div>
+          <div><label for="aqPostcode">Site postcode</label><input id="aqPostcode" class="mono" oninput="aqPaintMissing()" placeholder="AB1 2CD" /></div>
+          <div><label for="aqLdz">LDZ</label><input id="aqLdz" class="mono" oninput="aqPaintMissing()" placeholder="from the postcode" /></div>
+          <div><label for="aqZone">Exit zone</label><input id="aqZone" class="mono" oninput="aqPaintMissing()" placeholder="from the postcode" /></div>
           <div style="flex:2"><label for="aqSupplierGas">Current supplier</label>
             <select id="aqSupplierGas" onchange="aqPaintMissing()"></select></div>
         </div>
@@ -1433,7 +1443,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="/pricing-parsers.js?v=2026-12-15.2"></script>
+<script src="/pricing-parsers.js?v=2026-12-19.1"></script>
 <script src="/pricing-7z.js?v=2026-11-18.1"></script>
 <script src="/pricing-crm-import.js?v=2026-11-09.1"></script>
 <script src="/pricing-docs.js?v=2026-11-09.1"></script>
@@ -1453,7 +1463,7 @@
      and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
-<script src="/pricing-multisite.js?v=2026-12-19.5"></script>
+<script src="/pricing-multisite.js?v=2026-12-19.6"></script>
 <!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate -->
 <script src="/pricing-mfa.js?v=2026-12-18.1"></script>
 <script src="/pricing-enquiry.js?v=2026-12-18.1"></script>
@@ -1482,7 +1492,7 @@
  * So the two files check each other. Bump BOTH strings together whenever a parser change
  * alters what a rate means.
  */
-const EXPECTS_PARSERS = '2026-12-15.2';
+const EXPECTS_PARSERS = '2026-12-19.1';
 
 const SUPABASE_URL  = 'https://niadffxpxdohglcyagau.supabase.co';
 const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5pYWRmZnhweGRvaGdsY3lhZ2F1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3Mzc3MTksImV4cCI6MjA5NDMxMzcxOX0.x22Zh9O408PGfcPZ6rgu-a4B7WTbyH8iyT_ysr-IfIs';
@@ -6952,6 +6962,44 @@ function paintSscNote() {
 
 let AQ = null;       // the last analysis
 let AQ_METER = null; // the meter it was run on, read-only
+// 19 Dec 2026: the number typed when the fuel was last changed by hand (a choice made by hand is not overruled by the
+// number's length), the lookup debounce, and the lookup in flight (an older answer must not land over a newer one).
+let AQ_FUEL_HAND = null, AQ_LOOKUP_TIMER = null, AQ_LOOKUP_SEQ = 0;
+
+/** Electricity or gas: which boxes show, and what the analysis asks the pricebooks for. */
+function aqSetFuel(fuel, byHand) {
+  const gas = fuel === 'gas';
+  $('aqFuel').value = gas ? 'gas' : 'electricity';
+  $('aqGasRow').classList.toggle('hide', !gas);
+  $('aqElecRow').classList.toggle('hide', gas);
+  if (byHand) AQ_FUEL_HAND = ($('aqMpan').value || '').replace(/\s/g, '');
+  aqPaintMissing();
+}
+
+// Every box's value belongs to the number it was filled or typed for (data-from), so looking up another number
+// clears the last meter's figures, the portfolio's and the typed ones alike, as Price a meter does since 17 Dec 2026
+// (19 Dec 2026: a gas MPRN that is not in the portfolio must not be analysed in the last meter's exit zone). Looking
+// the same number up again keeps what was typed for it; a figure typed before any number was keeps too.
+const AQ_BOXES = ['aqNow', 'aqDno', 'aqPc', 'aqStruct', 'aqBand', 'aqSsc', 'aqSupplier', 'aqPostcode', 'aqLdz', 'aqZone', 'aqSupplierGas'];
+const aqNumber = () => (($('aqMpan') && $('aqMpan').value) || '').replace(/\s/g, '');
+function aqFillBox(id, v, from) { const e = $(id); if (!e) return; e.value = v == null ? '' : String(v); e.dataset.from = from; }
+function aqClearFilled(keep) {
+  AQ_BOXES.forEach((id) => { const e = $(id); if (e && e.dataset.from && e.dataset.from !== keep) { e.value = ''; delete e.dataset.from; } });
+}
+let AQ_TYPED_WATCH = false;
+function aqWatchTyping() {
+  if (AQ_TYPED_WATCH || !$('pane-aq')) return;
+  AQ_TYPED_WATCH = true;
+  const mine = (ev) => { const t = ev.target; if (t && t.dataset && AQ_BOXES.includes(t.id)) t.dataset.from = aqNumber(); };
+  $('pane-aq').addEventListener('input', mine, true);
+  $('pane-aq').addEventListener('change', mine, true);
+}
+
+/** Look the number up once typing pauses, not on every key: a 13-digit MPAN is 6 to 12 digits on its way there. */
+function aqLookupSoon() {
+  clearTimeout(AQ_LOOKUP_TIMER);
+  AQ_LOOKUP_TIMER = setTimeout(aqLookup, 500);
+}
 
 /**
  * The incumbent pickers, from the same alias list the quote screen uses.
@@ -6972,6 +7020,7 @@ function aqFillSuppliers() {
 }
 
 async function aqInit() {
+  aqWatchTyping();
   // The incumbent decides the sale type, and it is resolved through ALIASES. Opening this
   // tab straight after the page loads used to find that list still in flight, which left
   // the supplier box empty and every supplier treated as an acquisition.
@@ -6992,10 +7041,11 @@ async function aqInit() {
 
 /** Read the attribute boxes, whether they were filled from the portfolio or by hand. */
 function aqAttrs() {
-  const gas = $('aqGasRow') && !$('aqGasRow').classList.contains('hide');
+  const gas = $('aqFuel') ? $('aqFuel').value === 'gas' : !!($('aqGasRow') && !$('aqGasRow').classList.contains('hide'));
   const v = (id) => { const e = $(id); return e && e.value.trim() ? e.value.trim() : null; };
   return {
     fuel: gas ? 'gas' : 'electricity',
+    postcode: gas ? v('aqPostcode') : null,
     dno: gas ? null : v('aqDno'),
     pc: gas ? null : (v('aqPc') == null ? null : Number(v('aqPc'))),
     rate_structure: gas ? null : v('aqStruct'),
@@ -7028,8 +7078,17 @@ function aqPaintMissing() {
     if (!a.tcr_band) miss.push('TCR band');
     if (!a.ssc) miss.push('SSC');
   } else {
-    if (!a.ldz) miss.push('LDZ');
-    if (!a.exit_zone) miss.push('exit zone');
+    // 19 Dec 2026: gas is priced by exit zone, which the matcher works out from the site postcode when the boxes are
+    // empty (pricing_gas_zone), and some suppliers price gas by electricity region, which only the postcode gives.
+    if (!a.exit_zone && !a.postcode) miss.push(a.ldz ? 'exit zone (or the site postcode)' : 'site postcode (or the LDZ and exit zone)');
+    else if (!a.postcode && !(AQ_METER && AQ_METER.utility === 'gas' && AQ_METER.dno_id)) miss.push('site postcode');
+    if (!miss.length) { box.className = 'hide'; box.innerHTML = ''; return; }
+    box.className = 'note warn';
+    box.innerHTML = `<b>Missing: ${miss.map(esc).join(', ')}.</b> Gas is priced by exit zone, and the
+      analysis works it out from the site postcode when the boxes are empty. Without the postcode, the
+      suppliers that price gas by electricity region cannot be matched, and without an exit zone the
+      dearest zone in the LDZ is assumed. It will still run, with fewer suppliers or that assumption.`;
+    return;
   }
   if (!miss.length) { box.className = 'hide'; box.innerHTML = ''; return; }
   box.className = 'note warn';
@@ -7042,50 +7101,74 @@ function aqPaintMissing() {
 
 /** Pull the meter's own attributes, so the bands are the ones this supply can actually buy. */
 async function aqLookup() {
+  clearTimeout(AQ_LOOKUP_TIMER);
   const mpan = ($('aqMpan').value || '').replace(/\s/g, '');
   const note = $('aqMeterNote');
+  const seq = ++AQ_LOOKUP_SEQ;            // 19 Dec 2026: only the newest lookup may change the screen
   AQ_METER = null;
-  if (mpan.length < 6) { note.className = 'hide'; note.innerHTML = ''; return; }
+  if (mpan.length < 6) { aqClearFilled(mpan); aqPaintMissing(); note.className = 'hide'; note.innerHTML = ''; return; }
   try {
     const rows = await q(sb.from('meters')
       .select('id,customer_id,mpan,utility,supply_type,site_name,postcode,'
             + 'est_annual_consumption,profile_class,rate_structure,tcr_band,ssc,ssc_status,'
             + 'dno_id,llfc,ldz,exit_zone,supplier')
       .eq('mpan', mpan).limit(1), 'meter for AQ analysis');
+    if (seq !== AQ_LOOKUP_SEQ) return;
     if (!rows.length) {
+      // 19 Dec 2026: a number that is not in the portfolio says its fuel by its length: an MPAN core is 13 digits,
+      // an MPRN 6 to 10. A fuel chosen by hand for this number stays.
+      const digits = mpan.replace(/\D/g, '');
+      const shape = /^\d{13}$/.test(digits) ? 'electricity' : /^\d{6,10}$/.test(digits) ? 'gas' : null;
+      aqClearFilled(mpan);
+      if (shape && AQ_FUEL_HAND !== mpan) aqSetFuel(shape);
       note.className = 'note warn';
-      note.innerHTML = `Nothing in the portfolio for <b>${esc(mpan)}</b>. Fill the boxes
-        below in by hand — they are what the pricebooks key on, and without them the
-        analysis has almost nothing it can safely match.`;
+      note.innerHTML = `Nothing in the portfolio for <b>${esc(mpan)}</b>${shape && AQ_FUEL_HAND !== mpan
+        ? `, so it is analysed as <b>${shape === 'gas' ? 'gas (an MPRN)' : 'electricity (an MPAN)'}</b>; change Fuel if
+           that is wrong` : ''}. Fill the boxes below in by hand — they are what the pricebooks key on,
+        and without them the analysis has almost nothing it can safely match.`;
       aqPaintMissing();
       return;
     }
-    AQ_METER = rows[0];
+    const found = rows[0];
+    // 19 Dec 2026: water is in the portfolio too, and nothing here prices water
+    if (found.utility !== 'gas' && found.utility !== 'electricity') {
+      aqClearFilled(mpan);
+      note.className = 'note warn';
+      note.innerHTML = `<b>${esc(mpan)}</b> is a ${esc(found.utility || 'non-energy')} supply. AQ Opportunities
+        works on the electricity and gas pricebooks, so there is nothing to analyse for it.`;
+      return;
+    }
+    AQ_METER = found;
     if (!ALIASES.length) { try { await loadSuppliers(); } catch (_) {} }
+    if (seq !== AQ_LOOKUP_SEQ) return;
     aqFillSuppliers();
-    if (!$('aqNow').value) $('aqNow').value = AQ_METER.est_annual_consumption || '';
+    // What was there for another number goes. The AQ is the meter's unless one was typed for this number.
+    aqClearFilled(mpan);
+    if (!$('aqNow').value) aqFillBox('aqNow', AQ_METER.est_annual_consumption || '', mpan);
     // Fill the attribute boxes from the portfolio. They stay editable: the portfolio is
     // often stale, and a broker who has just read the bill should be able to correct it
     // here without it becoming a change to the meter record.
     const gas = AQ_METER.utility === 'gas';
-    $('aqGasRow').classList.toggle('hide', !gas);
-    $('aqElecRow').classList.toggle('hide', gas);
+    AQ_FUEL_HAND = null;
+    aqSetFuel(gas ? 'gas' : 'electricity');
     if (gas) {
-      $('aqLdz').value = AQ_METER.ldz || '';
-      $('aqZone').value = AQ_METER.exit_zone || '';
-      if (AQ_METER.supplier) $('aqSupplierGas').value = AQ_METER.supplier;
+      aqFillBox('aqPostcode', AQ_METER.postcode || '', mpan);
+      aqFillBox('aqLdz', AQ_METER.ldz || '', mpan);
+      aqFillBox('aqZone', AQ_METER.exit_zone || '', mpan);
+      if (AQ_METER.supplier) aqFillBox('aqSupplierGas', AQ_METER.supplier, mpan);
     } else {
-      $('aqDno').value = AQ_METER.dno_id || String(AQ_METER.mpan || '').slice(0, 2);
-      $('aqPc').value = AQ_METER.profile_class == null ? '' : String(AQ_METER.profile_class);
-      $('aqStruct').value = AQ_METER.rate_structure || '';
-      $('aqBand').value = AQ_METER.tcr_band || '';
-      $('aqSsc').value = AQ_METER.ssc || '';
-      if (AQ_METER.supplier) $('aqSupplier').value = AQ_METER.supplier;
+      aqFillBox('aqDno', AQ_METER.dno_id || String(AQ_METER.mpan || '').slice(0, 2), mpan);
+      aqFillBox('aqPc', AQ_METER.profile_class == null ? '' : String(AQ_METER.profile_class), mpan);
+      aqFillBox('aqStruct', AQ_METER.rate_structure || '', mpan);
+      aqFillBox('aqBand', AQ_METER.tcr_band || '', mpan);
+      aqFillBox('aqSsc', AQ_METER.ssc || '', mpan);
+      if (AQ_METER.supplier) aqFillBox('aqSupplier', AQ_METER.supplier, mpan);
     }
     aqPaintMissing();
     const bits = [];
     if (AQ_METER.utility === 'gas') {
       bits.push(`LDZ ${esc(AQ_METER.ldz || '—')}`, `exit zone ${esc(AQ_METER.exit_zone || '—')}`);
+      if (!AQ_METER.ldz || !AQ_METER.exit_zone) bits.push(AQ_METER.postcode ? 'the zone is worked out from the postcode' : 'no postcode to find the zone from');
     } else {
       bits.push(`distributor ${esc(AQ_METER.dno_id || String(mpan).slice(0,2))}`,
                 `profile class ${esc(String(AQ_METER.profile_class ?? '—'))}`,
@@ -7095,12 +7178,14 @@ async function aqLookup() {
     }
     note.className = 'note';
     await loadCustNames([AQ_METER.customer_id]);
+    if (seq !== AQ_LOOKUP_SEQ) return;
     note.innerHTML = `<b>${esc(custName(AQ_METER) || 'this meter')}</b> &mdash;
       ${esc(AQ_METER.site_name || '')} ${esc(AQ_METER.postcode || '')}.
       ${esc(AQ_METER.utility)}, ${bits.join(', ')}.
       ${AQ_METER.supplier ? `Currently with <b>${esc(AQ_METER.supplier)}</b>.` : ''}
       The bands below are only the ones this supply can actually buy.`;
   } catch (e) {
+    if (seq !== AQ_LOOKUP_SEQ) return;
     note.className = 'note bad'; note.innerHTML = esc(e.message);
   }
 }
@@ -7143,20 +7228,31 @@ async function aqRatesAt(aq, a, term, start) {
   // This used to be its own PostgREST query with its own 1,000 row ceiling and none of the supplier rules: gas
   // books keyed by electricity region gave their cheapest region here, and Corona's "Standard" still won.
   const m = (typeof AQ_METER !== 'undefined' && AQ_METER) || {};
-  const P = { fuel: a.fuel, terms: [term], aq, start, uplift: 0, mpan: m.mpan || null, postcode: m.postcode || null };
+  // 19 Dec 2026: a number typed for a meter that is not in the portfolio is sent too (the matcher takes an MPAN's
+  // region from it), and for gas the postcode is the one in the box, from which the matcher finds the exit zone and
+  // the electricity region some suppliers price gas by.
+  const typed = (($('aqMpan') && $('aqMpan').value) || '').replace(/\s/g, '');
+  const pc = (x) => String(x || '').replace(/\s/g, '').toUpperCase();
+  const P = { fuel: a.fuel, terms: [term], aq, start, uplift: 0, mpan: m.mpan || typed || null,
+              postcode: (a.fuel === 'gas' ? a.postcode : null) || m.postcode || null };
   if (a.fuel === 'electricity') {
     Object.assign(P, { dno: a.dno || null, profile_class: a.pc == null ? null : String(a.pc),
                        rate_structure: a.rate_structure || null, tcr_band: a.tcr_band || null, ssc: a.ssc || null });
   } else {
-    Object.assign(P, { ldz: a.ldz || null, exit_zone: a.exit_zone || null, dno: m.dno_id || null });
+    // the portfolio's region only while the postcode is the portfolio's: a postcode typed over it is a different site
+    const sameSite = !a.postcode || pc(a.postcode) === pc(m.postcode);
+    Object.assign(P, { ldz: a.ldz || null, exit_zone: a.exit_zone || null, dno: (sameSite && m.dno_id) || null });
   }
   const res = (await q(sb.rpc('pricing_match_rates', { p: P }), `rates at ${aq.toLocaleString()} kWh`)) || {};
   // Only banded rows: this tab is about where the AQ bands fall. A row with no band prices the same at any AQ.
   const rows = (res.rows || []).filter(r => r.aq_min != null);
   // Sale type is DERIVED, as on the quote screen: only the incumbent can offer a renewal.
   const inc = supplierKeyOf(a.supplier);
-  return rows.filter(r => r.sale_type === 'any'
+  const out = rows.filter(r => r.sale_type === 'any'
     || (r.sale_type === 'renewal' ? r.supplier_key === inc : r.supplier_key !== inc));
+  // what the matcher assumed or worked out (the gas zone and where it came from), for the notes under the analysis
+  out.match = { zone: res.zone || {}, missing: res.missing || [], version: res.version || null };
+  return out;
 }
 
 /** The cheapest row a supplier can do at this AQ, per supplier and product. */
@@ -7165,7 +7261,8 @@ function aqBestBySupplier(rows, aq, uplift) {
   for (const r of rows) {
     const c = aqAnnual(r, aq, uplift);
     if (!c) continue;
-    const k = r.supplier_key + '|' + (r.product_display || r.product_key);
+    // 19 Dec 2026: a supplier's separate offers (Corona's Fixed and Standard: product_line) are analysed one by one
+    const k = r.supplier_key + '|' + (r.product_line || r.product_display || r.product_key);
     const seen = best.get(k);
     if (!seen || c.total < seen.cost.total) best.set(k, { row: r, cost: c });
   }
@@ -7238,6 +7335,7 @@ async function aqAnalyse() {
         const target = up ? Number(alt.row.aq_min) : Number(alt.row.aq_max);
         results.push({
           supplier_key: cur.row.supplier_key,
+          line: cur.row.product_line || '',
           product: cur.row.product_display || cur.row.product_name,
           here: cur, band: alt, target, up,
           moveKwh: target - aq, movePct: (target - aq) / aq * 100,
@@ -7247,15 +7345,17 @@ async function aqAnalyse() {
         });
       }
     }
-    // One row per supplier: the better of its two neighbours.
+    // One row per supplier: the better of its two neighbours. One per product where a supplier's products are
+    // separate offers (19 Dec 2026: Corona's Fixed and Standard).
     const bySup = new Map();
     for (const r of results) {
-      const cur = bySup.get(r.supplier_key);
-      if (!cur || r.saving > cur.saving) bySup.set(r.supplier_key, r);
+      const k = r.supplier_key + '|' + r.line;
+      const cur = bySup.get(k);
+      if (!cur || r.saving > cur.saving) bySup.set(k, r);
     }
     AQ = { aq, uplift, term, start, fuel: a.fuel, attrs: a, here,
            results: [...bySup.values()].sort((x, y) => y.saving - x.saving),
-           probes: probes.size, scanned: now.length };
+           probes: probes.size, scanned: now.length, match: now.match || {} };
     aqRender();
     $('aqCard').classList.remove('hide');
     msg.textContent = '';
@@ -7273,14 +7373,25 @@ function aqRender() {
   const kwh = (v) => (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString();
 
   // Where it sits now, per supplier.
+  // 19 Dec 2026: what a gas analysis was priced on (the exit zone, and where it came from), said under the heading
+  const z = (AQ.match && AQ.match.zone) || {};
+  const gasOn = AQ.fuel !== 'gas' ? '' : z.ldz
+    ? ` Gas, LDZ <b>${esc(z.ldz)}</b>${z.exit_zone ? `, exit zone <b>${esc(z.exit_zone)}</b>` : ', every exit zone in it (the dearest is assumed)'}${
+        z.ldz_src && z.ldz_src !== 'meter' ? ` <span style="color:var(--muted)">(${esc(z.ldz_src)})</span>` : ''}.`
+    : ' Gas, with <b>no LDZ</b>: only the suppliers that price every zone alike can match.';
   $('aqCurrent').innerHTML = !AQ.here.size
-    ? `<div class="note warn"><b>Nothing can price this meter.</b> No live pricebook offers a
+    ? (AQ.fuel === 'gas'
+      ? `<div class="note warn"><b>Nothing can price this meter.</b> No live gas pricebook offers a
+         consumption band that matches it over ${AQ.term} months.${gasOn} Check the postcode, LDZ and
+         exit zone above: gas is priced by exit zone, and a supplier that prices by region needs the
+         postcode.</div>`
+      : `<div class="note warn"><b>Nothing can price this meter.</b> No live pricebook offers a
        consumption band that matches it over ${AQ.term} months. Check the boxes above: with
        the distributor, profile class, register structure, TCR band or SSC missing, only rows
-       that name none of them can match, and most suppliers name several.</div>`
+       that name none of them can match, and most suppliers name several.</div>`)
     : `<div style="font-size:13px;margin-bottom:10px">
          On <b>${AQ.aq.toLocaleString()} kWh</b>, ${AQ.term} months from <b>${uk(AQ.start)}</b>,
-         uplift <b>${AQ.uplift.toFixed(2)} p/kWh</b>.
+         uplift <b>${AQ.uplift.toFixed(2)} p/kWh</b>.${gasOn}
        </div>
        <div class="scroll"><table><thead><tr>
          <th style="width:26px"></th><th>Supplier</th><th>Product</th><th>Current band</th>
@@ -8122,9 +8233,15 @@ async function priceMeter() {
     // sale type is NOT part of the choice — it was fixed above — so this can never pick a
     // renewal over an acquisition, and upgrade grids are marked not quotable so they never
     // reach here either.
+    //
+    // 19 Dec 2026 (Zak): "with corona, their standard product on our portal shows up as fixed and their fixed product
+    // doesnt show up at all. Lets please add their fixed and standard product (both)". A supplier whose products are
+    // different OFFERS, not just different prices (Corona's Fixed has no pass-through, their Standard passes industry
+    // costs on), is marked so by the matcher (product_line, from a 'product_line' rule in pricing_quote_rules), and each
+    // of those products keeps its own line here, named as the supplier names it.
     const best = new Map();
     for (const r of quotes) {
-      const k = r.supplier_key + '|' + r.term_months;
+      const k = r.supplier_key + '|' + r.term_months + (r.product_line ? '|' + r.product_line : '');
       const b = best.get(k);
       if (!b) best.set(k, { win: r, others: [] });
       else if (r.annual < b.win.annual) { b.others.push(b.win); b.win = r; }
@@ -8407,16 +8524,16 @@ function renderQuotes() {
           ${lineFacts(r, Q)}
           ${saving != null && saving >= 1
             ? `<div style="font-size:10.5px;color:var(--ok);margin-top:3px">£${Math.round(saving).toLocaleString()}
-                 cheaper than their ${esc(runnerUp.product_display || runnerUp.product_name || 'other product')}</div>`
+                 cheaper than their ${esc(otherProduct(r, runnerUp))}</div>`
             : saving != null
             ? `<div style="font-size:10.5px;color:var(--muted);margin-top:3px">same price as their
-                 ${esc(runnerUp.product_display || runnerUp.product_name || 'other product')}</div>` : ''}
+                 ${esc(otherProduct(r, runnerUp))}</div>` : ''}
           ${x.altOf
             ? `<div style="font-size:10.5px;color:var(--muted);margin-top:3px">shown because it
                  carries no standing charge, not because it is cheaper: it is
                  ${r.annual > x.altOf.annual
                    ? '£' + Math.round(r.annual - x.altOf.annual).toLocaleString() + ' more'
-                   : 'the same'} than their ${esc(x.altOf.product_display || x.altOf.product_name || 'other product')}</div>`
+                   : 'the same'} than their ${esc(otherProduct(r, x.altOf))}</div>`
             : ''}
           ${x.more > 1
             ? `<div style="font-size:10px;color:var(--muted)">+${x.more - 1} more of theirs, all dearer</div>` : ''}</td>
@@ -8433,11 +8550,17 @@ function renderQuotes() {
 
   const dn = list.some(x => x.r.d && x.r.nt);
   const noProduct = list.filter(x => !x.r.product_display).length;
+  // 19 Dec 2026: a line is a supplier's product, not always a supplier (Corona's Fixed and Standard are one each)
+  const nSup = new Set(groups.map(x => x.win.supplier_key)).size;
+  const twoLines = [...new Set(groups.map(x => x.win.supplier_key))]
+    .map(k => groups.filter(x => x.win.supplier_key === k))
+    .filter(gs => gs.length > 1)
+    .map(gs => `${esc(supplierName(gs[0].win.supplier_key))}'s ${gs.map(x => esc(x.win.product_display || x.win.product_line || '')).join(' and ')} are each shown`);
+  const whyMore = [list.length > groups.length ? 'a no standing charge option is listed separately' : '', ...twoLines].filter(Boolean);
   $('quoteAssumptions').innerHTML = `${renewalCompareNote(ren)}${pausedNote(METER.utility)}
-    <b>${groups.length}</b> supplier${groups.length === 1 ? '' : 's'} can price this meter over
-    ${QUOTE_TERM} months${list.length !== groups.length
-      ? `, shown as <b>${list.length}</b> quotes because a no standing charge option is
-         listed separately` : ''}, from ${Q.raw.toLocaleString()} matched pricebook rows.
+    <b>${nSup}</b> supplier${nSup === 1 ? '' : 's'} can price this meter over
+    ${QUOTE_TERM} months${list.length !== nSup
+      ? `, shown as <b>${list.length}</b> quotes because ${whyMore.join('; ')}` : ''}, from ${Q.raw.toLocaleString()} matched pricebook rows.
     Uplift <b>${Q.uplift.toFixed(2)} p/kWh</b> on every unit rate${
       Q.shortlist.some(x => (x.win.uplift_included && !x.win.manual) || (x.lowSc && x.lowSc.uplift_included))
         ? ` (a supplier who publishes one tariff per commission step is shown at their ${Q.uplift.toFixed(2)}p tariff as it stands)` : ''}.
@@ -8493,6 +8616,18 @@ let PICKED = new Set();
 
 // Keyed on the supplier's OWN rates, not the rates with CES's uplift on top (6 Nov 2026): a
 // change of uplift re-prices every line, and the broker's ticks must survive it.
+// 19 Dec 2026: what to call a supplier's other product beside this one: its own name where that differs, and where the
+// two share a name (Corona's brown and green Fixed), what tells them apart. "£37 cheaper than their Fixed" on a line
+// that is itself Fixed said nothing.
+function otherProduct(r, o) {
+  const name = (x) => (x && (x.product_display || x.product_name)) || '';
+  const n = name(o) || 'other product';
+  if (!r || n !== name(r)) return n;
+  if (o.product_name && r.product_name && o.product_name !== r.product_name) return o.product_name;
+  if (!!o.green !== !!r.green) return (o.green ? 'green ' : 'non-green ') + n;
+  return n + ' on another grid';
+}
+
 const pickKey = (r) => [r.supplier_key, r.product_key, r.product_name, r.term_months,
                         n2(r.unit_rate_p_kwh, 4), n2(r.day_rate_p_kwh, 4), n2(r.standing_charge_p_day, 4)].join('|');
 

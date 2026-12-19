@@ -1334,7 +1334,13 @@
   // Ignored on purpose: DELPHISTART / DELPHIEND are a credit-score gate and CES never
   // credit checks. Recorded here as an explicit decision, not dropped silently.
 
-  const CORONA_GAS_PRODUCT = { f: 'Fixed', ff: 'Fixed FF', standard: 'Standard (deemed)' };
+  // 19 Dec 2026: Corona sell two gas products, Fixed (fixed for the term, nothing passed through) and Standard
+  // (transportation and the other industry costs included, but passed through if they rise past what is included),
+  // as their 17 Dec 2026 product notes define them. The file calls them F and FF. FF is the dearer on every one of the
+  // 47,500 like-for-like pairs in the 17 Dec book (its standing charge 1 to 720 p/day higher), which is Fixed's place:
+  // the product that carries no pass-through costs more. Before this F was named "Fixed" and FF "Fixed FF", so Corona's
+  // Standard was quoted as Fixed and their Fixed never showed (Zak). Read as stated, not confirmed by Corona.
+  const CORONA_GAS_PRODUCT = { f: 'Standard', ff: 'Fixed', standard: 'Standard (deemed)' };
 
   function parseCoronaGas(rows, supplierKey, onRow, onRefuse, meta) {
     const header = rows[0];
@@ -2717,7 +2723,7 @@
      * re-upload wrote 8,916 rows with no selling days and the wrong rate kept winning.
      * Caching headers are the first line of defence and this is the second.
      */
-    VERSION: '2026-12-15.2',
+    VERSION: '2026-12-19.1',
     parse, normHeader, readZip, headerRowIndex, csvRows, CANON_FIELDS, P_KVA_DAY_TO_MONTH,
     // exported for the test suite
     _internals: { saleType, rateStructure, tcrBand, toNum, toDate, toBool, dnoId, rate, sc,

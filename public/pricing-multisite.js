@@ -76,6 +76,13 @@
  *        every sheet; and an offer with some meters or terms not filled in still goes on: those show "No price" and
  *        every comparison with the offer is like for like, on the meters both have a price for.
  *
+ *        19 Dec 2026, 18:35 (Zak: "with corona, their standard product on our portal shows up as fixed and their fixed
+ *        product doesnt show up at all. Lets please add their fixed and standard product (both) into the price
+ *        sheets"): a supplier whose products are separate offers (the matcher marks them: product_line) gets one block
+ *        per product, "Corona Energy (Fixed)" and "Corona Energy (Standard)", each priced, ticked, compared and picked
+ *        by the mix on its own. A supplier's renewal offer filled from the run takes the cheaper of its products, as it
+ *        did when only one could show.
+ *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
@@ -85,7 +92,12 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-19.5';
+  var VERSION = '2026-12-19.6';
+  // 19 Dec 2026: a block's key is its supplier, or its supplier and product ("corona~Fixed") where a supplier's
+  // products are separate offers. The supplier part is what ticks, logos, names and the renewal match go by.
+  function supOf(key) { var k = String(key == null ? '' : key), i = k.indexOf('~'); return i < 0 ? k : k.slice(0, i); }
+  function lineOf(key) { var k = String(key == null ? '' : key), i = k.indexOf('~'); return i < 0 ? null : k.slice(i + 1); }
+  function lineKey(r) { return r.supplier_key + (r.product_line ? '~' + r.product_line : ''); }
   var NO_PRICE = 'No price';
   // 19 Dec 2026: the CES banner. The picture is the HH price sheet's own banner at the height that sheet shows it
   // (1,402,395 EMU, 110.4pt); its row is a little taller, so the row's navy shows above and below it rather than the
@@ -1383,7 +1395,8 @@
    * One meter's answer from pricing_match_rates, as Price a meter reads it: the sale-type gate (the supplier the meter is
    * with at the start date quotes a renewal, everyone else an acquisition), the uplift on every register that exists
    * (none on a commission-ladder row, which already carries it), each register at its own rate, then the cheapest row
-   * per supplier per term. Returns { best: { 'supplier|term': quote }, k }.
+   * per supplier per term (per supplier's product where its products are separate offers: 'corona~Fixed|12').
+   * Returns { best: { 'supplier|term': quote }, k }.
    */
   function priceEntry(e, raw, ctx) {
     var inc = ctx.supplierKeyOf(e.incumbent);
@@ -1405,9 +1418,9 @@
       if (cols3 && Math.abs(sheetEnergy3(cols3, k) - en.energy) > 0.005) cols3 = null;
       if (!cols && !cols3) { misfit++; return; }
       var annual = en.energy + sc * 365 / 100;
-      var key = r.supplier_key + '|' + r.term_months;
+      var line = lineKey(r), key = line + '|' + r.term_months;
       if (!best[key] || annual < best[key].annual) {
-        best[key] = { supplier_key: r.supplier_key, term: Number(r.term_months), annual: annual, cols: cols, cols3: cols3, sc: sc,
+        best[key] = { supplier_key: r.supplier_key, line: line, term: Number(r.term_months), annual: annual, cols: cols, cols3: cols3, sc: sc,
                       product: r.product_display || r.product_name || '', stale: !!r.stale, basis: en.basis, sale: r.sale_type,
                       regs: { u: x.u, d: x.d, nt: x.nt, ew: x.ew } };
       }
@@ -1446,7 +1459,7 @@
     terms.forEach(function (t) {
       var keys = {};
       entries.forEach(function (e) {
-        Object.keys(e.result.best).forEach(function (bk) { var q = e.result.best[bk]; if (q.term === t) keys[q.supplier_key] = 1; });
+        Object.keys(e.result.best).forEach(function (bk) { var q = e.result.best[bk]; if (q.term === t) keys[q.line || q.supplier_key] = 1; });
       });
       var sups = Object.keys(keys).map(function (key) {
         var rows = entries.map(function (e) { return e.result.best[key + '|' + t] || null; });
@@ -1460,7 +1473,7 @@
           if (c && c.annual != null) curSame += c.annual; else curKnown = false;
         });
         var pct = N ? covered / N * 100 : 0;
-        var state = opt.off && opt.off[key] ? 'off' : (pct > opt.threshold ? 'in' : 'low');
+        var state = opt.off && opt.off[supOf(key)] ? 'off' : (pct > opt.threshold ? 'in' : 'low');
         return { key: key, rows: rows, covered: covered, pct: pct, total: total, vsCurrent: curKnown ? total - curSame : null,
                  partial: covered < N, state: state, products: products,
                  stale: rows.some(function (q) { return q && q.stale; }),
@@ -1596,8 +1609,18 @@
       var r = Math.round(v);
       return (r > 0 ? '+' : r < 0 ? '−' : '') + '£' + Math.abs(r).toLocaleString('en-GB');
     };
-    var supName = function (k) { return D.supplierName(k); };
-    var logoImg = function (k) { var f = D.logoFileFor(k); return f ? '<img src="/supplier-logos/' + esc(f) + '" alt="" loading="lazy" onerror="this.remove()">' : ''; };
+    // a block's name: the supplier, and its product where it has more than one block ("Corona Energy (Standard)")
+    var supName = function (k) { var l = lineOf(k); return D.supplierName(supOf(k)) + (l ? ' (' + l + ')' : ''); };
+    var logoImg = function (k) { var f = D.logoFileFor(supOf(k)); return f ? '<img src="/supplier-logos/' + esc(f) + '" alt="" loading="lazy" onerror="this.remove()">' : ''; };
+    // a supplier's quote for a meter and term: its only block, or the cheapest of its products' blocks
+    var supplierBest = function (best, sup, t) {
+      var hit = null;
+      Object.keys(best || {}).forEach(function (bk) {
+        var q = best[bk];
+        if (q.supplier_key === sup && q.term === Number(t) && (!hit || q.annual < hit.annual)) hit = q;
+      });
+      return hit;
+    };
     var canonSupplier = function (name) {
       var k = name ? D.supplierKeyOf(name) : null;
       return k ? supName(k) : String(name || '').trim();
@@ -2334,7 +2357,7 @@
         var row = (R.rows[e.id] = R.rows[e.id] || {});
         S.terms.forEach(function (t) {
           var V = (row[t] = row[t] || {});
-          var q = mine && priced ? res.best[key + '|' + t] || null : null;
+          var q = mine && priced ? supplierBest(res.best, key, t) : null;
           var vals = q ? fieldsFromQuote(e, q, layout) : null;
           if (key && priced && !q) {
             var w = (why[e.id] = why[e.id] || []);
@@ -2718,7 +2741,7 @@
           // prices. The mix was picked above with that supplier in, so the mix does not change.
           var rk = renKeyOf(R0);
           t.included.concat(t.left).forEach(function (s) {
-            if (!rk || s.key !== rk) return;
+            if (!rk || supOf(s.key) !== rk) return;
             if (s.rows.every(function (q, i) { var r = t.ren.rows[i]; return q && r ? Math.abs(q.annual - r.annual) < 0.005 : !q && !r; })) s.isRenewal = true;
           });
         } else if (t.ren) t.ren.vsCurrent = null;
@@ -2790,7 +2813,7 @@
         if (p.ren && p.ren.onSheet) {
           var short = p.terms.filter(function (t) { return t.included.length && t.ren && !t.ren.complete; });
           if (short.length) html += '<div class="note" style="margin-top:4px">The renewal offer is on the sheet with the rates filled in. '
-            + short.map(function (t) { return t.ren.have ? t.months + ' months: ' + (p.list.length - t.ren.have) + ' meter' + (p.list.length - t.ren.have === 1 ? '' : 's') + ' show No price'
+            + short.map(function (t) { return t.ren.have ? t.months + ' months: ' + (p.list.length - t.ren.have) + (p.list.length - t.ren.have === 1 ? ' meter shows' : ' meters show') + ' No price'
                                                          : t.months + ' months: No price (no rates at that term)'; }).join('; ')
             + '. Vs Renewal is worked out on the meters both have a price for.</div>';
         }
