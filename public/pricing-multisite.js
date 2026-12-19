@@ -47,6 +47,20 @@
  *        quote on every meter, its block is not drawn twice: a supplier marked hidden gets no block on the sheet but is
  *        still weighed by the mix, so the mix is what it was.
  *
+ *        19 Dec 2026, later still (Adam, via Zak: "he doesnt want a full redesign, but he likes the banner at the top of
+ *        the current HH price sheet ... incorporate this banner into all multisite price sheets"): spec.banner, the HH
+ *        sheet's own CES banner (public/quote-templates/ces-banner.png, cut from that sheet's picture as it shows it),
+ *        goes in a row of its own above everything: the picture at the size the HH sheet shows it, and the row filled
+ *        with the banner's navy to the last column, so the band runs the width of the sheet.
+ *
+ *        19 Dec 2026, 15:17 (Zak: "the 3 rate meter design in general looks shit ... the green looks fucking shit.
+ *        Lets redesign the 3 rate multisite to match the design format of the other 2 templates and lets also hide
+ *        the FiT calculations"): public/quote-templates/elec-3rate-multisite.xlsx is CES's 3-rate sheet restyled to
+ *        the NHH sheet's look (grey headings instead of green, the term in red on grey instead of cyan, 18pt names,
+ *        the NHH row heights and Total Cost style, "PLEASE NOTE"), every formula, label and column as CES made it;
+ *        the current contract's FITs column is hidden, as the NHH sheet's are. Templates are fetched with the module's
+ *        version, so a changed template is never served from a cache.
+ *
  *   mount(host, deps)  the page: find meters (portfolio or UtilityClick), one row each with its own start date and
  *        consumption, terms, uplift, the suppliers to ask, then every meter through pricing_match_rates (the same
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
@@ -56,8 +70,12 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-19.2';
+  var VERSION = '2026-12-19.3';
   var NO_PRICE = 'No price';
+  // 19 Dec 2026: the CES banner. The picture is the HH price sheet's own banner at the height that sheet shows it
+  // (1,402,395 EMU, 110.4pt); its row is a little taller, so the row's navy shows above and below it rather than the
+  // white of the next row (a picture a hair taller than its row left a one-pixel step at its end)
+  var BANNER_PT = 112, BANNER_PIC_PT = 110.4, BANNER_NAVY = 'FF26345A';
 
   // 15 Dec 2026 (CES): "only add this to my account 'zak'". 16 Dec 2026: "please add the NHH multisite and gas
   // generator to Ben's account". Who has it is a switch on the login now: profiles.pricing_multisite, which
@@ -204,6 +222,8 @@
     // 3 rates, a hotel's sheet). Day, Night and Ev/Wkend EAC; the current contract with its own
     // FITs column; five supplier blocks of Day, Night, Ev/Wkend, Standing Charge and Total; no Vs Current row; a
     // first and a last site row only; no commission sentence in its note.
+    // 19 Dec 2026: the template restyled to the NHH sheet's look (see the top of this file); the rows, columns and
+    // formulas below are unchanged by it.
     three: {
       key: 'three', label: 'Elec 3 rate', file: 'elec-3rate-multisite.xlsx', title: 'Elec Multisite 3 rates',
       titles: [2, 10, 18], siteRows: 2, vsRow: false,
@@ -221,7 +241,9 @@
       // "1,066"; the last row's Ev/Wkend rates drop to three decimals. Each column shows one format on every row:
       // its first row's, and every EAC as the Day EAC (#,##0).
       fmtCols: { 6: 3, 7: 3 }, sameFmtDown: true,
-      hideCols: [], hideSupOffsets: [],
+      // 19 Dec 2026 (Zak: "hide the FiT calculations"): the current contract's FITs column (M), hidden as the NHH
+      // sheet's are. Its formula still adds it in; nothing is ever put in it (no supplier block has one).
+      hideCols: [13], hideSupOffsets: [],
       col: { site: 2, start: 3, mpan: 4, day: 5, night: 6, ew: 7, utility: 8,
              curSupplier: 9, curDay: 10, curNight: 11, curEw: 12, curFits: 13, curSc: 14, curTotal: 15 },
       cust: 2, curLabel: 9, curTotValue: 14,
@@ -336,7 +358,20 @@
     var xfs = items(cx[2], 'xf'), borders = items(bx[2], 'border'), nX = xfs.length, nB = borders.length;
     var fx = xml.match(/(<fonts\b[^>]*>)([\s\S]*?)(<\/fonts>)/);
     var fonts = fx ? items(fx[2], 'font') : [], nF = fonts.length;
+    var flx = xml.match(/(<fills\b[^>]*>)([\s\S]*?)(<\/fills>)/);
+    var fills = flx ? items(flx[2], 'fill') : [], nL = fills.length;
     return {
+      /** A plain style filled with one solid colour (19 Dec 2026: the banner row's navy), appended once. */
+      solid: function (argb) {
+        if (!flx) return 0;
+        var f = '<fill><patternFill patternType="solid"><fgColor rgb="' + argb + '"/><bgColor indexed="64"/></patternFill></fill>';
+        var fid = fills.indexOf(f);
+        if (fid < 0) { fills.push(f); fid = fills.length - 1; }
+        var nx = '<xf numFmtId="0" fontId="0" fillId="' + fid + '" borderId="0" xfId="0" applyFill="1"/>';
+        var nid = xfs.indexOf(nx);
+        if (nid < 0) { xfs.push(nx); nid = xfs.length - 1; }
+        return nid;
+      },
       /**
        * The same style in bold (17 Dec 2026: the supplier picked on the "Cheapest supplier mix" tab is bold, as on
        * Zak's own tab). An existing bold twin of the font is used when the template has one; otherwise it is appended.
@@ -380,13 +415,16 @@
         if (nid < 0) { xfs.push(nx); nid = xfs.length - 1; }
         return nid;
       },
-      changed: function () { return xfs.length !== nX || borders.length !== nB || fonts.length !== nF; },
+      changed: function () { return xfs.length !== nX || borders.length !== nB || fonts.length !== nF || fills.length !== nL; },
       xml: function () {
         var out = xml
           .replace(cx[0], function () { return cx[1].replace(/\bcount="\d+"/, 'count="' + xfs.length + '"') + xfs.join('') + cx[3]; })
           .replace(bx[0], function () { return bx[1].replace(/\bcount="\d+"/, 'count="' + borders.length + '"') + borders.join('') + bx[3]; });
         if (fx && fonts.length !== nF) {
           out = out.replace(fx[0], function () { return fx[1].replace(/\bcount="\d+"/, 'count="' + fonts.length + '"') + fonts.join('') + fx[3]; });
+        }
+        if (flx && fills.length !== nL) {
+          out = out.replace(flx[0], function () { return flx[1].replace(/\bcount="\d+"/, 'count="' + fills.length + '"') + fills.join('') + flx[3]; });
         }
         return out;
       },
@@ -610,6 +648,18 @@
         for (var c = m0 + 1; c < m1; c++) row.cells[c] = { s: mid.s || null, other: mid.other || '', kind: 'blank' };
         row.cells[m1] = { s: end.s || null, other: end.other || '', kind: 'f', value: f };
       };
+      // 19 Dec 2026: the CES banner, in a row of its own above everything, filled with the banner's navy to the last
+      // column so the band runs the width of the sheet; the picture is laid on it below, with the logos
+      var BANNER = spec.banner && spec.banner.bytes && spec.banner.w > 0 && spec.banner.h > 0 ? spec.banner : null;
+      var TOP = 0;
+      if (BANNER) {
+        var navy = String(styleOps().solid(BANNER_NAVY));
+        emit(0, function (row) {
+          row.attrs = 'ht="' + BANNER_PT + '" customHeight="1"';
+          for (var bc = 1; bc <= lastCol; bc++) row.cells[bc] = { s: navy, other: '', kind: 'blank' };
+        });
+        TOP = 1;
+      }
       // the template's rows before the first block (row 1)
       for (var r0 = 1; r0 < L.titles[0]; r0++) emit(r0, copyLeft);
 
@@ -761,7 +811,8 @@
         });
 
       // A supplier logo sits above the name in the header row. CES's NHH and gas headers are 60-odd points tall;
-      // the 3-rate one is 28, which would put the logo on the name: that row is made tall enough for both.
+      // the 3-rate one was 28 (60.75 since its 19 Dec 2026 restyle), which would put the logo on the name: a row
+      // that short is made tall enough for both.
       var LOGO_HEAD_PT = 39;
       blocks.forEach(function (B) {
         if (!B.cards.some(function (s) { return s.logo && s.logo.bytes; })) return;
@@ -787,7 +838,7 @@
       // ── merges, laid down again ───────────────────────────────────────────────────────────
       var mref = function (c1, r1, c2, r2) { return '<mergeCell ref="' + colName(c1) + r1 + ':' + colName(c2) + r2 + '"/>'; };
       var mList = [];        // [c1, r1, c2, r2], in the order they are written
-      preMerges.forEach(function (m) { mList.push([m[0], m[1], m[2], m[3]]); });
+      preMerges.forEach(function (m) { mList.push([m[0], m[1] + TOP, m[2], m[3] + TOP]); });
       blocks.forEach(function (B) {
         var rowOf = { title: B.title, head: B.head, cols: B.cols, tot: B.tot, vs: B.vs };
         byBlock[B.b].forEach(function (m) {
@@ -885,6 +936,13 @@
       // ── the logos ─────────────────────────────────────────────────────────────────────────
       var edits = {}, added = [], drop = [];
       var pics = [], media = {}, mediaN = 0;
+      if (BANNER) {
+        // the HH price sheet's banner at the height that sheet shows it, in the middle of its row
+        mediaN += 1; media['ces-banner'] = { n: mediaN, bytes: BANNER.bytes, file: 'ces-banner.png' };
+        var bcy = Math.round(BANNER_PIC_PT * 12700);
+        pics.push({ col: 0, colOff: 0, row: 0, rowOff: Math.round((BANNER_PT - BANNER_PIC_PT) / 2 * 12700), cy: bcy, cx: Math.round(bcy * BANNER.w / BANNER.h), media: mediaN,
+                    name: 'Commercial Energy Solutions', label: 'CES banner' });
+      }
       var colPx = function (c) {
         var a = outCols[c];
         if (a && /\bhidden="1"/.test(a)) return 0;
@@ -913,7 +971,7 @@
         return '<xdr:oneCellAnchor><xdr:from><xdr:col>' + p.col + '</xdr:col><xdr:colOff>' + p.colOff + '</xdr:colOff>'
           + '<xdr:row>' + p.row + '</xdr:row><xdr:rowOff>' + p.rowOff + '</xdr:rowOff></xdr:from>'
           + '<xdr:ext cx="' + p.cx + '" cy="' + p.cy + '"/>'
-          + '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="' + (5001 + i) + '" name="Supplier logo ' + (i + 1) + '" descr="' + xesc(p.name) + '"/>'
+          + '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="' + (5001 + i) + '" name="' + xesc(p.label || 'Supplier logo ' + (i + 1)) + '" descr="' + xesc(p.name) + '"/>'
           + '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
           + '<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rIdMsLogo' + p.media + '"/>'
           + '<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
@@ -922,9 +980,9 @@
       }).join('');
       var mediaRels = Object.keys(media).map(function (k) {
         var m = media[k];
-        return '<Relationship Id="rIdMsLogo' + m.n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/ms-logo' + m.n + '.png"/>';
+        return '<Relationship Id="rIdMsLogo' + m.n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/' + (m.file || 'ms-logo' + m.n + '.png') + '"/>';
       }).join('');
-      Object.keys(media).forEach(function (k) { added.push({ name: 'xl/media/ms-logo' + media[k].n + '.png', data: media[k].bytes }); });
+      Object.keys(media).forEach(function (k) { added.push({ name: 'xl/media/' + (media[k].file || 'ms-logo' + media[k].n + '.png'), data: media[k].bytes }); });
 
       if (drawing) {
         // The NHH template's drawing holds 41 invisible "AutoShape" leftovers (old web-image placeholders) under the
@@ -932,7 +990,7 @@
         var shifted = drawing.replace(/<xdr:(from|to)>([\s\S]*?)<\/xdr:\1>/g, function (whole, tag, inner) {
           return '<xdr:' + tag + '>' + inner.replace(/<xdr:row>(\d+)<\/xdr:row>/, function (w, n) {
             var r1 = Number(n) + 1;
-            return '<xdr:row>' + (r1 >= L.footer ? r1 + delta - 1 : r1 - 1) + '</xdr:row>';
+            return '<xdr:row>' + (r1 >= L.footer ? r1 + delta - 1 : r1 - 1 + TOP) + '</xdr:row>';
           }) + '</xdr:' + tag + '>';
         });
         if (pics.length) shifted = shifted.replace('</xdr:wsDr>', picXml + '</xdr:wsDr>');
@@ -2725,8 +2783,17 @@
       if (!run || run.stale) return Promise.reject(new Error('Price the meters again first.'));
       if (!($('msCust').value || '').trim()) return Promise.reject(new Error('Put the customer\'s name in first. It goes on the sheet.'));
       return buildSpec(fuel).then(function (b) {
-        if (!tplCache[b.L.file]) tplCache[b.L.file] = getBytes('/quote-templates/' + b.L.file);
-        return tplCache[b.L.file].then(function (tpl) { return fillMultisite(tpl, b.spec); }).then(function (res) {
+        // 19 Dec 2026: fetched with the module's version, so a template changed in a release (the 3-rate restyle) is
+        // never an older copy from Cloudflare's cache (xlsx and png are cached there; png for 30 days)
+        if (!tplCache[b.L.file]) tplCache[b.L.file] = getBytes('/quote-templates/' + b.L.file + '?v=' + VERSION);
+        // 19 Dec 2026: the CES banner from the HH price sheet across the top (a sheet is still made without it)
+        if (!tplCache.banner) tplCache.banner = getBytes('/quote-templates/ces-banner.png?v=' + VERSION).then(function (by) {
+          var sz = pngSize(by);
+          return sz && sz.w > 0 && sz.h > 0 ? { bytes: by, w: sz.w, h: sz.h } : null;
+        }, function () { tplCache.banner = null; return null; });
+        return Promise.all([tplCache[b.L.file], tplCache.banner]).then(function (v) {
+          return fillMultisite(v[0], v[1] ? Object.assign({}, b.spec, { banner: v[1] }) : b.spec);
+        }).then(function (res) {
           var d = londonToday().split('-').reverse().join('-');
           var name = (b.spec.customer.replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Customer') + ' ' + b.L.label + ' Multisite ' + d + '.xlsx';
           var blob = new Blob([res.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
