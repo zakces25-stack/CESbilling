@@ -92,7 +92,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-19.6';
+  var VERSION = '2026-12-20.1';
   // 19 Dec 2026: a block's key is its supplier, or its supplier and product ("corona~Fixed") where a supplier's
   // products are separate offers. The supplier part is what ticks, logos, names and the renewal match go by.
   function supOf(key) { var k = String(key == null ? '' : key), i = k.indexOf('~'); return i < 0 ? k : k.slice(0, i); }
@@ -1679,7 +1679,7 @@
       return Promise.all(chunk(mpans, 40).map(function (part) {
         return Promise.all([
           D.q(D.sb.from('crm_meters_v').select('mpan,cur_supplier,cur_end,next_supplier,next_start,next_end,last_supplier,last_end,supplied_until,contract_state')
-                .in('mpan', part).limit(1000), 'UtilityClick contracts').catch(function () { return []; }),
+                .in('mpan', part).limit(1000), 'CRM contracts').catch(function () { return []; }),
           D.q(D.sb.from('meter_contracts').select('mpan,supplier,contract_start,contract_end')
                 .in('mpan', part).order('contract_end', { ascending: false }).limit(1000), 'contracts').catch(function () { return []; }),
         ]).then(function (r) {
@@ -1851,7 +1851,7 @@
      */
     var paintFound = function () {
       var out = $('msFound');
-      if (!S.found.length) { out.innerHTML = '<div class="note" style="margin-top:10px">Nothing in a broker portfolio or the UtilityClick data matched.</div>'; return; }
+      if (!S.found.length) { out.innerHTML = '<div class="note" style="margin-top:10px">Nothing in a broker portfolio or the CRM data matched.</div>'; return; }
       var rows = S.found.map(function (f, i) { return { f: f, i: i, x: foundFacts(f) }; });
       var shown = rows.filter(function (o) { return o.x.fuel === S.fuel; }), other = rows.length - shown.length, of = otherFuel(S.fuel);
       var otherNote = other ? '<div class="ms-small" style="margin-top:8px">' + other + ' ' + FUEL_WORD[of] + ' meter' + (other === 1 ? '' : 's')
@@ -1897,7 +1897,7 @@
               + '<td class="num">' + (Number(x.aq) > 0 ? Math.round(Number(x.aq)).toLocaleString('en-GB') : '—') + '</td>'
               + '<td>' + esc(x.supplier || '—') + '</td>'
               + '<td>' + cedCell(d) + '</td><td>' + csdCell(d) + '</td>'
-              + '<td>' + (f.src === 'uc' ? '<span class="pill p-mute" title="In the UtilityClick data, not in a broker portfolio">UC only</span>' : '')
+              + '<td>' + (f.src === 'uc' ? '<span class="pill p-mute" title="In the CRM data, not in a broker portfolio">CRM only</span>' : '')
               + (have ? ' <span class="pill p-ok">added</span>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div>'
         + '<div class="ms-bar" style="margin-top:10px"><button id="msAddTicked" class="act sm">Add the ticked meters</button><span id="msAddMsg" class="ms-small"></span></div>'
@@ -2036,7 +2036,7 @@
       var reads = chunk(mpans, 40).map(function (part) {
         return Promise.all([
           D.q(D.sb.from('crm_meters_v').select('mpan,registers,profile_class,pc_source,supplied_until,cur_supplier,cur_end,next_supplier,next_start,next_end,last_supplier,last_end,contract_state')
-                .in('mpan', part).limit(1000), 'UtilityClick contracts').catch(function () { return []; }),
+                .in('mpan', part).limit(1000), 'CRM contracts').catch(function () { return []; }),
           D.q(D.sb.from('meter_contracts').select('mpan,supplier,product,contract_start,contract_end,uc_deal_status,unit_rate,day_rate,night_rate,eveweekend_rate,standing_charge')
                 .in('mpan', part).order('contract_end', { ascending: false }).limit(1000), 'contracts').catch(function () { return []; }),
         ]).then(function (r) {
@@ -2220,7 +2220,7 @@
             var flags = flagList.map(function (f) { return '<span class="pill p-' + f[0] + '">' + esc(f[1]) + '</span>'; }).join('');
             return '<tr class="' + (e.include ? '' : 'ms-off') + '">'
               + '<td><input type="checkbox" data-inc="' + e.id + '"' + (e.include ? ' checked' : '') + ' aria-label="Quote ' + esc(e.mpan) + '"></td>'
-              + '<td class="mono">' + esc(e.mpan) + '<div class="ms-small">' + (elec ? 'Electricity' : 'Gas') + (e.src === 'uc' ? ' &middot; UC only' : '') + (e.top ? ' &middot; ' + esc(e.top) : '') + '</div></td>'
+              + '<td class="mono">' + esc(e.mpan) + '<div class="ms-small">' + (elec ? 'Electricity' : 'Gas') + (e.src === 'uc' ? ' &middot; CRM only' : '') + (e.top ? ' &middot; ' + esc(e.top) : '') + '</div></td>'
               + '<td class="ms-site"><b>' + esc(e.customerName) + '</b><div class="ms-small">' + esc(e.site) + '</div></td>'
               + '<td>' + typeCell + '</td>'
               + '<td><input type="date" class="ms-d" data-start="' + e.id + '" value="' + esc(e.start) + '" aria-label="Start date of ' + esc(e.mpan) + '">'
@@ -2748,6 +2748,43 @@
       });
       return { fuel: fuel, layout: layout, ewMeters: ewMeters, list: shown, terms: terms, ren: ren };
     };
+    /**
+     * 20 Dec 2026 (Zak: generate TotalEnergies' and UGP's matrix contracts): a supplier whose contract form takes several
+     * sites (TotalEnergies 10, UGP 16) gets a Contract button on its row, for the meters it priced at that term. Refused,
+     * with the reason on the page, when its form cannot hold that many sites or the prices are out of date.
+     */
+    var contractBtn = function (fuel, months, s) {
+      var f = D.contractFormFor ? D.contractFormFor(supOf(s.key), fuel) : null;
+      // only the forms made for several sites (TotalEnergies, UGP); a one-meter form (British Gas, EDF) is filled from
+      // Price a meter, where the meter's top line comes in its parts
+      if (!f || !f.maxSites || !s.covered || !D.openContract) return '';
+      var max = f.maxSites, over = s.covered > max, stale = !!(S.run && S.run.stale);
+      return ' <button type="button" class="act ghost sm" data-contract="' + esc(fuel + '|' + months + '|' + s.key) + '"' + (over || stale ? ' disabled' : '')
+        + ' aria-label="Fill ' + esc(supName(s.key)) + '\'s contract for the ' + s.covered + ' meter' + (s.covered === 1 ? '' : 's') + ' it priced at ' + months + ' months">Contract</button>'
+        + (over ? '<div class="ms-small" style="color:var(--fail)">The ' + esc(D.supplierName(supOf(s.key))) + ' form holds ' + max + ' sites; this has '
+                  + s.covered + '. Untick meters to make two contracts.</div>' : '');
+    };
+    /** The meters a supplier priced at a term, as Contract forms wants them (see buildMultiContractData). */
+    var openContractFor = function (spec) {
+      var parts = String(spec).split('|'), fuel = parts[0], months = Number(parts[1]), key = parts.slice(2).join('|');
+      var p = plan(fuel), run = S.runs[fuel];
+      if (!p || !run) return;
+      var t = p.terms.filter(function (x) { return x.months === months; })[0];
+      var s = t && t.included.concat(t.left).filter(function (x) { return x.key === key; })[0];
+      if (!s) return;
+      var sites = [];
+      p.list.forEach(function (x, i) {
+        var q = s.rows[i];
+        if (!q) return;
+        var e = x.e, m = e.meter || e.crm || {}, a = e.attrs || {};
+        sites.push({ mpan: e.mpan, site: e.site, address: m.site_address || m.address_1 || '', site_name: m.site_name || '', postcode: e.postcode || '',
+                     top: e.top || '', profile_class: a.profile_class, ssc: a.ssc, llfc: m.llfc || a.llfc,
+                     start: e.start, kwh: x.result.k, regs: q.regs, sc: q.sc, product: q.product });
+      });
+      D.openContract({ fuel: fuel, supplier_key: supOf(key), line: lineOf(key), term_months: months, uplift: run.uplift,
+                       customer: ($('msCust').value || '').trim() || (p.list[0] && p.list[0].e.customerName) || '',
+                       sites: sites, missing: s.missing.slice() });
+    };
     var paintResults = function () {
       var card = $('msResCard'), out = $('msResults');
       if (!S.run) { card.classList.add('hide'); return; }
@@ -2806,7 +2843,7 @@
             html += '<tr class="' + (s.state === 'in' ? '' : 'ms-left') + '"><td class="ms-sup">' + logoImg(s.key) + ' ' + esc(supName(s.key)) + (s.stale ? ' <span class="pill p-warn" title="From the last working day\'s book: they reprice daily, so check their portal before contracting">yesterday\'s book</span>' : '') + '</td>'
               + '<td class="num">' + s.covered + ' / ' + p.list.length + '</td><td class="num">' + money(s.total) + '</td>'
               + '<td class="num">' + signed(s.vsCurrent) + '</td>' + (vr ? '<td class="num">' + signed(s.vsRenewal) + '</td>' : '')
-              + '<td class="ms-small">' + esc(prods.length > 1 ? prods.map(function (x) { return x + ' (' + s.products[x] + ')'; }).join(', ') : prods[0] || '') + '</td><td>' + status + '</td></tr>';
+              + '<td class="ms-small">' + esc(prods.length > 1 ? prods.map(function (x) { return x + ' (' + s.products[x] + ')'; }).join(', ') : prods[0] || '') + '</td><td>' + status + contractBtn(fuel, t.months, s) + '</td></tr>';
           });
           html += '</tbody></table>';
         });
@@ -2833,6 +2870,8 @@
       paintRenStatus();
     };
     $('msResults').addEventListener('click', function (ev) {
+      var cb = ev.target.closest('button[data-contract]');
+      if (cb) { if (!cb.disabled) openContractFor(cb.dataset.contract); return; }
       var b = ev.target.closest('button[data-dl]'); if (!b) return;
       var fuel = b.dataset.dl, msg = host.querySelector('[data-dlmsg="' + fuel + '"]');
       b.disabled = true; msg.textContent = 'Building…';

@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-19f" />
+  <meta name="build" content="pricing 2026-12-20b" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -360,7 +360,8 @@
 .ctrow:hover, .ctrow.sel { background:var(--panel-2); }
 .ctrow label { font-size:12px; color:var(--text); margin:0; cursor:pointer; }
 .ctrow input { height:28px; font-size:12px; padding:0 8px; }
-.ctrow.fixed input { color:var(--muted); background:var(--panel-2); }
+.ctrow textarea { font-size:12px; padding:4px 8px; line-height:1.35; resize:vertical; }
+.ctrow.fixed input, .ctrow.fixed textarea { color:var(--muted); background:var(--panel-2); }
 .ctrow.blank label::after { content:' · blank'; color:var(--muted); font-weight:400; }
 
     /* ==== 6 Nov 2026: the desk fits the window ==========================================
@@ -1190,7 +1191,8 @@
         <div class="sub">Tick a quote on the Pick a meter tab, then choose it here. The supplier's
           own contract acceptance form is filled from the portal — customer, site, meter, rates,
           term, start date, account manager, CES commission — and opened for checking. Boxes the
-          portal does not hold (contact name, phone, company number) are left for you to type.
+          portal does not hold (contact name, phone, company number) are left for you to type;
+          TotalEnergies and UGP take them from the CRM record, so check them.
           <b>Signature and bank details are never touched.</b></div>
         <div id="ctPick" style="margin-top:14px"></div>
       </div>
@@ -1450,7 +1452,7 @@
 <script src="/pricing-crm.js?v=2026-12-16.1"></script>
 <script src="/pricing-loa.js?v=2026-12-18.1"></script>
 <script src="/pricing-team.js?v=2026-11-09.1"></script>
-<script src="/pricing-contracts.js?v=2026-09-13.1"></script>
+<script src="/pricing-contracts.js?v=2026-12-20.1"></script>
 <script src="/supplier-quotes.js?v=2026-12-18.1"></script>
 <script src="/pricing-upload.js?v=2026-12-18.1"></script>
 <!-- 28 Nov 2026: Supplier notices (what the mailbox watcher read in supplier emails) and the top line check
@@ -1463,7 +1465,7 @@
      and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
-<script src="/pricing-multisite.js?v=2026-12-19.6"></script>
+<script src="/pricing-multisite.js?v=2026-12-20.1"></script>
 <!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate -->
 <script src="/pricing-mfa.js?v=2026-12-18.1"></script>
 <script src="/pricing-enquiry.js?v=2026-12-18.1"></script>
@@ -2180,6 +2182,9 @@ function multisiteInit() {
     crmSearchByMpans: (mpans) => q(sb.from('crm_meters_v').select(MS_CRM_COLS).in('mpan', mpans).limit(500), 'meter search'),
     meterCols: METER_COLS, ucRegisters: UC_REGISTERS,
     splitToBoxes: (typeof MeterTools !== 'undefined' && MeterTools.splitToBoxes) ? MeterTools.splitToBoxes : null,
+    // 20 Dec 2026: a supplier's own contract for the meters it priced (TotalEnergies, UGP), filled on Contract forms
+    contractFormFor: (supplierKey, fuel) => (typeof PricingContracts !== 'undefined' ? PricingContracts.formFor(supplierKey, fuel) : null),
+    openContract: (payload) => contractOpenMulti(payload),
   });
   window.MS_API = MS_API;
 }
@@ -4775,7 +4780,11 @@ async function pdflibLib() {
 }
 
 const CT = { form: null, data: null, values: null, fields: [], boxes: [], pages: [], sel: null,
-             zoom: 1, tpl: {}, pdfBytes: null, seq: 0 };
+             zoom: 1, tpl: {}, pdfBytes: null, seq: 0, openSeq: 0, from: null };
+/** A form's template(s), fetched once each and kept pristine (20 Dec 2026: UGP's is two documents). */
+async function ctTemplates(form, data) {
+  return Promise.all(PricingContracts.templatesFor(form, data).map(ctTemplate));
+}
 let ctBlanksOnly = false;
 
 /** Template bytes, fetched once per path and kept pristine. */
@@ -4794,34 +4803,96 @@ function contractsInit() {
       tick the quote the customer is taking, then come back here.</div>`;
     return;
   }
+  const fuel = METER && METER.utility === 'gas' ? 'gas' : 'electricity';
   box.innerHTML = `<table class="tbl"><thead><tr><th>Supplier</th><th>Term</th><th>Product</th>
       <th style="text-align:right">Annual</th><th>Form</th><th></th></tr></thead><tbody>` +
     rows.map((r, i) => {
-      const fk = PricingContracts.FORM_FOR_SUPPLIER[r.supplier_key];
-      const f = fk && PricingContracts.FORMS[fk];
+      const f = PricingContracts.formFor(r.supplier_key, fuel);
       return `<tr>
         <td>${supplierLogo(r.supplier_key, 18)} ${esc(supplierName(r.supplier_key))}</td>
         <td>${r.term_months} months</td>
         <td>${esc(r.product_display || r.product_name || '')}</td>
         <td style="text-align:right" class="mono">£${Math.round(r.annual).toLocaleString()}</td>
-        <td style="font-size:12px;color:var(--muted)">${f ? esc(f.label) : 'no contract form for this supplier yet'}</td>
+        <td style="font-size:12px;color:var(--muted)">${f ? esc(PricingContracts.labelFor(f, { fuel, sites: [{}] })) : 'no contract form for this supplier yet'}</td>
         <td>${f ? `<button class="act sm" onclick="contractOpen(${i})">Fill the contract</button>` : ''}</td></tr>`;
-    }).join('') + '</tbody></table>';
+    }).join('') + '</tbody></table>'
+    + `<p style="font-size:12px;color:var(--muted);margin:10px 0 0">Several meters on one TotalEnergies or UGP contract: price them in the
+       <b>NHH &amp; Gas Multisite generator</b> and press <b>Contract</b> beside the supplier.</p>`;
+}
+
+/**
+ * 20 Dec 2026: the customer as UtilityClick has them, for the forms that ask (TotalEnergies, UGP): the customer of the
+ * first of these meters, its registered address, company number, legal status, micro-business answer and primary
+ * contact. null when the meters are not in UtilityClick or it cannot be read; the boxes are then simply blank.
+ */
+async function contractCrm(mpans) {
+  try {
+    const list = [...new Set((mpans || []).map(String).filter(Boolean))].slice(0, 40);
+    if (!list.length) return null;
+    const ms = await q(sb.from('crm_meters_v').select('mpan,uc_customer_id').in('mpan', list).limit(100), 'customer lookup');
+    const hit = (ms || []).find(m => m.mpan === list[0] && m.uc_customer_id) || (ms || []).find(m => m.uc_customer_id);
+    if (!hit) return null;
+    const id = hit.uc_customer_id;
+    const [cs, ks] = await Promise.all([
+      q(sb.from('crm_customers').select('uc_customer_id,name,legal_status,company_reg_number,registered_address,registered_postcode,'
+        + 'billing_address,billing_postcode,micro_business').eq('uc_customer_id', id).limit(1), 'customer'),
+      q(sb.from('crm_contacts').select('title,first_name,last_name,telephone,mobile,email,primary_contact,active,uc_removed_at')
+        .eq('uc_customer_id', id).limit(50), 'customer contacts')]);
+    const c = (cs || [])[0];
+    if (!c) return null;
+    // the primary contact still on the customer; failing that, the first one still on it with an email or phone
+    const live = (ks || []).filter(k => !k.uc_removed_at && k.active !== false);
+    const contact = live.find(k => k.primary_contact) || live.find(k => k.email || k.telephone || k.mobile) || null;
+    return Object.assign({}, c, { contact });
+  } catch (e) {
+    console.warn('contract customer lookup:', e.message);
+    return null;
+  }
 }
 
 async function contractOpen(i) {
   const row = pickedQuotes()[i];
   if (!row) return;
-  const fk = PricingContracts.FORM_FOR_SUPPLIER[row.supplier_key];
-  const form = PricingContracts.FORMS[fk];
+  const fuel = METER && METER.utility === 'gas' ? 'gas' : 'electricity';
+  const form = PricingContracts.formFor(row.supplier_key, fuel);
   if (!form) return;
   $('ctPickCard').classList.add('hide'); $('ctEditor').classList.remove('hide');
-  $('ctTitle').textContent = form.label;
+  $('ctTitle').textContent = PricingContracts.labelFor(form, { fuel, sites: [{}] });
   $('ctSub').textContent = `${QUOTE.customer || custName(METER) || ''} · ${METER.mpan || ''} · ${row.term_months} months from ${uk(QUOTE.start)}`;
   $('ctDownloadXlsx').classList.toggle('hide', form.kind !== 'xlsx');
-  CT.form = form; CT.sel = null; CT.zoom = 1;
+  CT.form = form; CT.sel = null; CT.zoom = 1; CT.from = 'price';
+  const seq = ++CT.openSeq;
+  $('ctScroll').innerHTML = '<p style="color:var(--muted);font-size:13px;padding:14px">Filling…</p>';
+  const crm = form.crm ? await contractCrm([METER.mpan]) : null;
+  if (seq !== CT.openSeq) return;
   CT.data = PricingContracts.buildContractData({
-    meter: METER, quote: QUOTE, row, current: CURRENT || {}, customer: QUOTE.customer, manager: QUOTE.manager });
+    meter: METER, quote: QUOTE, row, current: CURRENT || {}, customer: QUOTE.customer, manager: QUOTE.manager, crm });
+  CT.fields = form.fields(CT.data);
+  CT.values = PricingContracts.initialValues(form, CT.data);
+  ctRenderList();
+  await contractRedraw();
+}
+
+/**
+ * 20 Dec 2026: one contract for several meters, from the NHH & Gas Multisite generator's Contract button:
+ * p = { fuel, supplier_key, term_months, uplift, customer, sites: [...], missing: [mpan] } (see buildMultiContractData).
+ */
+async function contractOpenMulti(p) {
+  const form = PricingContracts.formFor(p.supplier_key, p.fuel);
+  if (!form || !(p.sites || []).length) return;
+  openSection('pricing', 'contracts');
+  $('ctPickCard').classList.add('hide'); $('ctEditor').classList.remove('hide');
+  const n = p.sites.length;
+  $('ctTitle').textContent = PricingContracts.labelFor(form, { fuel: p.fuel, sites: p.sites });
+  $('ctSub').textContent = `${p.customer || ''} · ${n} ${p.fuel === 'gas' ? 'MPRN' : 'MPAN'}${n === 1 ? '' : 's'} · ${p.term_months} months`;
+  $('ctDownloadXlsx').classList.add('hide');
+  CT.form = form; CT.sel = null; CT.zoom = 1; CT.from = 'multisite';
+  const seq = ++CT.openSeq;
+  $('ctScroll').innerHTML = '<p style="color:var(--muted);font-size:13px;padding:14px">Filling…</p>';
+  $('ctList').innerHTML = '';
+  const crm = form.crm ? await contractCrm(p.sites.map(s => s.mpan)) : null;
+  if (seq !== CT.openSeq) return;
+  CT.data = PricingContracts.buildMultiContractData(Object.assign({}, p, { crm }));
   CT.fields = form.fields(CT.data);
   CT.values = PricingContracts.initialValues(form, CT.data);
   ctRenderList();
@@ -4831,6 +4902,8 @@ async function contractOpen(i) {
 function contractsBack() {
   $('ctEditor').classList.add('hide'); $('ctPickCard').classList.remove('hide');
   $('ctScroll').innerHTML = ''; CT.pages = [];
+  CT.openSeq++;
+  if (CT.from === 'multisite') { CT.from = null; openSection('pricing', 'multisite'); return; }
   contractsInit();
 }
 
@@ -4847,8 +4920,8 @@ async function contractRedraw() {
     const PDFLib = await pdflibLib();
     let out;
     if (CT.form.kind === 'acroform') {
-      const tpl = await ctTemplate(CT.form.template);
-      out = await PricingContracts.fillAcroform(PDFLib, tpl, CT.form, CT.data, CT.values, { flatten: false });
+      const tpls = await ctTemplates(CT.form, CT.data);
+      out = await PricingContracts.fillAcroform(PDFLib, tpls, CT.form, CT.data, CT.values, { flatten: false });
       if (out.problems.length) console.warn('contract fill:', out.problems);
     } else {
       const C = PricingContracts.BGL_CELLS[CT.data.fuel];
@@ -4858,7 +4931,13 @@ async function contractRedraw() {
     if (seq !== CT.seq) return;
     CT.pdfBytes = out.bytes; CT.boxes = out.boxes;
     await ctPaint(seq);
-    msg.textContent = '';
+    // 20 Dec 2026: say what is NOT on the form (a price too long for TotalEnergies' digit boxes, meters the supplier did
+    // not price), rather than leaving it in the console
+    const notes = (out.problems || []).slice();
+    const miss = (CT.data && CT.data.missing) || [];
+    if (miss.length) notes.unshift(`Not on this contract (the supplier did not price them at this term): ${miss.join(', ')}.`);
+    msg.textContent = notes.join(' ');
+    msg.style.color = notes.length ? 'var(--fail)' : '';
   } catch (e) {
     msg.textContent = 'Could not fill the form: ' + e.message;
     $('ctScroll').innerHTML = `<p style="color:var(--fail);font-size:13px;padding:14px">${esc(e.message)}</p>`;
@@ -4943,12 +5022,17 @@ function ctRenderList() {
     if (ctBlanksOnly && !blank) continue;
     if (f.section !== section) { section = f.section; html += `<div class="ctsec">${esc(section)}</div>`; }
     n++;
+    // 20 Dec 2026: a value on two lines (a TotalEnergies schedule's "top line / MPAN") is edited in a box that keeps
+    // the line break: an <input> drops it, and Redraw and the download read the boxes back. Ctrl+Enter redraws there.
+    const two = (f.lines || 1) > 1 || v.includes('\n');
     html += `<div class="ctrow${f.fixed ? ' fixed' : ''}${blank ? ' blank' : ''}" data-id="${esc(f.id)}"
                   onclick="ctSelect('${esc(f.id)}')">
       <label for="ctv_${esc(f.id)}">${esc(f.label)}</label>
-      <input id="ctv_${esc(f.id)}" value="${esc(v)}" ${f.fixed ? 'disabled' : ''}
+      ${two ? `<textarea id="ctv_${esc(f.id)}" rows="2" ${f.fixed ? 'disabled' : ''} onclick="event.stopPropagation()"
+             onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();contractRedraw();}">${esc(v)}</textarea>`
+      : `<input id="ctv_${esc(f.id)}" value="${esc(v)}" ${f.fixed ? 'disabled' : ''}
              ${f.options ? `list="ctopts_${esc(f.id)}"` : ''} onclick="event.stopPropagation()"
-             onkeydown="if(event.key==='Enter'){event.preventDefault();contractRedraw();}">
+             onkeydown="if(event.key==='Enter'){event.preventDefault();contractRedraw();}">`}
       ${f.options ? `<datalist id="ctopts_${esc(f.id)}">${Object.keys(f.options).filter(Boolean).map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}
     </div>`;
   }
@@ -4957,8 +5041,11 @@ function ctRenderList() {
 }
 
 async function contractDownload(kind) {
-  const who = (QUOTE.customer || custName(METER) || 'contract').replace(/[^\w &'\-]/g, '').slice(0, 50);
-  const stem = `${who} - ${CT.form.key === 'bg_lite' ? 'BGL' : CT.form.key === 'edf' ? 'EDF' : 'BG'} ${CT.data.contract.term_months}m ${CT.data.fuel === 'gas' ? 'Gas' : 'Electricity'} Contract`;
+  const name0 = (CT.data && CT.data.customer && CT.data.customer.business_name) || (QUOTE && QUOTE.customer) || (METER && custName(METER)) || 'contract';
+  const who = String(name0).replace(/[^\w &'\-]/g, '').slice(0, 50).trim() || 'contract';
+  const short = CT.form.short || (CT.form.key === 'bg_lite' ? 'BGL' : CT.form.key === 'edf' ? 'EDF' : 'BG');
+  const n = (CT.data.sites || []).length;
+  const stem = `${who} - ${short} ${CT.data.contract.term_months}m ${CT.data.fuel === 'gas' ? 'Gas' : 'Electricity'} Contract${n > 1 ? ` (${n} sites)` : ''}`;
   try {
     if (kind === 'xlsx') {
       const tpl = await ctTemplate(CT.form.template);
@@ -4970,8 +5057,12 @@ async function contractDownload(kind) {
     if (CT.form.kind === 'acroform') {
       // Flattened for the download, as the contracts CES send are: the values become part of
       // the page and cannot be edited on the way to the customer.
-      const tpl = await ctTemplate(CT.form.template);
-      bytes = (await PricingContracts.fillAcroform(PDFLib, tpl, CT.form, CT.data, CT.values, { flatten: true })).bytes;
+      for (const f of CT.fields) {
+        const el = document.getElementById('ctv_' + f.id);
+        if (el && !f.fixed) CT.values[f.id] = el.value;      // what is typed is what goes out, Redraw or not
+      }
+      const tpls = await ctTemplates(CT.form, CT.data);
+      bytes = (await PricingContracts.fillAcroform(PDFLib, tpls, CT.form, CT.data, CT.values, { flatten: true })).bytes;
     } else bytes = CT.pdfBytes;
     saveBytes(bytes, `${stem}.pdf`, 'application/pdf');
   } catch (e) { alert('Could not build the download: ' + e.message); }
@@ -7924,7 +8015,7 @@ function paintMeterFacts() {
       <dt>${METER.utility === 'gas' ? 'MPRN' : 'MPAN'}</dt><dd>${esc(METER.mpan)}
         <!-- 28 Nov 2026 (round 4): Meter details, like UtilityClick's meter form (pricing team edits, a broker reads) -->
         <button class="act ghost sm" type="button" id="mGear" onclick="openMeterDetails()" aria-label="Meter details"
-                title="Meter details: the top line, MTC, serial, meter type, consumption and site, as on UtilityClick's meter form"
+                title="Meter details: the top line, MTC, serial, meter type, consumption and site, as on the CRM meter form"
                 style="margin-left:6px;padding:2px 8px;font-size:13px;line-height:1.2;vertical-align:1px">&#9881;&#65038;</button></dd>
       ${METER.meter_serial ? `<dt>Serial number</dt><dd>${esc(METER.meter_serial)}</dd>` : ''}
       ${METER.utility === 'electricity' ? `

@@ -10,6 +10,19 @@
      EDF                    B30 AW16 V5                                   AcroForm, 560 fields
      British Gas Lite       STS Contract Acceptance Gas & Elec V6.0       an .xlsx, four tabs
 
+   20 Dec 2026 (Zak: "add these to the contract forms section so we can generate these as matrix
+   contracts"), two more, each for one site or several (the NHH & Gas Multisite generator's
+   Contract button):
+
+     TotalEnergies          Electricity / Gas Matrix Contract 22/10/25,   AcroForms; the multi-site
+                            single and multi-site                         versions add a 10-site schedule
+     United Gas & Power     003 Contract form V4b + UGP's own 033 TPI     two AcroForms, one PDF out
+                            Contract Price Sheet v3b (16 sites)
+
+   Those two also read the customer as UtilityClick has them (registered address, company
+   number, legal status, primary contact): x.crm, looked up by the desk. Every such box is
+   editable and its section says where it came from.
+
    The forms are the SUPPLIERS' documents. Their field names are "Text Field 456"; the
    meaning of each box was harvested from the label the form prints beside it
    (contracts/harvest_fields.py) and then curated by hand into the maps below, checked against
@@ -34,7 +47,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '2026-09-13.1';
+  const VERSION = '2026-12-20.1';
   const CES = { name: 'Commercial Energy Solutions Ltd', phone: '02030 988777', edf_qdss: 'C35COMM03' };
 
   // ── Formatting, as the filled examples have it ────────────────────────────────────────
@@ -43,6 +56,43 @@
   const fmt2 = (v) => (num(v) == null ? '' : Number(v).toFixed(2));
   const fmtInt = (v) => (num(v) == null ? '' : String(Math.round(Number(v))));
   const pkwh = (v) => (num(v) == null ? '' : String(+Number(v).toFixed(2)));       // "1", "1.5", "0.7"
+  const fmtN = (v, dp) => (num(v) == null || !isFinite(Number(v)) ? '' : Number(v).toFixed(dp));
+  /** '2026-12-01' -> '01/12/2026', the way TotalEnergies' and UGP's forms are completed. */
+  const dmy = (iso) => { const p = dateParts(iso); return p ? `${p.d}/${p.m}/${p.yyyy}` : ''; };
+  /**
+   * A price for digit boxes: at least `min` decimals (TotalEnergies' completed forms read "60.0000", "28.0395"), more
+   * only when the number really has them, never more than `max` (the boxes there are).
+   */
+  function boxNum(v, min, max) {
+    if (num(v) == null || !isFinite(Number(v))) return '';
+    const n = Number(v);
+    for (let dp = min; dp < max; dp++) { const s = n.toFixed(dp); if (Math.abs(Number(s) - n) < 1e-9) return s; }
+    return n.toFixed(max);
+  }
+  /**
+   * "60.0000" into a form's digit boxes: the whole number right-aligned in nInt boxes (no leading zeros), the decimals
+   * left-aligned in nDec. null when it is not a number, or does not fit, so a price is never written short.
+   */
+  function splitDigits(v, nInt, nDec) {
+    const s = String(v == null ? '' : v).replace(/[\s,£]/g, '');
+    if (s === '') return { int: Array(nInt).fill(''), dec: Array(nDec).fill('') };
+    const m = /^(\d*)(?:\.(\d*))?$/.exec(s);
+    if (!m || (m[1] === '' && !m[2])) return null;
+    const ip = m[1].replace(/^0+(?=\d)/, '') || '0';
+    let dp = m[2] || '';
+    if (dp.length > nDec && /^0+$/.test(dp.slice(nDec))) dp = dp.slice(0, nDec);     // "5.752000" -> 7 5 2 0
+    if (ip.length > nInt || dp.length > nDec) return null;
+    const I = Array(nInt).fill(''), D = Array(nDec).fill('');
+    [...ip].forEach((c, i) => { I[nInt - ip.length + i] = c; });
+    [...dp].forEach((c, i) => { D[i] = c; });
+    return { int: I, dec: D };
+  }
+  /** An address with its postcode once: "Parkway House, Sheffield" + "S9 4WQ". */
+  function joinAddr(addr, postcode) {
+    const a = String(addr || '').trim(), p = String(postcode || '').trim();
+    if (!p || a.replace(/\s/g, '').toUpperCase().includes(p.replace(/\s/g, '').toUpperCase())) return a;
+    return [a, p].filter(Boolean).join(', ');
+  }
   /** '2026-10-01' -> { d:'01', m:'10', y:'26', yyyy:'2026', digits:['0','1','1','0','2','6'] } */
   function dateParts(iso) {
     const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -127,8 +177,19 @@
     const rs = String(meter.rate_structure || '');
     const meterType = rs === 'day_night' ? 'Day / Night' : rs === 'day_night_ew' ? 'Day / Night / Evening & Weekend'
       : rs === 'eve_weekend' ? 'Day / Evening & Weekend' : rs === 'single' ? 'Standard' : '';
+    // 20 Dec 2026: the same meter as a one-site list, the shape the TotalEnergies and UGP maps read (they fill one
+    // site or many the same way)
+    const site = {
+      name: meter.site_name || '', line1: addr.line1, line2: addr.line2, city: addr.city, postcode: meter.postcode || '',
+      address: [addr.line1, addr.line2, addr.city].filter(Boolean).join(', '),
+      full: joinAddr([addr.line1, addr.line2, addr.city].filter(Boolean).join(', '), meter.postcode),
+      mpan: fuel === 'electricity' ? mp.core : String(meter.mpan || '').replace(/\D/g, ''),
+      top_line: fuel === 'electricity' ? mp.top_line : '',
+      start, end, kwh: Math.round(kwh.total || 0), kwh_day: Math.round(kwh.day || 0), kwh_night: Math.round(kwh.night || 0),
+      kwh_ew: Math.round(kwh.ew || 0), sc: rates.sc, u: rates.u, d: rates.d, nt: rates.nt, ew: rates.ew,
+    };
     return {
-      fuel, supplier_key: row.supplier_key || '',
+      fuel, supplier_key: row.supplier_key || '', multi: false, sites: [site], missing: [], crm: crmFacts(x.crm),
       broker: { name: CES.name, agent: (x.manager && x.manager.name) || '', phone: CES.phone,
                 email: (x.manager && x.manager.email) || '' },
       customer: { business_name: customerName, contact_name: '', phone: '',
@@ -145,6 +206,7 @@
                   // "E-1R-EDF_FOL_06M_B2_1YR_26-07-02_v1-E"). That is what EDF's form asks
                   // for; the display name is what the customer's quote shows.
                   product_code: row.product_code || '',
+                  eco: isEco(row.product_name || row.product_display, row.product_code),
                   sc: rates.sc, u: rates.u, d: rates.d, nt: rates.nt, ew: rates.ew, unitRows,
                   kwh: Math.round(kwh.total || 0), kwh_day: Math.round(kwh.day || 0), kwh_night: Math.round(kwh.night || 0) },
       commission: { pkwh: uplift, annual: annualCommission, total: annualCommission * (years || 1) },
@@ -152,9 +214,87 @@
     };
   }
 
+  /** TotalEnergies' ECO products ("Fixed ECO", codes "ECO_…"): their contract ticks the ECO Energy box. */
+  function isEco(name, code) {
+    return /\beco\b/i.test(String(name || '')) || /^ECO_/i.test(String(code || ''));
+  }
+
+  /**
+   * The customer as UtilityClick has them, as the desk read it for the contract's meters (contractCrm in pricing.html):
+   * { name, legal_status, company_reg_number, registered_address, registered_postcode, billing_address,
+   *   billing_postcode, micro_business, contact: { title, first_name, last_name, telephone, mobile, email } }.
+   * Nothing here is invented: a fact UtilityClick does not hold is an empty string and an empty box.
+   */
+  function crmFacts(c) {
+    c = c || {};
+    const s = (v) => (v == null ? '' : String(v).trim());
+    const k = c.contact || {};
+    const first = s(k.first_name), last = s(k.last_name);
+    return {
+      found: !!(c.name || c.uc_customer_id), name: s(c.name), legal: s(c.legal_status), reg_no: s(c.company_reg_number),
+      reg_address: s(c.registered_address), reg_postcode: s(c.registered_postcode),
+      billing_address: s(c.billing_address), billing_postcode: s(c.billing_postcode), micro: s(c.micro_business),
+      contact: [first, last].filter(Boolean).join(' '), contact_titled: [s(k.title), first, last].filter(Boolean).join(' '),
+      phone: s(k.telephone), mobile: s(k.mobile), email: s(k.email),
+    };
+  }
+
+  /**
+   * One contract for several meters at one supplier and one term: the NHH & Gas Multisite generator's Contract button.
+   * x = { fuel, supplier_key, term_months, uplift, customer, manager, crm, missing: [mpan],
+   *       sites: [{ mpan, site (the whole address line), address, site_name, postcode, top (pc+ssc+llfc), start,
+   *                 kwh: { total, day, night, ew }, regs: { u, d, nt, ew } (uplift already on them), sc, product }] }
+   * Returns the same shape as buildContractData, its single-site parts being the first site's, so a form's first
+   * page fills the same way either way; the commission is the whole contract's.
+   */
+  function buildMultiContractData(x) {
+    const fuel = x.fuel === 'gas' ? 'gas' : 'electricity';
+    const termMonths = Number(x.term_months) || 0;
+    const years = termMonths ? Math.round(termMonths / 12 * 100) / 100 : 0;
+    const uplift = Number(x.uplift) || 0;
+    const customerName = String(x.customer || '').trim();
+    const sites = (x.sites || []).map((s) => {
+      const addr = splitAddress(s.address || s.site, s.postcode);
+      const mp = mpanParts(s.mpan, s.top, s.profile_class, s.ssc, s.llfc);
+      const k = s.kwh || {}, r = s.regs || {};
+      const start = s.start || '';
+      return {
+        name: s.site_name || '', line1: addr.line1, line2: addr.line2, city: addr.city, postcode: s.postcode || '',
+        address: [addr.line1, addr.line2, addr.city].filter(Boolean).join(', '),
+        full: joinAddr(s.site || [addr.line1, addr.line2, addr.city].filter(Boolean).join(', '), s.postcode),
+        mpan: fuel === 'electricity' ? mp.core : String(s.mpan || '').replace(/\D/g, ''),
+        top_line: fuel === 'electricity' ? mp.top_line : '',
+        start, end: start && termMonths ? addMonths(start, termMonths) : '',
+        kwh: Math.round(Number(k.total) || 0), kwh_day: Math.round(Number(k.day) || 0), kwh_night: Math.round(Number(k.night) || 0),
+        kwh_ew: Math.round(Number(k.ew) || 0),
+        sc: num(s.sc), u: num(r.u), d: num(r.d), nt: num(r.nt), ew: num(r.ew), product: s.product || '',
+      };
+    });
+    const s1 = sites[0] || {};
+    const totalKwh = sites.reduce((a, s) => a + (s.kwh || 0), 0);
+    const annual = uplift * totalKwh / 100;
+    const starts = sites.map((s) => s.start).filter(Boolean).sort(), ends = sites.map((s) => s.end).filter(Boolean).sort();
+    const products = [...new Set(sites.map((s) => s.product).filter(Boolean))];
+    const unitRows = s1.u != null ? [s1.u] : [s1.d, s1.nt, s1.ew].filter((v) => v != null);
+    return {
+      fuel, supplier_key: x.supplier_key || '', multi: sites.length > 1, sites, missing: (x.missing || []).slice(), crm: crmFacts(x.crm),
+      broker: { name: CES.name, agent: (x.manager && x.manager.name) || '', phone: CES.phone, email: (x.manager && x.manager.email) || '' },
+      customer: { business_name: customerName, contact_name: '', phone: '', email: '', reg_number: '', trading_as: '', business_type: '' },
+      supply: { name: customerName, address: s1.full || '', line1: s1.line1 || '', line2: s1.line2 || '', city: s1.city || '',
+                postcode: s1.postcode || '', site_name: s1.name || '' },
+      meter: { mpan: fuel === 'electricity' ? s1.mpan || '' : '', mprn: fuel === 'gas' ? s1.mpan || '' : '', top_line: s1.top_line || '' },
+      contract: { term_months: termMonths, years, start: starts[0] || '', end: ends[ends.length - 1] || '', sale: 'acquisition',
+                  product: products.join(', '), product_code: '', eco: products.some((p) => isEco(p, '')),
+                  sc: s1.sc, u: s1.u, d: s1.d, nt: s1.nt, ew: s1.ew, unitRows, kwh: totalKwh },
+      commission: { pkwh: uplift, annual, total: annual * (years || 1) },
+      current: { supplier: '', end: '' },
+    };
+  }
+
   // ── Form maps ─────────────────────────────────────────────────────────────────────────
   //
   // A field spec: { id, label, section, get(data) -> string, and ONE of:
+  //   (lines: 2 marks a value written on two lines, "top line\nMPAN": the desk edits it in a box that keeps the break)
   //   name:  an AcroForm text field
   //   chars: several one-character text fields, filled left to right
   //   radio: { name, option } an AcroForm radio group and the export value to select
@@ -380,8 +520,256 @@
     },
   };
 
-  const FORMS = { bg_business: BG_BUSINESS, edf: EDF, bg_lite: BG_LITE };
-  const FORM_FOR_SUPPLIER = { british_gas: 'bg_business', bg_lite: 'bg_lite', edf: 'edf' };
+  // ── TotalEnergies Gas & Power: the Matrix Contracts (22/10/25) ────────────────────────
+  //
+  // Four PDFs from TotalEnergies: electricity and gas, each as a single-site form and a multi-site one. A multi-site
+  // form's first page IS the single-site page (the same field names; checked), followed by two pages of "Additional
+  // site details", ten rows. Filled the way CES's own contracts with them were: Horizon Building Contractors (Oct 2026)
+  // and WW Clothing on the single form, Alnmouth Village Golf Club (3 MPANs, went live) on the multi-site one. Page 1
+  // carries the first site and the commission for the WHOLE contract; the schedule lists every site, the first too.
+  // The prices on page 1 sit in digit boxes: the daily charge 3 + 5 (electricity) or 3 + 4 (gas), each unit rate 2 + 4,
+  // in left-to-right order (the test checks the order against the boxes' x positions).
+  const teBoxes = (a, nInt) => ({ int: a.slice(0, nInt), dec: a.slice(nInt) });
+  const TE_E_DAILY = teBoxes(['Unit Four.1', 'Unit Four 2.1', 'Unit Four 3.1', 'Unit Four 4.1', 'Unit Four 5.1', 'Unit Four6.1.0',
+                              'Unit Four6.1.1.0.0', 'Unit Four6.1.1.0.1'], 3);
+  const TE_E_UNIT = {
+    u: teBoxes(['Unit One', 'Unit One 2', 'Unit One 3', 'Unit One 4', 'Unit One 5', 'Unit One 6'], 2),
+    d: teBoxes(['Unit Two', 'Unit Two 2', 'Unit Two 3', 'Unit Two 4', 'Unit Two 5', 'Unit Two 6'], 2),
+    nt: teBoxes(['Unit Three', 'Unit Three 2', 'Unit Three 3', 'Unit Three 4', 'Unit Three 5', 'Unit Three 6'], 2),
+    ew: teBoxes(['Unit Four.0', 'Unit Four 2.0', 'Unit Four 3.0', 'Unit Four 4.0', 'Unit Four 5.0', 'Unit Four6.0'], 2),
+  };
+  const TE_G_DAILY = teBoxes(['Dailey charge 1', 'Dailey charge 2', 'Dailey charge 3', 'Dailey charge 4', 'Dailey charge 5',
+                              'Dailey charge 6', 'Dailey charge 7'], 3);
+  const TE_G_UNIT = teBoxes(['Unit rate 1', 'Unit rate 2', 'Unit rate 3', 'Unit rate 4', 'Unit rate 5', 'Unit rate 6'], 2);
+  /** One row (n = 1..10) of a multi-site form's schedule. Gas row 1's meter box really is named "Meter point " (with a space). */
+  function teScheduleRow(fuel, n) {
+    if (fuel !== 'gas') return { site: 'Site name ' + n, meter: 'Meter point ' + n, start: 'Start date ' + n, end: 'End date ' + n,
+      eaq: 'EAQ ' + n, sc: 'Standing charge ' + n, u: 'Single ' + n, d: 'Day ' + n, nt: 'Night ' + n, ew: 'Eve/we ' + n };
+    const tag = n <= 7 ? 'abcdefg'[n - 1] : String(n);
+    return { site: 'Site name ' + n, meter: n === 1 ? 'Meter point ' : 'Meter point ' + n, start: 'Start date ' + n,
+      end: 'End date ' + n, eaq: 'EAQ ' + n, sc: 'Daily charge ' + tag, u: 'Unit rate ' + tag };
+  }
+  const TE_MAX_SITES = 10;
+
+  const TOTALENERGIES = {
+    key: 'te_matrix', supplier_key: 'total_energies', short: 'TE', kind: 'acroform', fuels: ['electricity', 'gas'],
+    maxSites: TE_MAX_SITES, crm: true,
+    label: 'TotalEnergies Matrix Contract (22/10/25)',
+    labelFor: (d) => `TotalEnergies ${d.fuel === 'gas' ? 'Gas' : 'Electricity'} ${(d.sites || []).length > 1 ? 'Multi ' : ''}Matrix Contract (22/10/25)`,
+    templates: (d) => [`/contract-forms/te_${d.fuel === 'gas' ? 'gas' : 'elec'}${(d.sites || []).length > 1 ? '_multi' : ''}_matrix_22_10_25.pdf`],
+    fields: (d) => {
+      const e = d.fuel !== 'gas', C = d.crm || crmFacts(null), sites = d.sites || [], s1 = sites[0] || {};
+      const multi = sites.length > 1;
+      const F = []; const add = (o) => F.push(o);
+      const ABOUT = C.found ? 'About you (from the CRM record: check)' : 'About you';
+      add({ id: 'business_name', section: ABOUT, label: 'Registered business name (the "Customer")', name: e ? 'Company/firm name' : 'Company name', get: () => d.customer.business_name });
+      add({ id: 'reg_address', section: ABOUT, label: 'Registered business address', name: 'Address', get: () => C.reg_address });
+      add({ id: 'reg_postcode', section: ABOUT, label: 'Registered address: postcode', name: e ? 'Postcode' : 'Post code', get: () => C.reg_postcode });
+      add({ id: 'contact_name', section: ABOUT, label: 'Contact name', name: e ? 'Contact name 1' : 'Contact name', get: () => C.contact_titled });
+      add({ id: 'phone', section: ABOUT, label: 'Telephone', name: 'Telephone', get: () => C.phone });
+      add({ id: 'mobile', section: ABOUT, label: 'Mobile', name: 'Mobile', get: () => C.mobile });
+      add({ id: 'email', section: ABOUT, label: 'Email', name: 'Email', get: () => C.email });
+      add({ id: 'reg_number', section: ABOUT, label: 'Ltd company / charity registration number', name: 'If Ltd', get: () => C.reg_no });
+      add({ id: 'business_type', section: ABOUT, label: 'Nature / business type', name: 'Nature/business type', get: () => C.legal });
+      const INV = 'Invoice details (only if different from the above)';
+      add({ id: 'inv_contact', section: INV, label: 'Contact name', name: 'Contact name 4', get: () => '' });
+      add({ id: 'inv_address', section: INV, label: 'Address', name: 'Address 2', get: () => '' });
+      add({ id: 'inv_postcode', section: INV, label: 'Postcode', name: 'Postcode 2', get: () => '' });
+      add({ id: 'inv_phone', section: INV, label: 'Telephone', name: 'Telephone 2', get: () => '' });
+      add({ id: 'inv_mobile', section: INV, label: 'Mobile', name: 'Mobile 2', get: () => '' });
+      add({ id: 'inv_email', section: INV, label: 'Email', name: 'Email 2', get: () => '' });
+      const PRICE = multi ? 'Contract price (the first site; every site is on the schedule)' : 'Contract price';
+      const months = d.contract.term_months ? String(d.contract.term_months) : '';
+      if (e) {
+        add({ id: 'sc', section: PRICE, label: 'Daily charge (p/day)', digits: TE_E_DAILY, get: () => boxNum(s1.sc, 4, 5) });
+        add({ id: 'months', section: PRICE, label: 'Supply period (months)', name: 'Supply period.0', get: () => months });
+        if (s1.u != null) add({ id: 'unit_single', section: PRICE, label: 'Unit rate: single (p/kWh)', digits: TE_E_UNIT.u, get: () => boxNum(s1.u, 4, 4) });
+        else {
+          if (s1.d != null) add({ id: 'unit_day', section: PRICE, label: 'Unit rate: day (p/kWh)', digits: TE_E_UNIT.d, get: () => boxNum(s1.d, 4, 4) });
+          if (s1.nt != null) add({ id: 'unit_night', section: PRICE, label: 'Unit rate: night (p/kWh)', digits: TE_E_UNIT.nt, get: () => boxNum(s1.nt, 4, 4) });
+          if (s1.ew != null) add({ id: 'unit_ew', section: PRICE, label: 'Unit rate: evening / weekend (p/kWh)', digits: TE_E_UNIT.ew, get: () => boxNum(s1.ew, 4, 4) });
+        }
+      } else {
+        // The form prints "pounds (£) per day" under the daily charge; the number is pence, as on every TotalEnergies quote.
+        add({ id: 'sc', section: PRICE, label: 'Daily charge (p/day)', digits: TE_G_DAILY, get: () => boxNum(s1.sc, 4, 4) });
+        add({ id: 'unit', section: PRICE, label: 'Unit rate (p/kWh)', digits: TE_G_UNIT, get: () => boxNum(s1.u != null ? s1.u : s1.d, 4, 4) });
+        add({ id: 'months', section: PRICE, label: 'Supply period (months)', name: 'Supply period', get: () => months });
+      }
+      add({ id: 'start', section: PRICE, label: 'Contract start date', name: 'Contract start date', get: () => dmy(d.contract.start) });
+      add({ id: 'end', section: PRICE, label: 'Contract end date', name: 'Contract end date', get: () => dmy(d.contract.end) });
+      const SITE = multi ? 'Site details (the first site)' : 'Site details';
+      add({ id: 'site_contact', section: SITE, label: 'Contact name (only if different)', name: 'Contact name 7', get: () => '' });
+      add({ id: 'site_address', section: SITE, label: 'Site address', name: 'Address 3', get: () => s1.address || '' });
+      add({ id: 'site_postcode', section: SITE, label: 'Site postcode', name: 'Postcode 3', get: () => s1.postcode || '' });
+      add({ id: 'site_phone', section: SITE, label: 'Telephone (only if different)', name: 'Telephone 3', get: () => '' });
+      add({ id: 'site_mobile', section: SITE, label: 'Mobile (only if different)', name: 'Mobile 3', get: () => '' });
+      add({ id: 'site_email', section: SITE, label: 'Email (only if different)', name: 'Email 3', get: () => '' });
+      add({ id: 'eaq', section: SITE, label: 'Estimated annual quantity (kWh)', name: 'Estimated annual', get: () => fmtInt(s1.kwh) });
+      if (e) {
+        add({ id: 'top_line', section: SITE, label: 'MPAN top line (profile, SSC, LLFC)', name: 'S*', get: () => s1.top_line || '' });
+        add({ id: 'mpan', section: SITE, label: 'MPAN (core)', name: 'S* 2', get: () => s1.mpan || '' });
+      } else {
+        add({ id: 'mprn', section: SITE, label: 'Meter point (MPRN)', name: 'Meter point', get: () => s1.mpan || '' });
+      }
+      const COMM = 'Commission (the whole contract)';
+      add({ id: 'commission_total', section: COMM, label: 'Third party commissions (£, over the contract)', name: 'PM ref', get: () => fmt2(d.commission.total) });
+      add({ id: 'commission_pkwh', section: COMM, label: 'Commission in the price (pence per kWh)', name: 'Text4.0', get: () => pkwh(d.commission.pkwh) });
+      add({ id: 'commission_pday', section: COMM, label: e ? 'Commission (pence / MPAN / day)' : 'Commission (£ / supply meter point / day)', name: 'Text4.1', get: () => '0.00' });
+      if (e) add({ id: 'eco', section: COMM, label: 'ECO Energy (ticked for a Fixed ECO price)', check: 'Check Box2', get: () => (d.contract.eco ? 'yes' : '') });
+      const TERMS = 'Principal terms and renewal statement';
+      add({ id: 'renewal_name', section: TERMS, label: 'Registered business name', name: 'Text1.0', get: () => d.customer.business_name });
+      add({ id: 'renewal_start', section: TERMS, label: 'Supply period start date', name: 'Text1.1', get: () => dmy(d.contract.start) });
+      add({ id: 'renewal_end', section: TERMS, label: 'Supply period end date', name: 'Text1.2', get: () => dmy(d.contract.end) });
+      add({ id: 'terms_total', section: TERMS, label: 'Estimated payment to the third party (£)', name: e ? 'Text5.0.0' : 'Text2.0', get: () => fmt2(d.commission.total) });
+      add({ id: 'terms_pkwh', section: TERMS, label: 'Commission (pence per kWh)', name: e ? 'Text5.0.2' : 'Text2.1', get: () => pkwh(d.commission.pkwh) });
+      add({ id: 'terms_pday', section: TERMS, label: e ? 'Commission (pence / MPAN / day)' : 'Commission (£ / supply meter point / day)', name: e ? 'Text5.0.1' : 'Text2.2', get: () => '0.00' });
+      if (multi) {
+        sites.slice(0, TE_MAX_SITES).forEach((s, i) => {
+          const R = teScheduleRow(d.fuel, i + 1), SEC = `Site schedule: site ${i + 1}`, id = (k) => `s${i + 1}_${k}`;
+          // the site and its meter point the way the Alnmouth contract had them: name and address; top line over the core
+          add({ id: id('site'), section: SEC, label: 'Site name and address', name: R.site, multiline: true, lines: 2, size: 7,
+                get: () => [s.name && !String(s.full || '').toLowerCase().startsWith(String(s.name).toLowerCase()) ? s.name : '', s.full].filter(Boolean).join('\n') });
+          // every tall cell is written from its top, as one table (the form makes some top-aligned and some centred)
+          add({ id: id('meter'), section: SEC, label: e ? 'Meter point (top line, then MPAN)' : 'Meter point (MPRN)', name: R.meter,
+                multiline: true, lines: e ? 2 : 1, size: e ? 7.5 : 8, get: () => (e ? [s.top_line, s.mpan].filter(Boolean).join('\n') : s.mpan || '') });
+          add({ id: id('start'), section: SEC, label: 'Start date', name: R.start, multiline: true, size: 8, get: () => dmy(s.start) });
+          add({ id: id('end'), section: SEC, label: 'End date', name: R.end, multiline: true, size: 8, get: () => dmy(s.end) });
+          add({ id: id('eaq'), section: SEC, label: 'EAQ (kWh)', name: R.eaq, multiline: true, size: 8, get: () => fmtInt(s.kwh) });
+          add({ id: id('sc'), section: SEC, label: 'Daily charge (p/day)', name: R.sc, multiline: true, size: 8, get: () => fmtN(s.sc, 4) });
+          if (!e) add({ id: id('u'), section: SEC, label: 'Unit rate (p/kWh)', name: R.u, multiline: true, size: 8, get: () => fmtN(s.u != null ? s.u : s.d, 4) });
+          else if (s.u != null) add({ id: id('u'), section: SEC, label: 'Unit rate: single (p/kWh)', name: R.u, size: 7.5, get: () => fmtN(s.u, 4) });
+          else {
+            if (s.d != null) add({ id: id('d'), section: SEC, label: 'Unit rate: day (p/kWh)', name: R.d, size: 7.5, get: () => fmtN(s.d, 4) });
+            if (s.nt != null) add({ id: id('nt'), section: SEC, label: 'Unit rate: night (p/kWh)', name: R.nt, size: 7.5, get: () => fmtN(s.nt, 4) });
+            if (s.ew != null) add({ id: id('ew'), section: SEC, label: 'Unit rate: evening / weekend (p/kWh)', name: R.ew, size: 7.5, get: () => fmtN(s.ew, 4) });
+          }
+        });
+      }
+      return F;
+    },
+  };
+
+  // ── United Gas & Power: Contract form V4b + UGP's TPI Contract Price Sheet v3b ────────
+  //
+  // UGP's matrix contract is two documents of UGP's own, both in CES's SharePoint (Supplier Docs > UGP): the two-page
+  // contract (its Contract Details say "See Site Schedule") and the one-page landscape price sheet, 16 rows, that IS
+  // the site schedule. Filled as CES's contracts with UGP were: Proper Pasty Company (gas, the price sheet) and
+  // P.D. Smales & Sons (5 MPANs). TPI Fees are the commission over the whole contract (UGP's "Contract Pad Fields").
+  //
+  // The contract form has a defect: its "Business Type" field owns two boxes, the business type AND the business
+  // address, so writing one writes both. The address box is split off into its own field when the form is loaded
+  // (prepare.split), before anything is written. The price sheet's field names are irregular ("Start Date 1",
+  // "Start Date  2", "End  Date  2"); the rows below were derived from the form and checked against where each box
+  // sits, and four of its address boxes have their corners stored upside down (normalised on load).
+  const UGP_SHEET_COLS = ['tariff', 'address', 'profile', 'mpan', 'total', 'eac1', 'eac2', 'rate1', 'rate2', 'sc', 'start', 'end'];
+  const UGP_SHEET_ROWS = [
+    ['TARIFF 1', 'Address 1', 'Profile 1', 'MPAN/MPRN 1', 'Total 1', 'Rate 1-1', 'Rate 2-1', 'Rate 1-1 (p/kwh)', 'Rate 2-1  (p/kwh)', 'Standing Charge 1', 'Start Date 1', 'End Date 1'],
+    ['TARIFF 2', 'Address 2', 'Profile 2', 'MPAN/MPRN 2', 'Total 2', 'Rate 1-2', 'Rate 2-2', 'Rate 1-2 (p/kwh)', 'Rate 2-2 (p/kwh)', 'Standing Charge 2', 'Start Date  2', 'End  Date  2'],
+    ['TARIFF 3', 'Address 3', 'Profile 3', 'MPAN/MPRN 3', 'Total 3', 'Rate 1-3', 'Rate 2-3', 'Rate 1-3 (p/kwh)', 'Rate 2-3  (p/kwh)', 'Standing Charge 3', 'Start Date 3', 'End  Date 3'],
+    ['TARIFF 4', 'Address 4', 'Profile 4', 'MPAN/MPRN 4', 'Total 4', 'Rate 1-4', 'Rate 2-4', 'Rate 1-4  (p/kwh)', 'Rate 2-4  (p/kwh)', 'Standing Charge 4', 'Start Date  4', 'End  Date  4'],
+    ['TARIFF 5', 'Address 5', 'Profile 5', 'MPAN/MPRN 5', 'Total 5', 'Rate 1-5', 'Rate 2-5', 'Rate 1-5  (p/kwh)', 'Rate 2-5  (p/kwh)', 'Standing Charge 5', 'Start Date  5', 'End  Date  5'],
+    ['TARIFF 6', 'Address 6', 'Profile 6', 'MPAN/MPRN 6', 'Total 6', 'Rate 1-6', 'Rate 2-6', 'Rate 1-6  (p/kwh)', 'Rate 2-6 (p/kwh)', 'Standing Charge 6', 'Start Date 6', 'End Date 6'],
+    ['TARIFF 7', 'Address 7', 'Profile 7', 'MPAN/MPRN 7', 'Total 7', 'Rate 1-7', 'Rate 2-7', 'Rate 1-7  (p/kwh)', 'Rate 2-7  (p/kwh)', 'Standing Charge 7', 'Start Date  7', 'End  Date  7'],
+    ['TARIFF 8', 'Address 8', 'Profile 8', 'MPAN/MPRN 8', 'Total 8', 'Rate 1-8', 'Rate 2-8', 'Rate 1-8 (p/kwh)', 'Rate 2-8  (p/kwh)', 'Standing Charge 8', 'Start Date  8', 'End  Date  8'],
+    ['TARIFF 9', 'Address 9', 'Profile 9', 'MPAN/MPRN 9', 'Total 9', 'Rate 1-9', 'Rate 2-9', 'Rate 1-9  (p/kwh)', 'Rate 2-9  (p/kwh)', 'Standing Charge 9', 'Start Date  9', 'End  Date  9'],
+    ['TARIFF 10', 'Address 10', 'Profile 10', 'MPAN/MPRN 10', 'Total 10', 'Rate 1-10', 'Rate 2-10', 'Rate 1-10  (p/kwh)', 'Rate 2-10  (p/kwh)', 'Standing Charge 10', 'Start Date  10', 'End  Date  10'],
+    ['TARIFF 11', 'Address 11', 'Profile 11', 'MPAN/MPRN 11', 'Total 11', 'Rate 1-11', 'Rate 2-11', 'Rate 1-11  (p/kwh)', 'Rate 2-11  (p/kwh)', 'Standing Charge 11', 'Start Date  11', 'End  Date  11'],
+    ['TARIFF 12', 'Address 12', 'Profile 12', 'MPAN/MPRN 12', 'Total 12', 'Rate 1-12', 'Rate 2-12', 'Rate 1-12  (p/kwh)', 'Rate 2-12  (p/kwh)', 'Standing Charge 12', 'Start Date 12', 'End  Date 12'],
+    ['TARIFF 13', 'Address 13', 'Profile 13', 'MPAN/MPRN 13', 'Total 13', 'Rate 1-13', 'Rate 2-13', 'Rate 1-13 (p/kwh)', 'Rate 2-13  (p/kwh)', 'Standing Charge 13', 'Start Date 13', 'End Date 13'],
+    ['TARIFF 14', 'Address 14', 'Profile 14', 'MPAN/MPRN 14', 'Total 14', 'Rate 1-14', 'Rate 2-14', 'Rate 1-14  (p/kwh)', 'Rate 2-14  (p/kwh)', 'Standing Charge 14', 'Start Date  14', 'End  Date  14'],
+    ['TARIFF 15', 'Address 15', 'Profile 15', 'MPAN/MPRN 15', 'Total 15', 'Rate 1-15', 'Rate 2-15', 'Rate 1-15  (p/kwh)', 'Rate 2-15  (p/kwh)', 'Standing Charge 15', 'Start Date 15', 'End Date 15'],
+    ['TARIFF 16', 'Address 16', 'Profile 16', 'MPAN/MPRN 16', 'Total 16', 'Rate 1-16', 'Rate 2-16', 'Rate 1-16  (p/kwh)', 'Rate 2-16  (p/kwh)', 'Standing Charge 16', 'Start Date  16', 'End Date  16'],
+  ];
+  const UGP_MAX_SITES = UGP_SHEET_ROWS.length;
+  /** UGP's business types (their Contract Pad Fields: Limited / Sole Trader / Partnership / Charity / Unincorporated). */
+  const ugpType = (legal) => ({ 'limited company': 'Limited Company', plc: 'PLC', partnership: 'Partnership', 'sole trader': 'Sole Trader',
+                                charity: 'Charity' })[String(legal || '').trim().toLowerCase()] || '';
+  /**
+   * The customer category UGP asks for. UtilityClick's own answer when it has one; otherwise a microbusiness when
+   * this contract's consumption alone makes them one (UGP's form: up to 100,000 kWh of electricity or 293,000 kWh of
+   * gas a year); otherwise blank for the broker, because the other tests are about staff and turnover.
+   */
+  function ugpCategory(d) {
+    const m = String((d.crm && d.crm.micro) || '').trim().toLowerCase();
+    if (m === 'yes') return 'Microbusiness';
+    if (m === 'small business consumer') return 'Small Business Consumer';
+    const kwh = (d.sites || []).reduce((a, s) => a + (s.kwh || 0), 0);
+    if (kwh > 0 && kwh <= (d.fuel === 'gas' ? 293000 : 100000)) return 'Microbusiness';
+    return '';
+  }
+
+  const UGP = {
+    key: 'ugp', supplier_key: 'ugp', short: 'UGP', kind: 'acroform', fuels: ['electricity', 'gas'], maxSites: UGP_MAX_SITES, crm: true,
+    label: 'United Gas & Power Contract (V4b) with the Contract Price Sheet (v3b)',
+    templates: () => ['/contract-forms/ugp_contract_v4b.pdf', '/contract-forms/ugp_price_sheet_v3b.pdf'],
+    prepare: [{ doc: 0, split: { field: 'Business Type', name: 'Business Address' } }],
+    fields: (d) => {
+      const e = d.fuel !== 'gas', C = d.crm || crmFacts(null), sites = d.sites || [];
+      const F = []; const add = (o) => F.push(o);
+      const YOU = C.found ? 'Your details (from the CRM record: check)' : 'Your details';
+      add({ id: 'customer_name', section: YOU, label: 'Customer name', name: 'Customer Name', get: () => d.customer.business_name });
+      add({ id: 'business_type', section: YOU, label: 'Business type', name: 'Business Type', get: () => ugpType(C.legal) });
+      add({ id: 'reg_number', section: YOU, label: 'Registration no. (if applicable)', name: 'Reg No', get: () => C.reg_no });
+      add({ id: 'business_address', section: YOU, label: 'Business address', name: 'Business Address', get: () => joinAddr(C.reg_address, C.reg_postcode) });
+      const PC = C.found ? 'Primary contact (from the CRM record: check)' : 'Primary contact';
+      add({ id: 'contact_name', section: PC, label: 'Name', name: 'Name', get: () => C.contact });
+      add({ id: 'phone', section: PC, label: 'Phone number', name: 'Phone Number', get: () => C.phone });
+      add({ id: 'alt_phone', section: PC, label: 'Alternative number', name: 'Alternative No', get: () => C.mobile });
+      add({ id: 'email', section: PC, label: 'E-mail', name: 'Email', get: () => C.email });
+      // A sole trader's or the partners' own details: UGP wants two partners listed for a partnership. Typed here for
+      // this contract only, never filled from anywhere and never kept.
+      const PART = 'Sole trader / partners / trustees (if applicable: typed, never kept)';
+      [1, 2, 3].forEach((n) => {
+        add({ id: `partner${n}_name`, section: PART, label: `Person ${n}: name`, name: `Name ${n}`, get: () => '' });
+        add({ id: `partner${n}_address`, section: PART, label: `Person ${n}: home address`, name: `Address ${n}`, get: () => '' });
+        add({ id: `partner${n}_dob`, section: PART, label: `Person ${n}: date of birth`, name: `DOB ${n}`, get: () => '' });
+      });
+      const BILL = 'Billing details';
+      add({ id: 'billing_agent', section: BILL, label: 'C/O managing agent name (only if billed care of)', name: 'C/O Managing Agent Name', get: () => '' });
+      add({ id: 'billing_email', section: BILL, label: 'Billing e-mail', name: 'C/O Managing Agent Email', get: () => C.email });
+      add({ id: 'billing_address', section: BILL, label: 'Billing address', name: 'C/O Managing Agent Address',
+            get: () => joinAddr(C.billing_address, C.billing_postcode) || joinAddr(C.reg_address, C.reg_postcode) });
+      add({ id: 'category', section: BILL, label: 'Customer category (Microbusiness / Small Business Consumer / Non-Domestic (Other))', name: 'Customer Category', get: () => ugpCategory(d) });
+      const TPI = 'TPI appointment and fees';
+      add({ id: 'tpi_appointed', section: TPI, label: 'You appointed a TPI to liaise with us', name: 'Your Appointed TPI', get: () => CES.name });
+      add({ id: 'tpi_name', section: TPI, label: 'Name of TPI', name: 'Name of TPI', get: () => CES.name });
+      add({ id: 'uplift_sc', section: TPI, label: 'Uplift in standing charge (pence per day)', name: 'Standing Charge', get: () => '0.00' });
+      add({ id: 'uplift_unit', section: TPI, label: 'Uplift in unit rate (pence per kWh)', name: 'Unite Rate', get: () => fmtN(d.commission.pkwh, 4) });
+      add({ id: 'tpi_fees', section: TPI, label: 'TPI fees (£, over the whole contract)', name: 'TPI Fees', get: () => fmt2(d.commission.total) });
+      // The price sheet (the second document), one row per site
+      sites.slice(0, UGP_MAX_SITES).forEach((s, i) => {
+        const R = UGP_SHEET_ROWS[i], N = (k) => R[UGP_SHEET_COLS.indexOf(k)], SEC = `Price sheet: site ${i + 1}`, id = (k) => `p${i + 1}_${k}`;
+        const one = s.u != null;
+        add({ id: id('tariff'), doc: 1, section: SEC, label: 'Tariff code', name: N('tariff'), size: 7, get: () => 'Fixed' });
+        add({ id: id('address'), doc: 1, section: SEC, label: 'Site address', name: N('address'), size: 7, get: () => s.full || '' });
+        if (e) add({ id: id('profile'), doc: 1, section: SEC, label: 'Profile / top line', name: N('profile'), size: 7, get: () => String(s.top_line || '').replace(/\s/g, '') });
+        add({ id: id('mpan'), doc: 1, section: SEC, label: e ? 'MPAN' : 'MPRN', name: N('mpan'), size: 7, get: () => s.mpan || '' });
+        add({ id: id('total'), doc: 1, section: SEC, label: e ? 'EAC: total (kWh)' : 'AQ: total (kWh)', name: N('total'), size: 7, get: () => fmtInt(s.kwh) });
+        if (e) {
+          add({ id: id('eac1'), doc: 1, section: SEC, label: one ? 'EAC: rate 1 (kWh)' : 'EAC: rate 1, day (kWh)', name: N('eac1'), size: 7,
+                get: () => (one ? fmtInt(s.kwh) : (s.kwh_day ? fmtInt(s.kwh_day) : '')) });
+          if (!one && s.nt != null) add({ id: id('eac2'), doc: 1, section: SEC, label: 'EAC: rate 2, night (kWh)', name: N('eac2'), size: 7, get: () => (s.kwh_night ? fmtInt(s.kwh_night) : '') });
+        }
+        add({ id: id('rate1'), doc: 1, section: SEC, label: one || !e ? 'Unit rate (p/kWh)' : 'Rate 1, day (p/kWh)', name: N('rate1'), size: 7, get: () => fmtN(one ? s.u : s.d, 4) });
+        if (e && !one && s.nt != null) add({ id: id('rate2'), doc: 1, section: SEC, label: 'Rate 2, night (p/kWh)', name: N('rate2'), size: 7, get: () => fmtN(s.nt, 4) });
+        add({ id: id('sc'), doc: 1, section: SEC, label: 'Standing charge (p/day)', name: N('sc'), size: 7, get: () => fmtN(s.sc, 4) });
+        add({ id: id('start'), doc: 1, section: SEC, label: 'Start date', name: N('start'), size: 6.5, get: () => dmy(s.start) });
+        add({ id: id('end'), doc: 1, section: SEC, label: 'End date', name: N('end'), size: 6.5, get: () => dmy(s.end) });
+      });
+      return F;
+    },
+  };
+
+  const FORMS = { bg_business: BG_BUSINESS, edf: EDF, bg_lite: BG_LITE, te_matrix: TOTALENERGIES, ugp: UGP };
+  const FORM_FOR_SUPPLIER = { british_gas: 'bg_business', bg_lite: 'bg_lite', edf: 'edf', total_energies: 'te_matrix', ugp: 'ugp' };
+  /** The form for a supplier's quote on this fuel, or null. */
+  function formFor(supplierKey, fuel) {
+    const k = FORM_FOR_SUPPLIER[supplierKey], f = k && FORMS[k];
+    return f && (!fuel || f.fuels.includes(fuel)) ? f : null;
+  }
+  /** The template(s) to fill, in the order the pages go out: one for most forms, two for UGP. */
+  const templatesFor = (form, d) => (form.templates ? form.templates(d) : [form.template]);
+  const labelFor = (form, d) => (form.labelFor ? form.labelFor(d) : form.label);
 
   /** The editable value set for a form: id -> string, from the data. */
   function initialValues(form, data) {
@@ -397,7 +785,140 @@
    * Never flattens here: flattening is for the download, and only there.
    */
   async function fillAcroform(PDFLib, templateBytes, form, data, values, opts) {
-    const doc = await PDFLib.PDFDocument.load(templateBytes, { updateMetadata: false });
+    // 20 Dec 2026: a form may be several documents (UGP: the contract, then its price sheet). Each is filled on its own,
+    // since their field names overlap ("Address 1" is on both), then they go out as one PDF: each flattened first, so
+    // nothing of one can be read as the other's. A one-document form goes the way it always has.
+    const list = Array.isArray(templateBytes) ? templateBytes : [templateBytes];
+    const all = form.fields(data);
+    const parts = [];
+    for (let di = 0; di < list.length; di++) {
+      const doc = await PDFLib.PDFDocument.load(list[di], { updateMetadata: false });
+      const problems = [];
+      normaliseRects(PDFLib, doc);
+      for (const p of (form.prepare || [])) {
+        if ((p.doc || 0) !== di || !p.split) continue;
+        if (!splitWidget(PDFLib, doc, p.split)) problems.push(`could not separate "${p.split.name}" from "${p.split.field}" on the form`);
+      }
+      const r = await fillDoc(PDFLib, doc, all.filter((f) => (f.doc || 0) === di), values);
+      parts.push({ doc, boxes: r.boxes, problems: problems.concat(r.problems) });
+    }
+    if (parts.length === 1) {
+      const p = parts[0];
+      if (opts && opts.flatten) { p.doc.getForm().flatten(); dropDeadAnnots(PDFLib, p.doc); }
+      const bytes = await p.doc.save({ useObjectStreams: false });
+      return { bytes, boxes: p.boxes, problems: p.problems };
+    }
+    const out = await PDFLib.PDFDocument.create();
+    const boxes = [], problems = [];
+    let offset = 0;
+    for (const p of parts) {
+      p.doc.getForm().flatten();
+      dropDeadAnnots(PDFLib, p.doc);
+      const pages = await out.copyPages(p.doc, p.doc.getPageIndices());
+      pages.forEach((pg) => out.addPage(pg));
+      p.boxes.forEach((b) => boxes.push({ ...b, page: (b.page || 0) + offset }));
+      problems.push(...p.problems);
+      offset += pages.length;
+    }
+    return { bytes: await out.save({ useObjectStreams: false }), boxes, problems };
+  }
+
+  /**
+   * Two widget faults that only show once a form is filled or flattened, put right on load:
+   *  - a rectangle stored with its corners the wrong way round (UGP's price sheet has four): pdf-lib draws the value
+   *    with a negative height, i.e. nowhere;
+   *  - an appearance stream without /Subtype /Form (TotalEnergies' forms): flattened, it becomes an XObject a reader
+   *    may refuse to draw.
+   * Returns { rects, subtypes }: how many of each were put right.
+   */
+  function normaliseRects(PDFLib, doc) {
+    const { PDFName, PDFArray, PDFDict, PDFNumber, PDFStream } = PDFLib;
+    let rects = 0, subtypes = 0;
+    const formType = (s) => {
+      if (!(s instanceof PDFStream) || s.dict.has(PDFName.of('Subtype'))) return;
+      s.dict.set(PDFName.of('Subtype'), PDFName.of('Form'));
+      if (!s.dict.has(PDFName.of('Type'))) s.dict.set(PDFName.of('Type'), PDFName.of('XObject'));
+      subtypes++;
+    };
+    for (const page of doc.getPages()) {
+      const annots = page.node.Annots();
+      if (!annots) continue;
+      for (let i = 0; i < annots.size(); i++) {
+        const a = annots.lookupMaybe(i, PDFDict);
+        if (!a) continue;
+        const r = a.lookupMaybe(PDFName.of('Rect'), PDFArray);
+        if (r && r.size() === 4) {
+          const v = [0, 1, 2, 3].map((j) => r.lookup(j, PDFNumber).asNumber());
+          if (v[0] > v[2] || v[1] > v[3]) {
+            a.set(PDFName.of('Rect'), doc.context.obj([Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]));
+            rects++;
+          }
+        }
+        const ap = a.lookupMaybe(PDFName.of('AP'), PDFDict);
+        if (!ap) continue;
+        for (const key of ['N', 'D', 'R']) {
+          const n = ap.lookup(PDFName.of(key));
+          if (n instanceof PDFStream) formType(n);
+          else if (n instanceof PDFDict) for (const [, v] of n.entries()) formType(doc.context.lookup(v));
+        }
+      }
+    }
+    return { rects, subtypes };
+  }
+
+  /**
+   * After flatten(): drop page annotations that point at nothing. pdf-lib 1.17.1 deletes a field's widget objects but,
+   * for a widget kept as a child of its field (every box on TotalEnergies' forms, 18 on British Gas's), removes the
+   * wrong reference from the page, leaving the page listing objects that no longer exist. Readers are meant to treat
+   * those as null; poppler rebuilds the whole cross-reference table instead. Returns how many were dropped.
+   */
+  function dropDeadAnnots(PDFLib, doc) {
+    let n = 0;
+    for (const page of doc.getPages()) {
+      const annots = page.node.Annots();
+      if (!annots) continue;
+      for (let i = annots.size() - 1; i >= 0; i--) {
+        const r = annots.get(i);
+        if (r instanceof PDFLib.PDFRef && doc.context.lookup(r) === undefined) { annots.remove(i); n++; }
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Give a shared field's LOWEST box a field of its own: spec = { field: 'Business Type', name: 'Business Address' }.
+   * UGP's contract made one field of two boxes, so the business type was printed again as the address. The box keeps
+   * its look (its /DA and flags come with it); only its parent changes. False when there is nothing to split.
+   */
+  function splitWidget(PDFLib, doc, spec) {
+    const { PDFName, PDFString, PDFArray, PDFDict, PDFNumber } = PDFLib;
+    let field;
+    try { field = doc.getForm().getField(spec.field); } catch (_) { return false; }
+    const af = field.acroField;
+    const kids = af.dict.lookupMaybe(PDFName.of('Kids'), PDFArray);
+    if (!kids || kids.size() < 2) return false;
+    let at = -1, low = Infinity;
+    for (let i = 0; i < kids.size(); i++) {
+      const w = kids.lookup(i, PDFDict);
+      const r = w.lookup(PDFName.of('Rect'), PDFArray);
+      const y = Math.min(r.lookup(1, PDFNumber).asNumber(), r.lookup(3, PDFNumber).asNumber());
+      if (y < low) { low = y; at = i; }
+    }
+    const ref = kids.get(at), widget = kids.lookup(at, PDFDict);
+    kids.remove(at);
+    const nf = doc.context.obj({ FT: 'Tx', T: PDFString.of(spec.name), Kids: [ref] });
+    for (const k of ['DA', 'Ff', 'Q', 'MaxLen']) {
+      const v = af.dict.get(PDFName.of(k));
+      if (v !== undefined && !widget.has(PDFName.of(k))) nf.set(PDFName.of(k), v);
+    }
+    const nfRef = doc.context.register(nf);
+    widget.set(PDFName.of('Parent'), nfRef);
+    doc.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('Fields'), PDFArray).push(nfRef);
+    return true;
+  }
+
+  /** Fill one loaded document's fields; returns each field's box (for the editor's outline) and what could not be done. */
+  async function fillDoc(PDFLib, doc, fields, values) {
     const acro = doc.getForm();
     const helv = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
     const boxes = [];
@@ -412,7 +933,7 @@
         return { page, x: r.x, y: r.y, w: r.width, h: r.height };
       } catch (_) { return null; }
     };
-    for (const f of form.fields(data)) {
+    for (const f of fields) {
       const v = values[f.id] == null ? '' : String(values[f.id]);
       try {
         if (f.name) {
@@ -423,14 +944,28 @@
           // under 16pt wide. Every other box on both forms is 10–11pt tall and takes 8pt
           // text comfortably; on auto they came out at about 5pt, a business name nobody
           // could read. Height is the wrong test here: the digit boxes are the same height
-          // as the wide ones.
+          // as the wide ones. (20 Dec 2026: a map may name its own size, f.size: the tall
+          // schedule cells on TotalEnergies' form printed "60" 40pt high on auto.)
           const r = rectOf(tf);
           const narrow = r && r.w < 16;
-          let size = f.multiline ? 7.5 : (narrow ? 0 : (r && r.h < 10 ? 7.5 : 8));
+          let size = f.size != null ? f.size : (f.multiline ? 7.5 : (narrow ? 0 : (r && r.h < 10 ? 7.5 : 8)));
           // A value that does not FIT its box at that size shrinks to fit rather than being
           // clipped: EDF's QDSS box is 49pt wide and "C35COMM03" at 8pt lost its last digit.
           // The 4pt allowance is the two 2pt cell paddings pdf-lib draws with.
-          if (size > 0 && r && r.w && v && !f.multiline && helv.widthOfTextAtSize(v, size) > r.w - 4) size = 0;
+          // 20 Dec 2026: but not by auto-size in a box the PDF marks multi-line (every cell of
+          // TotalEnergies' site schedule is): pdf-lib's auto then fits the HEIGHT and an MPRN came
+          // out 29pt high across the next column. Those shrink here, to their widest word.
+          const ml = !!f.multiline || tf.isMultiline();
+          if (size > 0 && r && r.w && v) {
+            if (!ml && helv.widthOfTextAtSize(v, size) > r.w - 4) size = 0;
+            else if (ml) {
+              const widest = Math.max(...v.split('\n').flatMap((l) => l.split(' ')).map((w) => helv.widthOfTextAtSize(w, 1)));
+              while (size > 4 && widest * size > r.w - 4) size -= 0.25;
+            }
+          }
+          // 20 Dec 2026: TotalEnergies' page-3 boxes carry no default appearance, and pdf-lib will not size a box
+          // without one; give it the plain one every other box has (Helvetica, black)
+          if (!tf.acroField.getDefaultAppearance()) tf.acroField.setDefaultAppearance('/Helv 0 Tf 0 g');
           tf.setFontSize(size);
           boxes.push({ id: f.id, ...r });
         } else if (f.chars) {
@@ -441,6 +976,20 @@
             tf.setFontSize(0);
             if (i === 0) boxes.push({ id: f.id, ...rectOf(tf) });
           });
+        } else if (f.digits) {
+          // A price in digit boxes (TotalEnergies): the whole pounds/pence right-aligned before the printed point, the
+          // decimals after it. A value that does not fit is refused out loud, never written short.
+          const names = f.digits.int.concat(f.digits.dec);
+          const split = splitDigits(v, f.digits.int.length, f.digits.dec.length);
+          if (!split) problems.push(`${f.label}: "${v}" does not fit ${f.digits.int.length} digits and ${f.digits.dec.length} decimals, so it is not on the form`);
+          const cells = split ? split.int.concat(split.dec) : [];
+          names.forEach((name, i) => {
+            const tf = acro.getTextField(name);
+            tf.setText(cells[i] || '');
+            tf.setFontSize(0);
+          });
+          const a = rectOf(acro.getTextField(names[0])), b = rectOf(acro.getTextField(names[names.length - 1]));
+          if (a && b) boxes.push({ id: f.id, page: a.page, x: a.x, y: Math.min(a.y, b.y), w: b.x + b.w - a.x, h: Math.max(a.h, b.h) });
         } else if (f.radio) {
           // Options are addressed by POSITION, left to right on the page. pdf-lib names them
           // Choice1, Choice2… in widget order and that order was checked against the widget
@@ -461,9 +1010,7 @@
       }
     }
     acro.updateFieldAppearances(helv);
-    if (opts && opts.flatten) acro.flatten();
-    const bytes = await doc.save({ useObjectStreams: false });
-    return { bytes, boxes, problems };
+    return { boxes, problems };
   }
 
   // ── BG Lite: the spreadsheet, filled surgically ───────────────────────────────────────
@@ -585,9 +1132,12 @@
 
   const api = {
     VERSION, CES, FORMS, FORM_FOR_SUPPLIER, BGL_CELLS,
-    buildContractData, initialValues, fillAcroform, fillBgLiteXlsx, overlayBgLitePdf,
+    buildContractData, buildMultiContractData, initialValues, fillAcroform, fillBgLiteXlsx, overlayBgLitePdf,
+    formFor, templatesFor, labelFor,
     setGeometry: (g) => { BGL_GEOMETRY = g; }, getGeometry: () => BGL_GEOMETRY,
-    _internals: { fmt3, fmt2, fmtInt, pkwh, dateParts, addMonths, mpanParts, splitAddress, setCell, sheetPath, forceRecalc },
+    _internals: { fmt3, fmt2, fmtInt, pkwh, fmtN, dmy, boxNum, splitDigits, joinAddr, isEco, crmFacts, ugpCategory, ugpType,
+                  teScheduleRow, TE_E_DAILY, TE_E_UNIT, TE_G_DAILY, TE_G_UNIT, UGP_SHEET_ROWS, UGP_SHEET_COLS,
+                  dateParts, addMonths, mpanParts, splitAddress, setCell, sheetPath, forceRecalc, normaliseRects, splitWidget, dropDeadAnnots },
   };
   root.PricingContracts = api;
 })(typeof window !== 'undefined' ? window : globalThis);
