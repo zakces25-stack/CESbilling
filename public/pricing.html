@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-20b" />
+  <meta name="build" content="pricing 2026-12-20c" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -1466,8 +1466,8 @@
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
 <script src="/pricing-multisite.js?v=2026-12-20.1"></script>
-<!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate -->
-<script src="/pricing-mfa.js?v=2026-12-18.1"></script>
+<!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate; 20 Dec 2026: + the one-off new password after the code -->
+<script src="/pricing-mfa.js?v=2026-12-20.1"></script>
 <script src="/pricing-enquiry.js?v=2026-12-18.1"></script>
 <script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
 <script>
@@ -1800,6 +1800,8 @@ async function afterSignIn() {
   }
   // 18 Dec 2026 (ISDP audit H3): the emailed sign-in code. Nothing below runs until this session has passed it.
   // The rule is on the server (mfa-email, mfa_session_ok); this only draws the step. No module, no desk.
+  // 20 Dec 2026 (Zak): the same gate then asks for a new password (8+ characters, a symbol, typed twice) from any
+  // login that has not set one since the rule came in (pricing-password, mfa_password_due). Still nothing below runs.
   if (!window.CesMfa) return fail($('loginErr'), 'The sign-in code step did not load, so the desk cannot open. Hold Shift and reload the page.');
   if (!(await CesMfa.gate(sb, me, { signOut: () => { SELF_SIGNOUT = true; sb.auth.signOut({ scope: 'local' }).then(() => { location.href = '/pricing.html'; }); } }))) return;
   // 15 Dec 2026: back in after another page signed this browser out. The same person carries on where they were (the

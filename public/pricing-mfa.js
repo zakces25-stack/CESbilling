@@ -8,17 +8,30 @@
  * (mfa_session_ok): the ECOES / Xoserve gate always asks it, the pricing engine once mfa_settings.enforce is on.
  * This file only draws the step. If it fails to load, pricing.html refuses to start the desk.
  *
+ * 20 Dec 2026 (Zak): THE NEW PASSWORD. Straight after the 6-digit code (or a remembered device), a login that has not
+ * set a new password since the rule came in (mfa_settings.password_change_from) chooses one before the desk opens:
+ * at least 8 characters with at least one symbol, typed twice, then Confirm. The database says who must
+ * (mfa_password_status); the edge function pricing-password enforces the rule and makes the change through Supabase
+ * Auth as the person (it refuses the old password, keeps this session, signs the login out everywhere else). The
+ * database also refuses the pricing engine to any session that passed the code after the rule came in until the
+ * new password is set, so skipping this step in the browser gets nobody anywhere.
+ *
  * API:  CesMfa.gate(sb, me)   -> Promise<boolean>   true once this session is verified (or the server says the
- *                                                    step is switched off); false if the person signs out instead
+ *                                                    step is switched off) and any new password is set; false if
+ *                                                    the person signs out instead
  *       CesMfa.manage(sb, me) -> opens "Sign-in codes": your address, remembered devices, and for portal admins
  *                                everybody's set-up with a reset button
  * Everything it draws sits under .mfa-root, because pricing.html styles every label and input on the page.
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-18.1';
+  var VERSION = '2026-12-20.1';
   var STORE = 'ces-mfa-device';
   var FN = 'mfa-email';
+  var PW_FN = 'pricing-password';
+  // 20 Dec 2026: the new password's rule. pricing-password enforces the same on the server, in the same words.
+  var PW_MIN = 8, PW_MAX_BYTES = 72;
+  var POUND = String.fromCharCode(163);
 
   var CSS = ''
     + '.mfa-root{position:fixed;inset:0;z-index:6000;display:flex;align-items:flex-start;justify-content:center;overflow:auto;'
@@ -53,7 +66,17 @@
     + '.mfa-root th{text-align:left;padding:7px 8px;border-bottom:2px solid #d5dce6;color:#3b4a57;font-weight:700;text-transform:none;letter-spacing:0}'
     + '.mfa-root td{padding:7px 8px;border-bottom:1px solid #e9edf3;vertical-align:middle;color:#16242c}'
     + '.mfa-scroll{max-height:46vh;overflow:auto;border:1px solid #e1e6ee;border-radius:9px}'
-    + '.mfa-mute{color:#5c6b73}';
+    + '.mfa-mute{color:#5c6b73}'
+    + '.mfa-root label.mfa-lab.mfa-gap{margin-top:14px}'
+    + '.mfa-root input.mfa-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}'
+    + '.mfa-rules{list-style:none;margin:14px 0 0;padding:0;font-size:13.5px;color:#3b4a57}'
+    + '.mfa-rules li{display:flex;align-items:center;gap:9px;margin:0 0 7px;line-height:1.35}'
+    + '.mfa-tick{flex:none;position:relative;width:17px;height:17px;border-radius:50%;border:2px solid #8794a4;background:#fff}'
+    + '.mfa-rules li.ok{color:#12582a}'
+    + '.mfa-rules li.ok .mfa-tick{border-color:#1a7f3c;background:#1a7f3c}'
+    + '.mfa-rules li.ok .mfa-tick:after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid #fff;'
+    + 'border-width:0 2px 2px 0;transform:rotate(45deg)}'
+    + '.mfa-hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}';
 
   function addCss() {
     if (document.getElementById('mfaCss')) return;
@@ -89,17 +112,50 @@
     return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   }
 
-  /** One call to the edge function. supabase-js hides a refusal's words in error.context, so read them out. */
-  async function call(sb, body) {
-    var r = await sb.functions.invoke(FN, { body: body });
+  /** One call to an edge function (mfa-email unless named). supabase-js hides a refusal's words in error.context,
+   *  so read them out; the whole reply rides along as e.info (pricing-password flags reauth, need_current, same). */
+  async function call(sb, body, fn) {
+    var r = await sb.functions.invoke(fn || FN, { body: body });
     if (r.error) {
-      var msg = 'The sign-in code service did not answer. Check your connection and try again.', status = 0;
+      var msg = fn === PW_FN ? 'The password service did not answer. Check your connection and try again.'
+        : 'The sign-in code service did not answer. Check your connection and try again.', status = 0, j = null;
       try {
         status = (r.error.context && r.error.context.status) || 0;
-        var j = await r.error.context.json();
+        j = await r.error.context.json();
         if (j && j.error) msg = j.error;
       } catch (_) { /* keep the plain words */ }
-      var e = new Error(msg); e.status = status; throw e;
+      var e = new Error(msg); e.status = status; e.info = j || {}; throw e;
+    }
+    return r.data || {};
+  }
+
+  /** 20 Dec 2026: the new password's rule, checked as the person types. Characters are counted the way Supabase
+   *  Auth counts them (an emoji is one); a symbol is anything that is not a letter, a digit or a space. */
+  function pwCheck(a, b) {
+    a = String(a == null ? '' : a); b = String(b == null ? '' : b);
+    var bytes = 0;
+    try { bytes = new TextEncoder().encode(a).length; } catch (_) { bytes = a.length; }
+    return { len: Array.from(a).length >= PW_MIN, sym: /[^\p{L}\p{N}\s]/u.test(a), same: a !== '' && a === b, bytes: bytes };
+  }
+  /** The first thing wrong, in the server's words, and which box to go back to. null = fine. */
+  function pwProblem(a, b) {
+    var c = pwCheck(a, b);
+    if (!a) return { text: 'Type a new password.', box: 1 };
+    if (!c.len) return { text: 'The new password needs at least ' + PW_MIN + ' characters.', box: 1 };
+    if (!c.sym) return { text: 'The new password needs at least one symbol, such as ! ' + POUND + ' $ % & * ? @ or #.', box: 1 };
+    if (c.bytes > PW_MAX_BYTES) return { text: 'That password is too long. Use ' + PW_MAX_BYTES + ' characters or fewer.', box: 1 };
+    if (!c.same) return { text: 'The two passwords are not the same. Type the new password again in both boxes.', box: 2 };
+    return null;
+  }
+  /** Must this login set a new password now? The database decides (mfa_password_status, migration 20261220_01).
+   *  No such function on the server = the rule is not installed there, so nothing is due. Any other failure throws:
+   *  the desk does not open on a guess. */
+  async function pwStatus(sb) {
+    var r = await sb.rpc('mfa_password_status');
+    if (r.error) {
+      if (r.error.code === 'PGRST202') { console.warn('mfa_password_status is not on the server yet: no new password asked for'); return { due: false }; }
+      var e = new Error('Could not check whether this login needs a new password. Check your connection and try again.');
+      e.status = r.error.code; throw e;
     }
     return r.data || {};
   }
@@ -180,7 +236,7 @@
           try {
             var out = await call(sb, { action: kind === 'enrol' ? 'enrol_verify' : 'verify', code: code, remember: remember.checked, label: deviceLabel() });
             if (out.device && out.device.token) keepDevice(uid, out.device.token);
-            done(true);
+            afterCode();
           } catch (e) {
             busy(go, false);
             note(ui.card, 'err', e.message);
@@ -250,10 +306,131 @@
         ]);
       }
 
+      // 20 Dec 2026 (Zak): the new password comes straight after the code is confirmed (or a remembered device lets
+      // this browser skip the code). Only a login the database says must (mfa_password_status) sees it.
+      async function afterCode() {
+        var pw;
+        try { pw = await pwStatus(sb); }
+        catch (e) { return failedPw(e); }
+        if (pw && pw.due === true) return passwordStep();
+        done(true);
+      }
+      function failedPw(e) {
+        draw([
+          h('h2', { id: 'mfaTitle', text: 'New password' }),
+          h('p', { text: 'Your sign-in code was accepted.' }),
+          h('div', { class: 'mfa-err', role: 'alert', text: e.message }),
+          h('div', { class: 'mfa-row' }, [h('button', { class: 'mfa-btn', type: 'button', id: 'mfaPwRetry', text: 'Try again', on: { click: afterCode } })]),
+        ]);
+      }
+      function loginName() {
+        var e = String((me && me.email) || '');
+        return e.indexOf('@') > 0 ? e.slice(0, e.indexOf('@')) : '';
+      }
+      function ruleItem(id, words) {
+        return h('li', { id: id }, [h('span', { class: 'mfa-tick', 'aria-hidden': 'true' }), h('span', { text: words }),
+          h('span', { class: 'mfa-hide', text: ': not yet' })]);
+      }
+      function mark(li, good) {
+        li.classList.toggle('ok', !!good);
+        li.lastChild.textContent = good ? ': done' : ': not yet';
+      }
+
+      function passwordStep() {
+        var who = loginName();
+        var form = h('form', { id: 'mfaPwForm', novalidate: true });
+        // The login name, hidden, so a password manager files the new password under the right login.
+        var userBox = who ? h('input', { class: 'mfa-sr', type: 'text', name: 'username', autocomplete: 'username', value: who,
+          readonly: true, tabindex: '-1', 'aria-hidden': 'true' }) : null;
+        var first = h('label', { class: 'mfa-lab', for: 'mfaPw1', text: 'New password' });
+        var p1 = h('input', { class: 'mfa-in', id: 'mfaPw1', name: 'new-password', type: 'password', autocomplete: 'new-password',
+          spellcheck: 'false', 'aria-describedby': 'mfaPwRules' });
+        var p2 = h('input', { class: 'mfa-in', id: 'mfaPw2', name: 'confirm-password', type: 'password', autocomplete: 'new-password',
+          spellcheck: 'false' });
+        var show = h('input', { type: 'checkbox', id: 'mfaPwShow' });
+        var rLen = ruleItem('mfaRuleLen', 'At least ' + PW_MIN + ' characters');
+        var rSym = ruleItem('mfaRuleSym', 'At least one symbol, such as ! ' + POUND + ' $ % & * ? @ #');
+        var rSame = ruleItem('mfaRuleSame', 'Both boxes the same');
+        var go = h('button', { class: 'mfa-btn', type: 'submit', id: 'mfaPwGo', text: 'Confirm new password' });
+        var cur = null;
+        function refresh() { var c = pwCheck(p1.value, p2.value); mark(rLen, c.len); mark(rSym, c.sym); mark(rSame, c.same); }
+        function addCurrent() {
+          // Only when Supabase Auth is set to want it (Authentication settings): then ask, above the new one.
+          cur = h('input', { class: 'mfa-in', id: 'mfaPwCur', name: 'current-password', type: show.checked ? 'text' : 'password',
+            autocomplete: 'current-password' });
+          form.insertBefore(h('label', { class: 'mfa-lab', for: 'mfaPwCur', text: 'Your current password' }), first);
+          form.insertBefore(cur, first);
+          first.classList.add('mfa-gap');
+        }
+        p1.addEventListener('input', refresh);
+        p2.addEventListener('input', refresh);
+        show.addEventListener('change', function () {
+          var t = show.checked ? 'text' : 'password';
+          p1.type = t; p2.type = t; if (cur) cur.type = t;
+        });
+        form.addEventListener('submit', async function (ev) {
+          ev.preventDefault();
+          if (go.disabled) return;
+          var bad = pwProblem(p1.value, p2.value);
+          if (bad) { note(ui.card, 'err', bad.text); (bad.box === 2 ? p2 : p1).focus(); return; }
+          if (cur && !cur.value) { note(ui.card, 'err', 'Type your current password as well.'); cur.focus(); return; }
+          note(ui.card, '', '');
+          busy(go, true, 'Saving...');
+          try {
+            var body = { action: 'set', password: p1.value, confirm: p2.value };
+            if (cur) body.current_password = cur.value;
+            await call(sb, body, PW_FN);
+            p1.value = ''; p2.value = ''; if (cur) cur.value = '';
+            doneStep();
+          } catch (e) {
+            busy(go, false);
+            var info = e.info || {};
+            if (info.reauth) return reauthStep(e.message);
+            if (info.need_current && !cur) addCurrent();
+            note(ui.card, 'err', e.message);
+            if (info.need_current) { cur.select(); cur.focus(); }
+            else { p1.select(); p1.focus(); }
+          }
+        });
+        [userBox, first, p1, h('label', { class: 'mfa-lab mfa-gap', for: 'mfaPw2', text: 'Type the new password again' }), p2,
+          h('label', { class: 'mfa-check', for: 'mfaPwShow' }, [show, 'Show passwords']),
+          h('ul', { class: 'mfa-rules', id: 'mfaPwRules' }, [rLen, rSym, rSame]),
+          h('div', { class: 'mfa-row' }, [go])].forEach(function (k) { if (k) form.appendChild(k); });
+        draw([
+          h('h2', { id: 'mfaTitle', text: 'Choose a new password' }),
+          h('p', { text: 'One more step before the pricing portal opens: set a new password for this login. You only do this once.' }),
+          h('p', { class: 'mfa-mute', style: 'font-size:13px', text: 'It becomes the password for every CES portal you sign in to as '
+            + (who ? '"' + who + '"' : 'this login') + ', and anywhere else this login is signed in will be signed out.' }),
+          form,
+        ]);
+        refresh();
+      }
+
+      function doneStep() {
+        var go = h('button', { class: 'mfa-btn', type: 'button', id: 'mfaPwDone', text: 'Open the pricing portal' });
+        go.addEventListener('click', function () { done(true); });
+        draw([
+          h('h2', { id: 'mfaTitle', text: 'Password changed' }),
+          h('div', { class: 'mfa-ok', role: 'status', style: 'margin:0', text: 'Your new password is set. Use it from now on, for every CES portal you sign in to with this login.' }),
+          h('p', { style: 'margin:14px 0 0', text: 'Anywhere else this login was signed in has been signed out.' }),
+          h('div', { class: 'mfa-row' }, [go]),
+        ]);
+      }
+
+      function reauthStep(msg) {
+        var go = h('button', { class: 'mfa-btn', type: 'button', id: 'mfaPwReauth', text: 'Sign in again' });
+        go.addEventListener('click', function () { if (typeof opts.signOut === 'function') opts.signOut(); done(false); });
+        draw([
+          h('h2', { id: 'mfaTitle', text: 'Sign in again first' }),
+          h('p', { text: msg }),
+          h('div', { class: 'mfa-row' }, [go]),
+        ]);
+      }
+
       async function start() {
         try { st = await call(sb, { action: 'status', device: deviceFor(uid) }); }
         catch (e) { return failed(e, start); }
-        if (st.verified) return done(true);
+        if (st.verified) return afterCode();
         if (deviceFor(uid)) dropDevice(uid);          // the token we held was not accepted: expired, forgotten or reset
         if (st.required === false) { console.warn('sign-in codes are switched off on the server (mfa_settings.ui_required)'); return done(true); }
         if (st.enrolled) challengeStep(); else enrolStep();
@@ -311,6 +488,8 @@
           pb.appendChild(h('tr', null, [
             h('td', { text: (p.name || p.login) + (p.banned ? ' (login disabled)' : '') }), h('td', { class: 'mfa-mute', text: p.login }),
             h('td', { text: p.email || 'not set up yet' }), h('td', { text: p.devices ? p.devices + ' remembered' : '' }),
+            // 20 Dec 2026: who has set the new password (mfa_admin_overview, migration 20261220_01)
+            h('td', { text: p.password_due === true ? 'not yet' : (p.password_changed_at ? 'set ' + when(p.password_changed_at) : '') }),
             h('td', null, [p.email ? h('button', { class: 'mfa-link', type: 'button', text: 'Reset', on: { click: async function () {
               if (!root.confirm('Reset sign-in codes for ' + (p.name || p.login) + '? They will choose a mailbox again the next time they sign in, and their remembered devices are forgotten.')) return;
               try { await call(sb, { action: 'admin_reset', user_id: p.user_id }); people = (await call(sb, { action: 'admin_list' })).people || []; paint('Reset. ' + (p.name || p.login) + ' sets up again at the next sign-in.'); }
@@ -318,7 +497,7 @@
             } } }) : null]),
           ]));
         });
-        ui.card.appendChild(h('div', { class: 'mfa-scroll' }, [h('table', null, [h('thead', null, [h('tr', null, [h('th', { text: 'Person' }), h('th', { text: 'Login' }), h('th', { text: 'Codes go to' }), h('th', { text: 'Devices' }), h('th', { text: '' })])]), pb])]));
+        ui.card.appendChild(h('div', { class: 'mfa-scroll' }, [h('table', null, [h('thead', null, [h('tr', null, [h('th', { text: 'Person' }), h('th', { text: 'Login' }), h('th', { text: 'Codes go to' }), h('th', { text: 'Devices' }), h('th', { text: 'New password' }), h('th', { text: '' })])]), pb])]));
       }
       ui.card.appendChild(h('div', { class: 'mfa-foot' }, [closeBtn(), h('span', { class: 'mfa-mute', style: 'font-size:12.5px', text: 'Sign-in codes ' + VERSION })]));
       if (msg) note(ui.card, 'ok', msg);
@@ -326,5 +505,5 @@
     paint();
   }
 
-  root.CesMfa = { VERSION: VERSION, gate: gate, manage: manage, _deviceFor: deviceFor };
+  root.CesMfa = { VERSION: VERSION, gate: gate, manage: manage, _deviceFor: deviceFor, _pwCheck: pwCheck, _pwProblem: pwProblem };
 })(window);
