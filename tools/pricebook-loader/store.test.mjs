@@ -126,3 +126,26 @@ test('storage: the receipt copy is gzipped into pricebook-files', async () => {
   const up = calls.find((c) => c.path.includes('/storage/v1/object/pricebook-files/u1/book.csv.gz'));
   assert.ok(up, 'uploaded to pricebook-files');
 });
+
+test('rowsBySaleType: three HEAD counts on the upload, no rows sent (British Gas V320 split books)', async () => {
+  const counts = { acquisition: 33408, renewal: 66816, any: 0 };
+  // recorder() cannot set Content-Range, which is where PostgREST puts a HEAD count, so this fetch does.
+  const calls2 = [];
+  const fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    calls2.push({ method: (init.method || 'GET').toUpperCase(), path: url.pathname, query: Object.fromEntries(url.searchParams), headers: init.headers });
+    const t = String(url.searchParams.get('sale_type') || '').replace(/^eq\./, '');
+    return new Response(null, { status: 200, headers: { 'content-range': `*/${counts[t]}` } });
+  };
+  const sb2 = createClient('https://example.supabase.co', 'service-key-for-tests', { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch } });
+  const store = createStore(sb2, { now: () => NOW });
+  assert.deepEqual(await store.rowsBySaleType('v319'), counts);
+  assert.equal(calls2.length, 3);
+  for (const c of calls2) {
+    assert.equal(c.method, 'HEAD');
+    assert.equal(c.path, '/rest/v1/pricebook_rates');
+    assert.equal(c.query.upload_id, 'eq.v319');
+    assert.match(String(c.headers && (c.headers.Prefer || c.headers.prefer || (c.headers.get && c.headers.get('Prefer'))) || ''), /count=exact/);
+  }
+  assert.deepEqual(calls2.map((c) => c.query.sale_type), ['eq.acquisition', 'eq.renewal', 'eq.any']);
+});

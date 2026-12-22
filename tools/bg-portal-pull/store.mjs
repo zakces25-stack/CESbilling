@@ -74,6 +74,13 @@ export function createStore(sb) {
       } catch (_) { return false; }
     },
 
+    /** Dedupe keys of the new-kind alerts already queued, so each new kind of document is told once. */
+    async newKindKeys() {
+      const r = await rows(sb.from('pricebook_alerts').select('dedupe_key').eq('source', 'bgportal')
+        .like('dedupe_key', 'bgportal:new-family:%').limit(1000), 'reading the earlier new-kind alerts');
+      return r.map((x) => x.dedupe_key);
+    },
+
     /** One email per outcome per UK day: the unique dedupe_key turns a second alert into a no-op. */
     async alert(subject, body, dedupeKey) {
       const { error } = await sb.from('pricebook_alerts').insert({ source: 'bgportal', subject, body, dedupe_key: dedupeKey });

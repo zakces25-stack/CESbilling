@@ -27,7 +27,10 @@ next run).
    newer book already live, parse, nothing parsed, past its own end date.
 4. It then compares the book with the one it would replace: share of rows refused, row count (more
    than 20% different holds it), and the median electricity rate, gas rate and standing charge (more
-   than 25% different holds it).
+   than 25% different holds it). Like for like: a split acquisition or renewal book is counted against
+   that sale type's rows in a combined book it replaces, a combined book against the split books
+   together, and the second half of a split pair (whose slot the first half has just emptied) against
+   the first half's refused share and medians (British Gas V320, 22 Dec 2026).
 5. It stores the receipt copy, inserts the rates, goes live, and deletes the replaced book's rates
    straight away, as the desk does.
 

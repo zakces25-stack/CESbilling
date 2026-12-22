@@ -11,12 +11,17 @@ Every run, this:
 1. Signs in to the portal in a headless Chromium with the BG login held in two GitHub secrets.
 2. Opens Documents, picks the "Energy Quote Tools & Flatfiles" folder and reads every document in it
    (the page shows 10 at a time; it reads all of them).
-3. Keeps only the books the desk loads (`bgportal_files`, by default the five `Standard_*` books:
-   Standard_Elec and Standard_Gas Acq / Ren, with and without DSC), the newest version of each, and
-   drops any it already has:
+3. Keeps only the books the desk loads (`bgportal_files`, by default the `Standard_*` books:
+   Standard_Elec, or Standard_Elec_Acq and Standard_Elec_Ren as British Gas post it from V320, and
+   Standard_Gas Acq / Ren, with and without DSC), the newest version of each, and drops any it
+   already has:
    - collected from the portal before (pricebook_inbox),
    - loaded on the desk since BG posted it (pricebook_uploads, any person or the loader),
    - older than the British Gas book that is live for that product.
+   Any document that is neither a book it loads nor a kind CES leaves alone (`bgportal_known`: the
+   Natural REGO and Carbon Neutral books and the broker quote tools) is a NEW kind of book: one alert
+   email per new kind, nothing downloaded. V320 split the electricity book in two on 18 Dec 2026 and
+   nobody heard for four days; Fixed Essentials Complete and Fixed Lock books arrive on 18 Jan 2027.
 4. Downloads each with the signed-in session, checks it really is an Excel file, and puts it in the
    pricing mailbox store exactly as if it had been emailed: the `pricebook-inbox` bucket plus a
    `pricebook_inbox` row (supplier `british_gas`, sender "BG partner portal").
@@ -62,6 +67,7 @@ Locally, with Node 22: `npm ci` in this folder, `npx playwright install chromium
 | Outcome | Meaning | Email |
 |---|---|---|
 | ok | New books stored for the loader (a note lists them; any that failed are emailed) | only for failures |
+| (any) | A new kind of book is on the portal: the note ends "New kinds of book on the portal (alerted): ..." | yes, once per new kind |
 | nothing_new | Signed in, nothing new to collect | no |
 | dry_run | A dry run | no |
 | disabled | `bgportal_enabled` is false | no |
@@ -80,7 +86,8 @@ login_failed down also turns the GitHub run red.
 |---|---|---|
 | `bgportal_enabled` | `true` | `false` stops it (runs still start and stop at once) |
 | `bgportal_folder_id` | `00l0g000001UxTlAAK` | the "Energy Quote Tools & Flatfiles" folder |
-| `bgportal_files` | `^Standard_(Elec\|Gas_(Acq\|Ren)(_DSC)?)_V\d+(_V\d+)?\.xlsx$` | which documents to take (a pattern, any case) |
+| `bgportal_files` | `^Standard_(Elec(_(Acq\|Ren))?\|Gas_(Acq\|Ren)(_DSC)?)_V\d+(_V\d+)?\.xlsx$` | which documents to take (a pattern, any case) |
+| `bgportal_known` | `^(Natural[ _]?REGO_Elec(_(Acq\|Ren))?\|Gas[ _]?Carbon[ _]?Neutral_Gas_(Acq\|Ren)(_DSC)?\|BGB_(Gas\|Elec)_Broker_Tool)_V\d+(_V\d+)?\.[A-Za-z0-9]+$` | documents CES knows about and does not take; anything matching neither pattern is alerted once as a new kind |
 | `bgportal_hold_until_monday` | `false` | `true` makes each new book wait in the mailbox until 00:00 on the Monday after BG posted it |
 
 With `bgportal_hold_until_monday` off (the default) a book posted on Friday loads on Friday, which is

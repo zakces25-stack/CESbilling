@@ -389,11 +389,23 @@ async function processItem(d, ctx, it) {
     return;
   }
 
-  // The autoload's comparison with the book this one would replace.
+  // The autoload's comparison with the book this one would replace, like for like: a split
+  // acquisition or renewal book is measured against that sale type's rows in a combined book
+  // (British Gas V320, 22 Dec 2026), and a combined book against the split books together.
   const prev = L.previousBook(live, p);
-  const prevMed = prev ? await d.store.medians(prev.id) : null;
+  const slot = L.slotOf(live, p);
+  const counts = {};
+  for (const u of slot) {
+    if (!L.needsSaleTypeCounts(u, p)) continue;
+    try { counts[u.id] = await d.store.rowsBySaleType(u.id); } catch (_) { /* whole book: can only hold more */ }
+  }
+  const siblings = L.siblingBooks(live, p);
+  const cmp = L.comparableBook(slot, p, counts, siblings);
+  // Medians against the book it replaces, else against the other half of a split pair.
+  const medBook = prev || siblings.sort((x, y) => L.receivedMs(y) - L.receivedMs(x))[0] || null;
+  const prevMed = medBook ? await d.store.medians(medBook.id) : null;
   // No file name in the reason: the settle step puts the name in front of every item's message.
-  const problem = L.sanityProblem('', n, refused, prev, prevMed, L.bookMedians(parsed.rows), limits);
+  const problem = L.sanityProblem('', n, refused, cmp, prevMed, L.bookMedians(parsed.rows), limits);
   if (problem) return hold(problem);
 
   if (dry) {

@@ -11,9 +11,11 @@
 //      bgportal_files, bgportal_hold_until_monday).
 //   2. Signs in to https://bgbpartnerportal.my.site.com in a headless Chromium, opens Documents, picks
 //      the "Energy Quote Tools & Flatfiles" folder and reads every document in it.
-//   3. Keeps the books the desk loads (bgportal_files: the five Standard_* books), the newest version of
+//   3. Keeps the books the desk loads (bgportal_files: the Standard_* books), the newest version of
 //      each, and drops any it already has: collected before (pricebook_inbox), loaded on the desk since
-//      BG posted it (pricebook_uploads), or older than the book that is live.
+//      BG posted it (pricebook_uploads), or older than the book that is live. A document that is neither
+//      a book it loads nor one CES leaves alone (bgportal_known) is a new kind of book: ONE alert per new
+//      kind (22 Dec 2026, after the V320 electricity split went unnoticed for four days).
 //   4. Downloads each one with the signed-in session, checks it really is an xlsx, and puts it in the
 //      pricing mailbox store exactly as if it had been emailed: the pricebook-inbox bucket plus a
 //      pricebook_inbox row (supplier british_gas). The pricebook loader then loads it with the desk's
@@ -103,11 +105,29 @@ export async function runPull(d) {
     res.filesSeen = rows.length;
     say(`${rows.length} documents in ${listing.folderLabel || 'the folder'} (read via ${listing.how || 'the page'})`);
 
+    // New kinds of book. Never stops the run: the books the desk does load still come in.
+    let kindsNote = '';
+    try {
+      const unknown = L.unknownKinds(rows, settings);
+      for (const k of unknown) say(`${k.name}: not collected, not a kind of book the desk knows (${k.kind})`);
+      if (unknown.length) {
+        const told = L.kindsInKeys(await d.store.newKindKeys());
+        const fresh = unknown.filter((k) => !told.has(k.kind));
+        res.newKinds = fresh.map((k) => k.name);
+        if (fresh.length && !dry) {
+          const a = L.newKindAlert(fresh, runUrl(env));
+          const queued = await d.store.alert(a.subject, a.body, a.dedupeKey);
+          say(queued ? `Alert queued: ${a.subject}` : 'New-kind alert already queued, not sent again.');
+        }
+        if (fresh.length) kindsNote = ` New kinds of book on the portal${dry ? '' : ' (alerted)'}: ${fresh.map((k) => k.name).join(', ')}.`;
+      }
+    } catch (e) { say(`Could not check for new kinds of book: ${e.message}`); }
+
     const uploads = await d.store.bgUploads();
     const first = L.chooseFiles(rows, settings, { uploads, collected: new Set() });
     const collected = await d.store.collectedDocIds(first.candidates.map((r) => r.docId));
     const { candidates, wanted, skipped } = L.chooseFiles(rows, settings, { uploads, collected });
-    if (!candidates.length) return await finish('layout_changed', `no document in the folder matches bgportal_files (${settings.filesRe.source})`);
+    if (!candidates.length) return await finish('layout_changed', `no document in the folder matches bgportal_files (${settings.filesRe.source})${kindsNote}`);
     for (const s of skipped) {
       res.files.push({ name: s.row.name, lastModified: s.row.lastModified, outcome: 'skipped', note: s.why });
       say(`${s.row.name}: skipped, ${s.why}`);
@@ -170,12 +190,12 @@ export async function runPull(d) {
     }
     if (dry) {
       const n = res.files.filter((x) => x.outcome === 'would collect').length;
-      return await finish('dry_run', n ? `would collect ${n}: ${res.files.filter((x) => x.outcome === 'would collect').map((x) => x.name).join(', ')}` : 'nothing new to collect');
+      return await finish('dry_run', (n ? `would collect ${n}: ${res.files.filter((x) => x.outcome === 'would collect').map((x) => x.name).join(', ')}` : 'nothing new to collect') + kindsNote);
     }
     if (res.newFiles) {
-      return await finish('ok', `collected ${res.files.filter((x) => x.outcome === 'collected').map((x) => x.name).join(', ')}`);
+      return await finish('ok', `collected ${res.files.filter((x) => x.outcome === 'collected').map((x) => x.name).join(', ')}${kindsNote}`);
     }
-    return await finish('nothing_new', candidates.length ? `newest: ${candidates.map((c) => c.name).join(', ')}` : '');
+    return await finish('nothing_new', (candidates.length ? `newest: ${candidates.map((c) => c.name).join(', ')}` : '') + kindsNote);
   } catch (e) {
     return await finish('failed', String(e && e.message || e));
   } finally {

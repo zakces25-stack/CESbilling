@@ -101,6 +101,72 @@ test('sanityProblem: refused share is measured against the book it replaces', ()
   assert.equal(L.sanityProblem('x.csv', 700, 0, prev, { elec_rate: 20 }, { elec_rate: 26 }, loose), null);
 });
 
+test('comparableBook: a split British Gas book is measured against the same sale type in the combined one (V319 -> V320)', () => {
+  const lim = L.limitsFrom({});
+  // The live book on 22 Dec 2026: Standard_Elec_V319, one acquisition + renewal book (measured).
+  const v319 = { id: 'v319', sale_scope: 'any', rows_loaded: 100224, rows_refused: 156096, source_filename: 'Standard_Elec_V319.xlsx' };
+  const counts = { v319: { acquisition: 33408, renewal: 66816, any: 0 } };
+  const acq = { product_key: 'standard', fuel: 'electricity', sale_scope: 'acquisition' };
+  const ren = { product_key: 'standard', fuel: 'electricity', sale_scope: 'renewal' };
+  const anyP = { product_key: 'standard', fuel: 'electricity', sale_scope: 'any' };
+  assert.equal(L.needsSaleTypeCounts(v319, acq), true);
+  assert.equal(L.needsSaleTypeCounts(v319, anyP), false);
+  assert.equal(L.needsSaleTypeCounts({ sale_scope: 'acquisition' }, acq), false);
+
+  // Standard_Elec_Acq_V320 parsed 33,408 rows and refused 52,032; Standard_Elec_Ren_V320 66,816 and 104,064 (measured).
+  const cA = L.comparableBook([v319], acq, counts);
+  assert.deepEqual(cA, { rows_loaded: 33408, rows_refused: 52032, what: 'acquisition rows in the book it would replace' });
+  assert.equal(L.sanityProblem('', 33408, 52032, cA, { elec_rate: 31, standing: 70 }, { elec_rate: 30.26, standing: 70 }, lim), null);
+  const cR = L.comparableBook([v319], ren, counts);
+  assert.deepEqual(cR, { rows_loaded: 66816, rows_refused: 104064, what: 'renewal rows in the book it would replace' });
+  assert.equal(L.sanityProblem('', 66816, 104064, cR, { elec_rate: 31, standing: 70 }, { elec_rate: 31.3, standing: 70 }, lim), null);
+
+  // What the loader did before: the whole combined book, so both halves were held.
+  assert.match(L.sanityProblem('', 33408, 52032, v319, null, {}, lim), /33408 rows, against 100224 in the book it would replace/);
+  assert.match(L.sanityProblem('', 66816, 104064, v319, null, {}, lim), /66816 rows, against 100224/);
+  // No counts (the count query failed): falls back to the whole book, which holds.
+  assert.match(L.sanityProblem('', 33408, 52032, L.comparableBook([v319], acq, {}), null, {}, lim), /against 100224 in the book it would replace/);
+
+  // A genuinely short split book is still held, and says what it was measured against.
+  assert.match(L.sanityProblem('', 20000, 31000, cA, null, {}, lim), /20000 rows, against 33408 acquisition rows in the book it would replace/);
+  // A jump in the refused share is still held.
+  assert.match(L.sanityProblem('', 33408, 120000, cA, null, {}, lim), /120000 of 153408 rows refused/);
+
+  // The other way round: one combined book replacing the two split ones is measured against both.
+  const split = [
+    { id: 'a', sale_scope: 'acquisition', rows_loaded: 33408, rows_refused: 52032 },
+    { id: 'r', sale_scope: 'renewal', rows_loaded: 66816, rows_refused: 104064 },
+  ];
+  const cAny = L.comparableBook(split, anyP, {});
+  assert.deepEqual(cAny, { rows_loaded: 100224, rows_refused: 156096, what: 'in the 2 books it would replace' });
+  assert.equal(L.sanityProblem('', 100224, 156096, cAny, null, {}, lim), null);
+
+  // Same scope: exactly the old comparison.
+  assert.deepEqual(L.comparableBook([{ id: 'x', sale_scope: 'acquisition', rows_loaded: 1000, rows_refused: 10 }], acq, {}),
+    { rows_loaded: 1000, rows_refused: 10, what: 'in the book it would replace' });
+  // Nothing live, or a live book with no row count: nothing to compare with.
+  assert.equal(L.comparableBook([], acq, {}), null);
+  assert.equal(L.comparableBook([{ id: 'z', sale_scope: 'any', rows_loaded: null }], acq, {}), null);
+
+  // The second half of the pair: the first already replaced V319, so this one's slot is empty. Its
+  // refused share is measured against the half that is live, not the 2% floor of a first-ever book.
+  const renLive = { id: 'r', fuel: 'electricity', sale_scope: 'renewal', rows_loaded: 66816, rows_refused: 104064, source_received_at: '2026-12-22T09:10:05Z' };
+  const gasLive = { id: 'g', fuel: 'gas', sale_scope: 'acquisition', rows_loaded: 2112, rows_refused: 0, source_received_at: '2026-12-22T09:10:09Z' };
+  const acqE = { ...acq };
+  assert.deepEqual(L.slotOf([renLive, gasLive], acqE), []);
+  assert.deepEqual(L.siblingBooks([renLive, gasLive], acqE).map((u) => u.id), ['r'], 'same product, same fuel, other sale type');
+  const sib = L.comparableBook([], acqE, {}, L.siblingBooks([renLive, gasLive], acqE));
+  assert.equal(sib.rows_loaded, null);
+  assert.ok(Math.abs(sib.refused_share - 104064 / 170880) < 1e-12);
+  assert.equal(L.sanityProblem('', 33408, 52032, sib, { elec_rate: 31.3, standing: 70 }, { elec_rate: 30.26, standing: 70 }, lim), null);
+  // Without the other half it is a first-ever book, held on the 2% floor as before.
+  assert.match(L.sanityProblem('', 33408, 52032, L.comparableBook([], acqE, {}, []), null, {}, lim), /52032 of 85440 rows refused$/);
+  // The share and the medians still bite against the other half.
+  assert.match(L.sanityProblem('', 33408, 120000, sib, null, {}, lim), /120000 of 153408 rows refused \(78\.2%, against 60\.9% in the other live book of this product\)/);
+  assert.match(L.sanityProblem('', 33408, 52032, sib, { elec_rate: 31.3 }, { elec_rate: 3026 }, lim),
+    /median electricity rate 3026\.00 p\/kWh, against 31\.30 p\/kWh in the other live book of this product/);
+});
+
 test('bookMedians', () => {
   const m = L.bookMedians([
     { fuel: 'electricity', unit_rate_p_kwh: 20, standing_charge_p_day: 30 },

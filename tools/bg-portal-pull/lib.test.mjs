@@ -174,6 +174,93 @@ test('choose: skips what is already collected, already loaded since BG posted it
   assert.ok(names(c.wanted).includes('Standard_Gas_Acq_DSC_V317.xlsx'));
 });
 
+// The folder on 18 Dec 2026 as the runs logged it (50 documents: V317 to V320; the puller's own note
+// names the Standard files). V320 split electricity into _Acq and _Ren, for Standard and Natural REGO.
+const V320_FOLDER = [
+  ['Standard_Elec_Acq_V320.xlsx', '015R500000J0EA1IAN', '9.11 MB', '18/12/2026'],
+  ['Standard_Elec_Ren_V320.xlsx', '015R500000J0ER1IAN', '18.3 MB', '18/12/2026'],
+  ['Standard_Gas_Acq_V320.xlsx', '015R500000J0GA1IAN', '217. KB', '18/12/2026'],
+  ['Standard_Gas_Acq_DSC_V320.xlsx', '015R500000J0GD1IAN', '110. KB', '18/12/2026'],
+  ['Standard_Gas_Ren_V320.xlsx', '015R500000J0GR1IAN', '428. KB', '18/12/2026'],
+  ['Standard_Gas_Ren_DSC_V320.xlsx', '015R500000J0GS1IAN', '216. KB', '18/12/2026'],
+  ['Natural REGO_Elec_Acq_V320.xlsx', '015R500000J0NA1IAN', '9.11 MB', '18/12/2026'],
+  ['Natural REGO_Elec_Ren_V320.xlsx', '015R500000J0NR1IAN', '18.3 MB', '18/12/2026'],
+  ['Gas Carbon Neutral_Gas_Acq_V320.xlsx', '015R500000J0CA1IAN', '218. KB', '18/12/2026'],
+  ['Gas Carbon Neutral_Gas_Acq_DSC_V320.xlsx', '015R500000J0CD1IAN', '110. KB', '18/12/2026'],
+  ['Gas Carbon Neutral_Gas_Ren_V320.xlsx', '015R500000J0CR1IAN', '431. KB', '18/12/2026'],
+  ['Gas Carbon Neutral_Gas_Ren_DSC_V320.xlsx', '015R500000J0CS1IAN', '216. KB', '18/12/2026'],
+  ['BGB_Gas_Broker_Tool_V320.xlsx', '015R500000J0BG1IAN', '2.52 MB', '18/12/2026'],
+  ['BGB_Elec_Broker_Tool_V320.xlsb', '015R500000J0BE1IAN', '16.9 MB', '18/12/2026'],
+  ['Standard_Elec_V319.xlsx', '015R500000IzE191IA', '22.0 MB', '11/12/2026'],
+  ['Standard_Gas_Acq_V319.xlsx', '015R500000IzGA91IA', '217. KB', '11/12/2026'],
+  ['Natural REGO_Elec_V319.xlsx', '015R500000IzN191IA', '22.0 MB', '11/12/2026'],
+];
+
+test('V320 (18 Dec 2026): the split electricity books are collected; with the old pattern they never were', () => {
+  const rows = L.normaliseRows(raw(V320_FOLDER));
+  const s = L.settingsFrom({});
+  assert.ok(s.filesRe.test('Standard_Elec_Acq_V320.xlsx'));
+  assert.ok(s.filesRe.test('Standard_Elec_Ren_V320.xlsx'));
+  assert.ok(s.filesRe.test('Standard_Elec_V319.xlsx'), 'a combined book still loads if BG go back to one');
+  assert.ok(!s.filesRe.test('Natural REGO_Elec_Acq_V320.xlsx'));
+  assert.ok(!s.filesRe.test('Standard_Elec_Acq_DSC_V320.xlsx'), 'an electricity DSC book is a new kind, not a guess');
+  // What was on the desk on 22 Dec: V319 electricity (collected 12 Dec), V320 gas (collected 18 Dec).
+  const uploads = [
+    { source_filename: 'Standard_Elec_V319.xlsx', status: 'live', uploaded_at: '2026-12-12T00:27:23Z', uploaded_by_name: 'Automatic (mailbox loader)' },
+    ...['Standard_Gas_Acq_V320.xlsx', 'Standard_Gas_Acq_DSC_V320.xlsx', 'Standard_Gas_Ren_V320.xlsx', 'Standard_Gas_Ren_DSC_V320.xlsx']
+      .map((n) => ({ source_filename: n, status: 'live', uploaded_at: '2026-12-18T17:54:00Z', uploaded_by_name: 'Automatic (mailbox loader)' })),
+  ];
+  const c = L.chooseFiles(rows, s, { uploads });
+  assert.deepEqual(names(c.wanted), ['Standard_Elec_Acq_V320.xlsx', 'Standard_Elec_Ren_V320.xlsx']);
+  assert.equal(c.skipped.find((x) => x.row.name === 'Standard_Elec_V319.xlsx').why, 'already loaded on 2026-12-12 by Automatic (mailbox loader)');
+  // The pattern the puller ran with until 22 Dec: no electricity book was wanted at all.
+  const old = L.settingsFrom({ bgportal_files: '^Standard_(Elec|Gas_(Acq|Ren)(_DSC)?)_V\\d+(_V\\d+)?\\.xlsx$' });
+  assert.deepEqual(names(L.chooseFiles(rows, old, { uploads }).wanted), []);
+  // Every document in that folder is a kind the desk knows: no new-kind alert.
+  assert.deepEqual(L.unknownKinds(rows, s), []);
+  // ... but under the old pattern the split books were unknown, and would have been reported.
+  assert.deepEqual(L.unknownKinds(rows, old).map((k) => k.name), ['Standard_Elec_Acq_V320.xlsx', 'Standard_Elec_Ren_V320.xlsx']);
+});
+
+test('new kinds of book: found by name, newest file each, told once', () => {
+  const s = L.settingsFrom({});
+  // The 28 Nov listing has nothing new.
+  assert.deepEqual(L.unknownKinds(L.normaliseRows(raw()), s), []);
+  // What 18 Jan 2027 might bring (names not known yet): every one is reported, the newest of each.
+  const rows = L.normaliseRows(raw([
+    ['Fixed Lock_Elec_Acq_V325.xlsx', '015R500000K0FL25IA', '9 MB', '15/01/2027'],
+    ['Fixed Lock_Elec_Acq_V324.xlsx', '015R500000K0FL24IA', '9 MB', '08/01/2027'],
+    ['FEC_Gas_Ren_V325.xlsx', '015R500000K0FE25IA', '1 MB', '15/01/2027'],
+    ['Standard_Elec_HH_V325.xlsx', '015R500000K0HH25IA', '1 MB', '15/01/2027'],
+    ['Standard_Gas_Acq_V325.xlsx', '015R500000K0SG25IA', '1 MB', '15/01/2027'],
+    ['Natural REGO_Elec_Acq_V325.xlsx', '015R500000K0NR25IA', '9 MB', '15/01/2027'],
+  ]));
+  const u = L.unknownKinds(rows, s);
+  assert.deepEqual(u, [
+    { kind: 'fec_gas_ren', name: 'FEC_Gas_Ren_V325.xlsx', lastModified: '2027-01-15' },
+    { kind: 'fixed_lock_elec_acq', name: 'Fixed Lock_Elec_Acq_V325.xlsx', lastModified: '2027-01-15' },
+    { kind: 'standard_elec_hh', name: 'Standard_Elec_HH_V325.xlsx', lastModified: '2027-01-15' },
+  ]);
+  const a = L.newKindAlert(u, 'https://github.com/run/1');
+  assert.equal(a.subject, 'BG portal: British Gas posted 3 new kinds of price book');
+  assert.equal(a.dedupeKey, 'bgportal:new-family:fec_gas_ren,fixed_lock_elec_acq,standard_elec_hh');
+  assert.match(a.body, /  Fixed Lock_Elec_Acq_V325\.xlsx \(posted 15\/01\/2027\)/);
+  assert.match(a.body, /Fixed Essentials Complete and Fixed Lock books on Monday 18 January 2027/);
+  assert.match(a.body, /The run: https:\/\/github\.com\/run\/1$/);
+  assert.equal(L.newKindAlert([u[0]]).subject, 'BG portal: British Gas posted a new kind of price book');
+  // Told already: the dedupe keys of earlier alerts say which.
+  const told = L.kindsInKeys([a.dedupeKey, 'bgportal:failed:2026-12-09', null]);
+  assert.deepEqual([...told].sort(), ['fec_gas_ren', 'fixed_lock_elec_acq', 'standard_elec_hh']);
+  // A kind CES decides to leave alone goes in bgportal_known and is never mentioned again.
+  const plusHh = L.DEFAULTS.bgportal_known.replace('|BGB_(Gas|Elec)_Broker_Tool)', '|BGB_(Gas|Elec)_Broker_Tool|Standard_Elec_HH)');
+  assert.notEqual(plusHh, L.DEFAULTS.bgportal_known);
+  const s2 = L.settingsFrom({ bgportal_known: plusHh });
+  assert.deepEqual(L.unknownKinds(rows, s2).map((k) => k.kind), ['fec_gas_ren', 'fixed_lock_elec_acq']);
+  // A broken pattern falls back to the default, with a warning.
+  const bad = L.settingsFrom({ bgportal_known: '([' });
+  assert.equal(bad.warnings.length, 1);
+  assert.ok(bad.knownRe.test('Natural REGO_Elec_V317.xlsx'));
+});
 test('normaliseRows: a page that is not the documents list is a LayoutError', () => {
   assert.throws(() => L.normaliseRows([]), L.LayoutError);
   assert.throws(() => L.normaliseRows([{ name: 'x', href: '/something/else' }]), /download link/);

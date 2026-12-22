@@ -55,6 +55,40 @@ function ecoXlsx({ n = 40 } = {}) {
   XLSX.utils.book_append_sheet(wb, ws, 'Power');
   return new Uint8Array(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
+// British Gas Standard electricity, the 16-column long layout of V313 to V320 (one row per charge line).
+const BG_HEADER = ['Pricebook Version', 'Window Open', 'Window Close', 'Region (PES)', 'Profile Class', 'Meter Type',
+  'Dummy MPAN Description', 'Sales Type', 'Contract Duration', 'Consumption Range', 'Standing Charge', 'Payment Method',
+  'Price Line Description', 'Unit Charge', 'Unit Type', 'DUoS Band'];
+/**
+ * sales: 'Acquisition' and/or 'Renewal'. Acquisition is DD only and renewal DD and CC, as British Gas
+ * price them, so a combined book is one third acquisition, as V319 was (33,408 of 100,224). Every
+ * group also carries two half-hourly (profile class 0) lines, which the desk refuses.
+ */
+function bgElecXlsx({ version = 'Standard Dec 2026 -  V320', sales = ['Acquisition', 'Renewal'], unit = 25.5 } = {}) {
+  const aoa = [BG_HEADER];
+  const windows = [['21/12/2026', '20/06/2027'], ['21/06/2027', '31/07/2028']];
+  for (const st of sales) {
+    for (const pay of st === 'Acquisition' ? ['DD'] : ['DD', 'CC']) {
+      for (const pes of [10, 11, 12, 13]) {
+        for (const term of [12, 24]) {
+          for (const band of [3499, 12499]) {
+            for (const [wo, wc] of windows) {
+              const base = [version, wo, wc, pes];
+              aoa.push([...base, 1, 'Single Rate', `${pes} | 1 | Single Rate`, st, term, band, 'SC', pay, 'Standing Charge', 45, 'p/DAY', 'Whole Current Band 1']);
+              aoa.push([...base, 1, 'Single Rate', `${pes} | 1 | Single Rate`, st, term, band, 'SC', pay, 'UNIT CHARGE', unit + (pay === 'CC' ? 2 : 0), 'p/KWH', 'Whole Current Band 1']);
+              aoa.push([...base, 0, 'Single Rate', `${pes} | 0 | Single Rate`, st, term, band, 'SC', pay, 'UNIT CHARGE', unit, 'p/KWH', 'Low Voltage Network Band 1']);
+              aoa.push([...base, 0, 'Single Rate', `${pes} | 0 | Single Rate`, st, term, band, 'SC', pay, 'Availability Charge', 6.28, 'p/kVa/Day', 'Low Voltage Network Band 1']);
+            }
+          }
+        }
+      }
+    }
+  }
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  return new Uint8Array(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+}
 const shaHeader = (cols) => L.sha256Hex(PP.normHeader(cols));
 
 // ---- the in-memory store ---------------------------------------------------------------------
@@ -66,16 +100,22 @@ function fakeStore(over = {}) {
       edf: { supplier_key: 'edf', display_name: 'EDF', parser_key: 'bkf' },
       ecotricity: { supplier_key: 'ecotricity', display_name: 'Ecotricity', parser_key: 'ecotricity' },
       eon_next: { supplier_key: 'eon_next', display_name: 'E.ON Next', parser_key: 'bkf' },
+      british_gas: { supplier_key: 'british_gas', display_name: 'British Gas', parser_key: 'bg_long' },
     },
     cadence: { eon_next: 'daily' },
     products: [
       { supplier_key: 'edf', product_key: 'fixed_online', display_name: 'Fixed Online', fuel: 'both', sale_scope: 'any', filename_match: 'rate_card.*\\.csv$', quotable: true, sort_order: 10, green: null },
       { supplier_key: 'ecotricity', product_key: 'pricebook', display_name: 'Pricebook', fuel: 'electricity', sale_scope: 'any', filename_match: '^power_pricebook', quotable: true, sort_order: 10, green: null },
       { supplier_key: 'ecotricity', product_key: 'tool', display_name: 'Quote tool', fuel: 'electricity', sale_scope: 'any', filename_match: '^quote_tool', quotable: false, sort_order: 5, notes: 'not a book', green: null },
+      // British Gas Standard electricity, the live catalogue rows (22 Dec 2026).
+      { supplier_key: 'british_gas', product_key: 'standard', display_name: 'Standard', fuel: 'electricity', sale_scope: 'acquisition', filename_match: 'standard_elec_acq', quotable: true, sort_order: 30, green: null },
+      { supplier_key: 'british_gas', product_key: 'standard', display_name: 'Standard', fuel: 'electricity', sale_scope: 'renewal', filename_match: 'standard_elec_ren', quotable: true, sort_order: 31, green: null },
+      { supplier_key: 'british_gas', product_key: 'standard', display_name: 'Standard', fuel: 'electricity', sale_scope: 'any', filename_match: 'standard_elec(?!_(acq|ren))', quotable: true, sort_order: 34, green: null },
     ],
     fingerprints: [
       { id: 1, supplier_key: 'edf', parser_key: 'bkf', fuel: 'both', header_sha256: shaHeader(EDF_HEADER), active: true },
       { id: 2, supplier_key: 'ecotricity', parser_key: 'ecotricity', fuel: 'electricity', header_sha256: shaHeader(ECO_HEADER), active: true },
+      { id: 3, supplier_key: 'british_gas', parser_key: 'bg_long', fuel: 'electricity', header_sha256: shaHeader(BG_HEADER), active: true },
     ],
     failInsert: 0, claimRefuse: false, reaped: 0, sweeps: 0,
   };
@@ -113,6 +153,12 @@ function fakeStore(over = {}) {
     async duplicate(skey, sha) { return s.uploads.find((u) => u.supplier_key === skey && u.file_sha256 === sha && ['loading', 'parsed', 'live'].includes(u.status)) || null; },
     async liveBooks(skey, pk) { return s.uploads.filter((u) => u.supplier_key === skey && u.product_key === pk && u.status === 'live').map((u) => ({ ...u })); },
     async medians(id) { const m = L.bookMedians(s.rates.filter((r) => r.upload_id === id)); return m; },
+    async rowsBySaleType(id) {
+      if (s.countsFail) throw new Error('simulated count failure');
+      const out = { acquisition: 0, renewal: 0, any: 0 };
+      for (const r of s.rates) if (r.upload_id === id && r.sale_type in out) out[r.sale_type]++;
+      return out;
+    },
     async storeArchive(id, name, bytes) { const path = `${id}/${name}.gz`; s.archive.set(path, bytes.byteLength); return { path, note: '' }; },
     async insertUpload(row) { s.uploads.push({ ...row }); },
     async failUpload(id, msg) { const u = s.uploads.find((x) => x.id === id); if (u) Object.assign(u, { status: 'failed', parse_error: msg }); },
@@ -287,6 +333,73 @@ test('a book far from the one it replaces is held (row count, then median rate)'
   assert.match(inbox(b.s, row2.id).status_note, /median electricity rate 30\.00 p\/kWh, against 20\.00 p\/kWh/);
   assert.match(redact(res2.files[0].message), /<n> p\/kWh/);
   assert.doesNotMatch(redact(res2.files[0].message), /30\.00 p\/kWh/);
+});
+
+test('British Gas V320: the split acquisition and renewal books replace the combined V319 book, not held', async () => {
+  const { s, store } = fakeStore();
+  // V318 live, then V319 loaded through the same path: one acquisition + renewal book, as on 12 Dec 2026.
+  addLiveBook(s, { supplier: 'british_gas', product: 'standard', fuel: 'electricity', rows: 96, refused: 192, rate: 25.5, sc: 45, received: ago(2000) });
+  const v319 = addInbox(s, { file: 'Standard_Elec_V319.xlsx', bytes: bgElecXlsx({ version: 'Standard Dec 2026 -  V319' }), supplier: 'british_gas', received: ago(600) });
+  const r1 = await runLoader(deps(store));
+  assert.equal(r1.files[0].outcome, 'loaded', r1.files[0].message);
+  const combined = s.uploads.find((u) => u.id === inbox(s, v319.id).upload_ids[0]);
+  assert.equal(combined.sale_scope, 'any');
+  assert.equal(combined.rows_loaded, 96);                    // 32 acquisition + 64 renewal
+  assert.equal(combined.rows_refused, 192);                  // the half-hourly lines
+
+  // V320: two books. Newest first, so the renewal book is processed first.
+  const acq = addInbox(s, { file: 'Standard_Elec_Acq_V320.xlsx', bytes: bgElecXlsx({ sales: ['Acquisition'], unit: 25.3 }), supplier: 'british_gas', received: ago(120) });
+  const ren = addInbox(s, { file: 'Standard_Elec_Ren_V320.xlsx', bytes: bgElecXlsx({ sales: ['Renewal'], unit: 25.3 }), supplier: 'british_gas', received: ago(110) });
+  const r2 = await runLoader(deps(store));
+  assert.equal(r2.files.length, 2);
+  for (const f of r2.files) assert.equal(f.outcome, 'loaded', `${f.file}: ${f.message}`);
+  assert.equal(s.alerts.length, 0, 'nothing for a person to look at');
+  const upA = s.uploads.find((u) => u.id === inbox(s, acq.id).upload_ids[0]);
+  const upR = s.uploads.find((u) => u.id === inbox(s, ren.id).upload_ids[0]);
+  assert.deepEqual([upA.sale_scope, upA.rows_loaded, upA.status], ['acquisition', 32, 'live']);
+  assert.deepEqual([upR.sale_scope, upR.rows_loaded, upR.status], ['renewal', 64, 'live']);
+  assert.equal(s.uploads.find((u) => u.id === combined.id).status, 'replaced');
+  assert.equal(s.rates.filter((x) => x.upload_id === combined.id).length, 0, 'V319 rates swept');
+  assert.ok(s.rates.filter((x) => x.upload_id === upA.id).every((x) => x.sale_type === 'acquisition' && x.unit_rate_p_kwh === 25.3));
+  assert.ok(s.rates.filter((x) => x.upload_id === upR.id).every((x) => x.sale_type === 'renewal'));
+
+  // And back again: one combined book replaces the two split ones, measured against both together.
+  const v321 = addInbox(s, { file: 'Standard_Elec_V321.xlsx', bytes: bgElecXlsx({ version: 'Standard Jan 2027 -  V321' }), supplier: 'british_gas', received: ago(60) });
+  const r3 = await runLoader(deps(store));
+  assert.equal(r3.files[0].outcome, 'loaded', r3.files[0].message);
+  assert.equal(s.uploads.find((u) => u.id === upA.id).status, 'replaced');
+  assert.equal(s.uploads.find((u) => u.id === upR.id).status, 'replaced');
+  assert.equal(s.uploads.find((u) => u.id === inbox(s, v321.id).upload_ids[0]).rows_loaded, 96);
+});
+
+test('British Gas V320: a split book that really is short is still held, and says against what', async () => {
+  const { s, store } = fakeStore();
+  addLiveBook(s, { supplier: 'british_gas', product: 'standard', fuel: 'electricity', rows: 96, refused: 192, rate: 25.5, sc: 45, received: ago(2000) });
+  addInbox(s, { file: 'Standard_Elec_V319.xlsx', bytes: bgElecXlsx({ version: 'Standard Dec 2026 -  V319' }), supplier: 'british_gas', received: ago(600) });
+  assert.equal((await runLoader(deps(store))).files[0].outcome, 'loaded');
+  // Only the renewal DD half: 32 rows where V319 had 64 renewal rows.
+  const short = (() => {
+    const all = bgElecXlsx({ sales: ['Renewal'] });
+    const wb = XLSX.read(Buffer.from(all), { type: 'buffer' });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets.Sheet1, { header: 1, raw: true }).filter((r, i) => i === 0 || r[11] === 'DD');
+    const nb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(nb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
+    return new Uint8Array(XLSX.write(nb, { type: 'buffer', bookType: 'xlsx' }));
+  })();
+  const row = addInbox(s, { file: 'Standard_Elec_Ren_V320.xlsx', bytes: short, supplier: 'british_gas', received: ago(120) });
+  await runLoader(deps(store));
+  assert.match(inbox(s, row.id).status_note, /^automatic load held: Standard_Elec_Ren_V320\.xlsx: 32 rows, against 64 renewal rows in the book it would replace/);
+  assert.equal(s.alerts.length, 1);
+
+  // The count query failing falls back to the whole book: held, never loaded on a guess.
+  const b = fakeStore();
+  addLiveBook(b.s, { supplier: 'british_gas', product: 'standard', fuel: 'electricity', rows: 96, refused: 192, rate: 25.5, sc: 45, received: ago(2000) });
+  addInbox(b.s, { file: 'Standard_Elec_V319.xlsx', bytes: bgElecXlsx({ version: 'Standard Dec 2026 -  V319' }), supplier: 'british_gas', received: ago(600) });
+  await runLoader(deps(b.store));
+  b.s.countsFail = true;
+  const row2 = addInbox(b.s, { file: 'Standard_Elec_Acq_V320.xlsx', bytes: bgElecXlsx({ sales: ['Acquisition'] }), supplier: 'british_gas', received: ago(120) });
+  await runLoader(deps(b.store));
+  assert.match(inbox(b.s, row2.id).status_note, /32 rows, against 96 in the book it would replace/);
 });
 
 test('live mode: an email the watcher has not read yet waits, untouched', async () => {

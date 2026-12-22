@@ -5,8 +5,14 @@
 // directly", then "lets get the bg login details plugged into the site as its not against their terms
 // and conditions". The portal is the BGB (Salesforce) partner portal at bgbpartnerportal.my.site.com.
 // Every week BG post the next price books in Documents > "Energy Quote Tools & Flatfiles" (V317 on
-// Fri 27/11/2026), each with a plain download link. The desk loads five of them: Standard_Elec and the
-// four Standard_Gas books (Acq / Ren, with and without DSC).
+// Fri 27/11/2026), each with a plain download link. The desk loads the Standard books: electricity
+// (one Standard_Elec book from V313 to V319, split again into Standard_Elec_Acq and Standard_Elec_Ren
+// from V320 on 18 Dec 2026) and the four Standard_Gas books (Acq / Ren, with and without DSC).
+//
+// 22 Dec 2026: the V320 split went unnoticed for four days because the file pattern only knew
+// Standard_Elec_V3nn, and nothing said so. Any document whose name is not a kind the desk knows
+// (bgportal_files, or bgportal_known for the kinds CES deliberately leaves alone) now raises ONE
+// alert per new kind: British Gas launch Fixed Essentials Complete and Fixed Lock books on 18 Jan 2027.
 //
 // Nothing in here touches the network, the browser or the database, so all of it is tested in Node.
 // The waiting note keeps the loader's form ("... [until=<ISO>]") so pricebook_loader_eligible(),
@@ -14,7 +20,7 @@
 
 import { createHash } from 'node:crypto';
 
-export const VERSION = 'bg-portal-pull 2026-12-10.1';
+export const VERSION = 'bg-portal-pull 2026-12-22.1';
 export const WHO = 'Automatic (BG portal puller)';
 export const PORTAL = 'bg';
 export const BASE = 'https://bgbpartnerportal.my.site.com';
@@ -30,8 +36,13 @@ export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsh
 export const DEFAULTS = {
   bgportal_enabled: 'true',
   bgportal_folder_id: '00l0g000001UxTlAAK',
-  bgportal_files: '^Standard_(Elec|Gas_(Acq|Ren)(_DSC)?)_V\\d+(_V\\d+)?\\.xlsx$',
+  // V320 (18 Dec 2026) split the electricity book into _Acq and _Ren again; the combined name still loads.
+  bgportal_files: '^Standard_(Elec(_(Acq|Ren))?|Gas_(Acq|Ren)(_DSC)?)_V\\d+(_V\\d+)?\\.xlsx$',
   bgportal_hold_until_monday: 'false',
+  // Kinds of document CES knows about and deliberately does not collect: the green variants (Natural
+  // REGO electricity, Carbon Neutral gas) and BG's broker quote tools. Anything matching neither this
+  // nor bgportal_files is a new kind of book, and is alerted once.
+  bgportal_known: '^(Natural[ _]?REGO_Elec(_(Acq|Ren))?|Gas[ _]?Carbon[ _]?Neutral_Gas_(Acq|Ren)(_DSC)?|BGB_(Gas|Elec)_Broker_Tool)_V\\d+(_V\\d+)?\\.[A-Za-z0-9]+$',
 };
 
 /** Outcomes a person has to hear about: one alert email per outcome per UK day, and a red run. */
@@ -156,15 +167,17 @@ export function waitUntilOf(note) {
 export function settingsFrom(cfg = {}) {
   const val = (k) => (cfg[k] == null || String(cfg[k]).trim() === '' ? DEFAULTS[k] : String(cfg[k]).trim());
   const warnings = [];
-  let filesRe;
-  try { filesRe = new RegExp(val('bgportal_files'), 'i'); } catch (e) {
-    warnings.push(`bgportal_files is not a valid pattern (${e.message}); using the default`);
-    filesRe = new RegExp(DEFAULTS.bgportal_files, 'i');
-  }
+  const pattern = (k) => {
+    try { return new RegExp(val(k), 'i'); } catch (e) {
+      warnings.push(`${k} is not a valid pattern (${e.message}); using the default`);
+      return new RegExp(DEFAULTS[k], 'i');
+    }
+  };
   return {
     enabled: truthy(val('bgportal_enabled'), true),
     folderId: val('bgportal_folder_id'),
-    filesRe,
+    filesRe: pattern('bgportal_files'),
+    knownRe: pattern('bgportal_known'),
     holdUntilMonday: truthy(val('bgportal_hold_until_monday'), false),
     warnings,
   };
@@ -269,6 +282,62 @@ export function chooseFiles(rows, settings, ctx = {}) {
     wanted.push(r);
   }
   return { candidates, wanted, skipped };
+}
+
+// ---- new kinds of book -----------------------------------------------------------------------
+export const NEW_KIND_PREFIX = 'bgportal:new-family:';
+
+/** A kind of document, as used in the alert's dedupe key: the product, with nothing that splits a list. */
+export const kindOf = (row) => String(row.product || productOf(row.name)).replace(/[,\s]+/g, '_');
+
+/**
+ * The kinds of document in the folder that the desk neither collects (bgportal_files) nor knows to
+ * leave alone (bgportal_known), newest file of each first. [{kind, name, lastModified}], by kind.
+ */
+export function unknownKinds(rows, settings) {
+  const best = new Map();
+  for (const r of rows || []) {
+    if (settings.filesRe.test(r.name) || (settings.knownRe && settings.knownRe.test(r.name))) continue;
+    const k = kindOf(r);
+    const cur = best.get(k);
+    if (!cur || compareVersion(r.version, cur.version) > 0
+        || (compareVersion(r.version, cur.version) === 0 && String(r.lastModified || '') > String(cur.lastModified || ''))) {
+      best.set(k, r);
+    }
+  }
+  return [...best.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([kind, r]) => ({ kind, name: r.name, lastModified: r.lastModified }));
+}
+
+/** The kinds already alerted, from the dedupe keys of earlier alerts ('bgportal:new-family:a,b'). */
+export function kindsInKeys(keys) {
+  const out = new Set();
+  for (const k of keys || []) {
+    const s = String(k || '');
+    if (!s.startsWith(NEW_KIND_PREFIX)) continue;
+    for (const x of s.slice(NEW_KIND_PREFIX.length).split(',')) if (x) out.add(x);
+  }
+  return out;
+}
+
+const ukDmy = (ymd) => (ymd ? ymd.split('-').reverse().join('/') : 'an unknown date');
+
+/** The one email for kinds nobody has been told about yet. */
+export function newKindAlert(kinds, runUrl) {
+  const list = kinds.map((k) => `  ${k.name} (posted ${ukDmy(k.lastModified)})`).join('\n');
+  return {
+    subject: `BG portal: British Gas posted ${kinds.length === 1 ? 'a new kind of price book' : `${kinds.length} new kinds of price book`}`,
+    body: `The automatic British Gas download found ${kinds.length === 1 ? 'a document' : 'documents'} on the BG partner portal `
+      + `(Documents, Energy Quote Tools & Flatfiles) unlike any book the pricing desk collects or knows about:\n\n${list}\n\n`
+      + 'Nothing was downloaded for these, so the desk is not pricing them. A new name usually means a new product or a changed '
+      + 'format: British Gas split the Standard electricity book in two at V320 (18 December 2026) without notice, and they '
+      + 'launch Fixed Essentials Complete and Fixed Lock books on Monday 18 January 2027.\n\n'
+      + 'What to do: download one from the portal and send it to whoever looks after the CES pricing desk, so its product, '
+      + 'filename rule and bgportal_files can be set up and checked. If CES does not want it priced, add its name to '
+      + 'bgportal_known in pricebook_mail_config and it will not be mentioned again.\n\n'
+      + `This email is sent once for each new kind of document.${runUrl ? `\n\nThe run: ${runUrl}` : ''}`,
+    dedupeKey: NEW_KIND_PREFIX + kinds.map((k) => k.kind).join(','),
+  };
 }
 
 // ---- what gets written ---------------------------------------------------------------------

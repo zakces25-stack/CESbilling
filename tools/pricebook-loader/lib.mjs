@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 
-export const VERSION = 'pricebook-loader 2026-11-28.1';
+export const VERSION = 'pricebook-loader 2026-12-22.1';
 export const WHO = 'Automatic (mailbox loader)';
 export const INBOX_BUCKET = 'pricebook-inbox';
 export const FILES_BUCKET = 'pricebook-files';
@@ -265,6 +265,68 @@ export function previousBook(liveBooks, product) {
   return slotOf(liveBooks, product).sort((x, y) => receivedMs(y) - receivedMs(x))[0] || null;
 }
 
+const scopeOf = (s) => s || 'any';
+
+/** Live books of the same product and fuel OUTSIDE this one's slot: the other half of a split pair. */
+export function siblingBooks(liveBooks, product) {
+  const slot = new Set(slotOf(liveBooks, product));
+  return (liveBooks || []).filter((u) => !slot.has(u) && overlap(u.fuel, product.fuel, 'both'));
+}
+
+/** A live book prices more sale types than the new one: its rows have to be counted by sale type. */
+export const needsSaleTypeCounts = (book, product) =>
+  scopeOf(product.sale_scope) !== 'any' && scopeOf(book.sale_scope) === 'any';
+
+/**
+ * What the new book replaces, reduced to the rows it can be compared with like for like.
+ *
+ * 22 Dec 2026: British Gas went from ONE acquisition + renewal electricity book (Standard_Elec_V313 to
+ * V319, product scope 'any') back to TWO (Standard_Elec_Acq_V320 and Standard_Elec_Ren_V320). Against
+ * the whole of V319 (100,224 rows) the acquisition book (33,408) looked 67% short and the renewal book
+ * (66,816) 33% short, so both would have been held for a person every week. Like for like they are
+ * V319's own acquisition rows (33,408) and renewal rows (66,816): no change at all.
+ *
+ * slot: the live books in the product's slot (slotOf). counts: {[uploadId]: {acquisition, renewal, any}}
+ * for each book where needsSaleTypeCounts is true. A book the other way round (one combined book
+ * replacing two split ones) is compared with the split books added together. Refused rows are scaled
+ * by the same share, so the refused-share test still compares like with like. A missing count falls
+ * back to the whole book, which can only hold more, never less.
+ * Returns null when nothing is live, else {rows_loaded, rows_refused, what}.
+ */
+export function comparableBook(slot, product, counts = {}, siblings = []) {
+  const books = (slot || []).filter((u) => Number(u.rows_loaded) > 0);
+  if (!books.length) {
+    // Nothing live in this book's own slot, but the other half of a split pair is: the second of
+    // Standard_Elec_Acq_V320 / Standard_Elec_Ren_V320 to load finds V319 already replaced by the first.
+    // There is no like-for-like row count then, but British Gas refuse the same share of every book
+    // (their half-hourly lines), so the refused share is measured against the other half rather
+    // than against the 2% floor a first-ever book gets (which held the second half every week).
+    const sib = (siblings || []).filter((u) => Number(u.rows_loaded) > 0);
+    if (!sib.length) return null;
+    const l = sib.reduce((a, u) => a + Number(u.rows_loaded), 0);
+    const f = sib.reduce((a, u) => a + (Number(u.rows_refused) || 0), 0);
+    return { rows_loaded: null, rows_refused: null, refused_share: f / Math.max(1, l + f),
+             what: 'in the other live book of this product', med_what: 'in the other live book of this product' };
+  }
+  const want = scopeOf(product.sale_scope);
+  let loaded = 0, refused = 0, partial = false;
+  for (const u of books) {
+    const n = Number(u.rows_loaded);
+    const f = Number(u.rows_refused) || 0;
+    let share = 1;
+    const c = needsSaleTypeCounts(u, product) ? counts[u.id] : null;
+    if (c) {
+      share = ((Number(c[want]) || 0) + (Number(c.any) || 0)) / n;
+      partial = true;
+    }
+    loaded += n * share;
+    refused += f * share;
+  }
+  const what = partial ? `${want} rows in the book it would replace`
+    : books.length > 1 ? `in the ${books.length} books it would replace` : 'in the book it would replace';
+  return { rows_loaded: Math.round(loaded), rows_refused: Math.round(refused), what };
+}
+
 // ---- sanity checks (pricebook-autoload, generalised) ---------------------------------------
 function median(xs) {
   const v = xs.filter((x) => typeof x === 'number' && isFinite(x)).sort((a, b) => a - b);
@@ -295,17 +357,22 @@ export function sanityProblem(name, n, refused, prev, prevMed, newMed, limits = 
   const pre = name ? `${name}: ` : '';
   const share = refused / Math.max(1, n + refused);
   let prevShare = null;
-  if (prev && prev.rows_loaded != null && prev.rows_refused != null) {
+  if (prev && prev.refused_share != null && Number.isFinite(Number(prev.refused_share))) {
+    prevShare = Number(prev.refused_share);
+  } else if (prev && prev.rows_loaded != null && prev.rows_refused != null) {
     prevShare = Number(prev.rows_refused) / Math.max(1, Number(prev.rows_loaded) + Number(prev.rows_refused));
   }
   const allowed = Math.max(limits.refusedShare, prevShare == null ? limits.refusedShare : prevShare + limits.refusedSlack);
   if (refused > limits.refusedMin && share > allowed) {
     return `${pre}${refused} of ${n + refused} rows refused`
-      + (prevShare == null ? '' : ` (${(share * 100).toFixed(1)}%, against ${(prevShare * 100).toFixed(1)}% in the book it would replace)`);
+      + (prevShare == null ? '' : ` (${(share * 100).toFixed(1)}%, against ${(prevShare * 100).toFixed(1)}% ${prev.what || 'in the book it would replace'})`);
   }
-  if (!prev || !prev.rows_loaded) return null;
-  const ch = Math.abs(n - prev.rows_loaded) / prev.rows_loaded;
-  if (ch > limits.rowsChange) return `${pre}${n} rows, against ${prev.rows_loaded} in the book it would replace`;
+  if (!prev) return null;
+  // No row count when the comparison is with the other half of a split pair (comparableBook).
+  if (prev.rows_loaded) {
+    const ch = Math.abs(n - prev.rows_loaded) / prev.rows_loaded;
+    if (ch > limits.rowsChange) return `${pre}${n} rows, against ${prev.rows_loaded} ${prev.what || 'in the book it would replace'}`;
+  }
   if (prevMed) {
     for (const [k, label] of [['elec_rate', 'median electricity rate'], ['gas_rate', 'median gas rate'],
                               ['standing', 'median standing charge']]) {
@@ -314,7 +381,7 @@ export function sanityProblem(name, n, refused, prev, prevMed, newMed, limits = 
       if (!a) continue;
       if (Math.abs(b - a) / a > limits.medianChange) {
         const unit = k === 'standing' ? 'p/day' : 'p/kWh';
-        return `${pre}${label} ${b.toFixed(2)} ${unit}, against ${a.toFixed(2)} ${unit} in the book it would replace`;
+        return `${pre}${label} ${b.toFixed(2)} ${unit}, against ${a.toFixed(2)} ${unit} ${prev.med_what || 'in the book it would replace'}`;
       }
     }
   }

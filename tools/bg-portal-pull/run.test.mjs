@@ -74,6 +74,7 @@ function memStore(o = {}) {
       db.alerts.push({ subject, body, key });
       return true;
     },
+    async newKindKeys() { if (o.keysThrow) throw new Error(o.keysThrow); return db.alerts.map((a) => a.key).filter((k) => k.startsWith('bgportal:new-family:')); },
   };
 }
 
@@ -116,6 +117,45 @@ test('Friday afternoon: the five Standard V317 books go into the mailbox store f
   assert.equal(run1.version, L.VERSION);
   assert.equal(store.db.alerts.length, 0);
   assert.ok(!logs.join('\n').includes(PASSWORD), 'the password is never logged');
+});
+
+test('a new kind of book on the portal: one alert, the Standard books still come in, never told twice', async () => {
+  const extra = [['Fixed Lock_Elec_Acq_V325.xlsx', '015R500000K0FL25IA', '27/11/2026']];
+  const rows = () => [...LISTING, ...extra].map(([name, id, modified]) => ({
+    name, href: `/servlet/servlet.FileDownload?file=${id}`, description: '', size: '1 KB', type: 'xlsx', folder: FOLDER, modified,
+  }));
+  const store = memStore();
+  const first = await run({ store, portal: fakePortal({ rows: rows() }) });
+  assert.equal(first.res.outcome, 'ok');
+  assert.equal(first.res.newFiles, 5, 'the five Standard books still collected');
+  assert.equal(first.portal.calls.download.length, 5, 'nothing downloaded for the new kind');
+  assert.equal(store.db.alerts.length, 1);
+  assert.equal(store.db.alerts[0].subject, 'BG portal: British Gas posted a new kind of price book');
+  assert.equal(store.db.alerts[0].key, 'bgportal:new-family:fixed_lock_elec_acq');
+  assert.match(store.db.runs.at(-1).note, /New kinds of book on the portal \(alerted\): Fixed Lock_Elec_Acq_V325\.xlsx\.$/);
+  assert.equal(exitCodeFor(first.res.outcome), 0, 'a new kind is news, not a red run');
+  // The next run: already told.
+  const second = await run({ store, portal: fakePortal({ rows: rows() }) });
+  assert.equal(second.res.outcome, 'nothing_new');
+  assert.equal(store.db.alerts.length, 1);
+  assert.doesNotMatch(store.db.runs.at(-1).note, /New kinds/);
+  // Another new kind later: told about that one only.
+  extra.push(['Fixed Lock_Gas_Ren_V325.xlsx', '015R500000K0FG25IA', '27/11/2026']);
+  await run({ store, portal: fakePortal({ rows: rows() }) });
+  assert.equal(store.db.alerts.length, 2);
+  assert.equal(store.db.alerts[1].key, 'bgportal:new-family:fixed_lock_gas_ren');
+  assert.doesNotMatch(store.db.alerts[1].body, /Fixed Lock_Elec_Acq/);
+  // A dry run says so in its note and sends nothing.
+  extra.push(['FEC_Elec_Acq_V325.xlsx', '015R500000K0FE25IA', '27/11/2026']);
+  const dry = await run({ store, portal: fakePortal({ rows: rows() }), env: { ...ENV, DRY_RUN: 'true' } });
+  assert.equal(dry.res.outcome, 'dry_run');
+  assert.equal(store.db.alerts.length, 2);
+  assert.match(store.db.runs.at(-1).note, /New kinds of book on the portal: FEC_Elec_Acq_V325\.xlsx\.$/);
+  // The check failing never stops the run.
+  const broken = memStore({ keysThrow: 'database unavailable' });
+  const r4 = await run({ store: broken, portal: fakePortal({ rows: rows() }) });
+  assert.equal(r4.res.outcome, 'ok');
+  assert.ok(r4.logs.some((l) => /Could not check for new kinds of book: database unavailable/.test(l)));
 });
 
 test('the next run: everything already collected, nothing downloaded twice', async () => {

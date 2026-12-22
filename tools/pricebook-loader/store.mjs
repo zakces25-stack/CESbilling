@@ -120,6 +120,21 @@ export function createStore(sb, { now = () => Date.now() } = {}) {
         .eq('supplier_key', skey).eq('product_key', productKey).eq('status', 'live'), 'live book check');
     },
 
+    /**
+     * One live book's rows per sale type, for comparing a split acquisition or renewal book with a
+     * combined one (British Gas V320). Three counts on the upload_id index, no rows sent.
+     */
+    async rowsBySaleType(uploadId) {
+      const out = {};
+      for (const t of ['acquisition', 'renewal', 'any']) {
+        const { count, error } = await sb.from('pricebook_rates').select('id', { count: 'exact', head: true })
+          .eq('upload_id', uploadId).eq('sale_type', t);
+        if (error) throw new Error(`counting the ${t} rows of the live book: ${error.message}`);
+        out[t] = count || 0;
+      }
+      return out;
+    },
+
     async medians(uploadId) {
       const r = await rows(sb.rpc('pricebook_upload_medians', { p_upload: uploadId }), 'medians of the live book');
       return r[0] || null;
