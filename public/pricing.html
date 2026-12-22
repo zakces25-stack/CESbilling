@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-20c" />
+  <meta name="build" content="pricing 2026-12-22a" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -1599,17 +1599,97 @@ function authLost(why) {
     card.innerHTML = `<div class="al-card">
         <h2 id="authLostTitle">You have been signed out</h2>
         <p id="authLostWhy">The session ended, so the desk can no longer read prices or save quotes. Usually that is
-          another CES page in this browser signing out: opening billcesgb.com or the Sales portal with a pricing login
-          does it.</p>
+          a Sign out on another CES page in this browser (every page here shares one sign-in), or the Sales portal
+          turning away a login it does not know.</p>
+        <p id="authLostLoad" class="hide"><b>A pricebook load has stopped part-way.</b> None of it is live. It loads
+          again from the start as soon as you sign in again.</p>
         <p>Sign in again to carry on. The meter, the quote and anything you typed stay on this page.</p>
         <div class="al-btns"><button class="act" id="authLostBtn" type="button">Sign in again</button></div>
       </div>`;
     document.body.appendChild(card);
     $('authLostBtn').onclick = reSignIn;
   }
+  // 22 Dec 2026: and say so when a pricebook was loading, because the queue under the card has stopped too.
+  const lp = $('authLostLoad');
+  if (lp) lp.classList.toggle('hide', !(LOADS_PENDING > 0 || QUEUE.some(i => i.state === 'busy' || i.signedOut)));
   card.classList.remove('hide');
   const b = $('authLostBtn'); if (b) b.focus();
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 22 Dec 2026: signed out part-way through a pricebook load.
+//
+// 09:11:29 UTC: a second desk tab was opened in the browser that was loading BG's V320 renewal book, and its Sign
+// out was pressed two seconds later. Every CES page in a browser shares one sign-in, so the loading tab lost it too.
+// 2,000 of 66,816 rates had gone in; the next batch went out with no login and was refused ("new row violates
+// row-level security policy"); the "failed" mark went out with no login as well and changed nothing; and the next
+// file's layout check read the fingerprints with no login, got none back, and called BG's registered layout a NEW
+// LAYOUT, with a button to register it again. Now a load checks the sign-in before each file and each batch, stops
+// when it has gone, says so, and once the same person signs in again fails the half-loaded book and loads the
+// stopped files again from the start.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+class LoadSignedOut extends Error {}
+const ABANDONED = new Set();     // uploads this tab left half-loaded; failed once it is signed in again
+const LOAD_STOPPED_TEXT = 'stopped part-way: you were signed out while it was loading (a Sign out in another tab, '
+  + 'or on another computer). None of it is live. It loads again from the start as soon as you sign in again.';
+const LOAD_NOT_STARTED_TEXT = 'not started: you were signed out. It loads as soon as you sign in again.';
+/** Is this tab still signed in as the person the desk was opened for? Another tab can sign the browser out (or in as
+ *  somebody else) at any moment, and supabase-js then sends the next request without a word. */
+async function sessionIsMine() {
+  if (AUTH_LOST || !ME || !ME.user_id) return false;
+  try {
+    const { data } = await sb.auth.getSession();
+    const s = data && data.session;
+    return !!(s && s.user && s.user.id === ME.user_id);
+  } catch (_) { return false; }
+}
+const signedOutError = (e) => e instanceof LoadSignedOut || !!(e && e.message === AUTH_LOST_TEXT);
+/** A queue file the sign-out stopped (started) or never reached: it waits, with its bytes, for resumeLoads. */
+function stopForSignOut(it, started) {
+  authLost('a pricebook load');
+  it.state = 'queued'; it.signedOut = true;
+  it.msg = started ? LOAD_STOPPED_TEXT : LOAD_NOT_STARTED_TEXT;
+}
+/** After the same person signs in again: fail what was left half-loaded, then load the stopped files from the start. */
+async function resumeLoads() {
+  if (ABANDONED.size) {
+    const ids = [...ABANDONED];
+    const { error } = await sb.from('pricebook_uploads')
+      .update({ status: 'failed', parse_finished_at: new Date().toISOString(),
+                parse_error: 'stopped part-way: the desk was signed out while this book was going in. Loaded again from the start.' })
+      .in('id', ids).in('status', ['loading', 'parsed']);
+    if (!error) ids.forEach(id => ABANDONED.delete(id));
+  }
+  const stopped = QUEUE.filter(i => i.signedOut);
+  if (!stopped.length) return;
+  for (const it of stopped) { it.signedOut = false; it.msg = 'loading again from the start (you were signed out part-way)'; }
+  renderQueue();
+  const one = stopped.length === 1;
+  deskNote(`${stopped.length} pricebook file${one ? ' was' : 's were'} stopped when you were signed out. `
+    + `${one ? 'It is' : 'They are'} loading again now, from the start: keep this tab open until ${one ? 'it says' : 'they say'} live.`, 'warn');
+  processQueue();
+}
+
+// The tab that is loading tells the other tabs of this browser, so their Sign out can warn before it stops the load.
+const TAB_ID = crypto.randomUUID();
+const LOADING_KEY = 'pricing_loading';
+function noteLoading(what) {
+  try { localStorage.setItem(LOADING_KEY, JSON.stringify({ tab: TAB_ID, what: String(what || '').slice(0, 160), at: Date.now() })); }
+  catch (_) { /* private mode: no warning elsewhere, the load itself is unaffected */ }
+}
+function clearLoadingNote() {
+  try { const v = JSON.parse(localStorage.getItem(LOADING_KEY) || 'null'); if (v && v.tab === TAB_ID) localStorage.removeItem(LOADING_KEY); }
+  catch (_) { /* nothing kept */ }
+}
+/** What another tab of this browser is loading right now (heard from in the last two minutes), or ''. Two minutes,
+ *  because reading a big workbook holds a tab for a while without a word. */
+function loadingElsewhere() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOADING_KEY) || 'null');
+    return v && v.tab !== TAB_ID && Date.now() - v.at < 120000 ? (v.what || 'a pricebook') : '';
+  } catch (_) { return ''; }
+}
+window.addEventListener('pagehide', clearLoadingNote);
 /** The sign-in card over a desk that is kept as it was, underneath. */
 function reSignIn() {
   const card = $('authLost'); if (card) card.classList.add('hide');
@@ -1789,7 +1869,7 @@ async function afterSignIn() {
   try { me = await q(sb.rpc('staff_whoami'), 'who is signed in'); }
   catch (e) { return fail($('loginErr'), e.message); }
   if (!me || !(me.pricing || me.broker)) {
-    await sb.auth.signOut();
+    await sb.auth.signOut({ scope: 'local' });     // this browser only: the login may be in use elsewhere
     showSignIn();
     const err = $('loginErr');
     err.textContent = me && me.microsoft
@@ -1816,6 +1896,7 @@ async function afterSignIn() {
     const card = $('authLost'); if (card) card.classList.add('hide');
     const err = $('loginErr'); if (err) err.classList.add('hide');
     deskNote('Signed in again. Nothing was read or saved while you were signed out, so price the meter again before anything goes to a customer.', 'good');
+    resumeLoads();                                 // 22 Dec 2026: a pricebook load the sign-out stopped
     return;
   }
   ME = me;
@@ -2027,8 +2108,18 @@ function showSignIn(){
 }
 // The pricing portal has its own sign-in page again (3 Nov 2026, with Turnstile), so signing
 // out comes back here rather than going to the sales login. The session is shared across the
-// CES pages on billcesgb.com, so this signs out of those too, which is what "sign out" means.
-async function signOut(){ SELF_SIGNOUT = true; localStorage.removeItem('pricing_who'); await sb.auth.signOut(); location.href = '/pricing.html'; }
+// CES pages on billcesgb.com in this browser, so this signs out of those too.
+// 22 Dec 2026: and so it stops a pricebook load running in any of them part-way (09:11, BG V320). It asks first
+// when a load is running here or in another tab, and it ends this browser's sign-in only (scope local): the
+// default ended the same login on every other computer as well (17 Dec, Dan's Day Ahead save).
+async function signOut(){
+  const here = LOADS_PENDING > 0, there = here ? '' : loadingElsewhere();
+  if (here && !confirm('A pricebook is still loading on this page. Signing out stops it part-way, and it has to be loaded again.\n\nSign out anyway?')) return;
+  if (there && !confirm(`Another tab in this browser is loading a pricebook (${there}). Signing out here signs that tab out too, and its load stops part-way.\n\nSign out anyway?`)) return;
+  SELF_SIGNOUT = true; localStorage.removeItem('pricing_who');
+  await sb.auth.signOut({ scope: 'local' });
+  location.href = '/pricing.html';
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
 // Navigation (CES, 4 Nov 2026): sections down the left, each section's pages as tabs along
@@ -3383,11 +3474,12 @@ let EMAIL_RUN = false;      // "Load the latest from email" in progress
 function exclusive(fn) {
   LOADS_PENDING++; renderBusy();
   const run = LOAD_CHAIN.then(fn, fn);
-  LOAD_CHAIN = run.catch(() => {}).finally(() => { LOADS_PENDING--; renderBusy(); });
+  LOAD_CHAIN = run.catch(() => {}).finally(() => { LOADS_PENDING--; renderBusy(); if (!LOADS_PENDING) clearLoadingNote(); });
   return run;
 }
 function renderBusy(text) {
   const busy = LOADS_PENDING > 0;
+  if (busy) noteLoading(text);         // 22 Dec 2026: so another tab's Sign out asks first
   const note = $('busyNote');
   if (note) {
     note.classList.toggle('hide', !busy);
@@ -3398,7 +3490,8 @@ function renderBusy(text) {
   const eb = $('emailLoadBtn'); if (eb) eb.disabled = busy || EMAIL_RUN;
 }
 window.addEventListener('beforeunload', (e) => {
-  if (LOADS_PENDING > 0) { e.preventDefault(); e.returnValue = 'A pricebook is still loading.'; return e.returnValue; }
+  // Not again after Sign out, which has already asked (and the load has already stopped).
+  if (LOADS_PENDING > 0 && !SELF_SIGNOUT) { e.preventDefault(); e.returnValue = 'A pricebook is still loading.'; return e.returnValue; }
 });
 
 /** Loads a closed or crashed tab left half-done are failed (and their inbox rows reopened). */
@@ -3588,6 +3681,9 @@ async function loadLatestFromEmail() {
     await loadInbox();
     let n = 0;
     for (const p of order) {
+      // 22 Dec 2026: signed out part-way. What was loading starts again once the same person signs in (resumeLoads);
+      // the rest wait for the next press.
+      if (AUTH_LOST) { draw(head('Stopped: you were signed out. Sign in again, then press Load the latest again for the rest.')); return; }
       n++;
       p.state = 'loading';
       draw(head(`Loading ${n} of ${order.length}: ${p.c.file_name}`));
@@ -3805,7 +3901,7 @@ function rescanQueue() {
   const pick = $('upSupplier').value;
   for (const it of QUEUE) {
     if (it.state === 'done' || it.state === 'busy' || it.state === 'error'
-        || it.state === 'skipped') continue;
+        || it.state === 'skipped' || it.signedOut) continue;
     const skey = it.skey || pick;        // a mailbox file knows its own supplier
     if (!skey) { it.state = 'queued'; it.product = null; it.msg = 'choose the supplier'; continue; }
     if (it.forced && it.product) continue;     // a hand-picked product survives a rescan
@@ -3843,13 +3939,15 @@ function renderQueue() {
   if (!shown.length) { out.classList.add('hide'); out.innerHTML = ''; if (card) card.classList.add('hide'); return; }
   out.classList.remove('hide'); if (card) card.classList.remove('hide');
   const skey = $('upSupplier').value;
-  const ready = QUEUE.filter(i => i.state === 'queued' && i.product).length;
+  const ready = QUEUE.filter(i => i.state === 'queued' && i.product && !i.signedOut).length;
+  // 22 Dec 2026: a file a sign-out stopped (or never reached) says so, rather than "ready" or "failed".
+  const st = it => it.signedOut ? 'signedout' : it.state;
   const pill = s => ({ queued:'p-mute', busy:'p-warn', done:'p-ok', error:'p-fail',
                        blocked:'p-mute', unrouted:'p-fail', layout:'p-fail',
-                       skipped:'p-mute' }[s] || 'p-mute');
+                       skipped:'p-mute', signedout:'p-warn' }[s] || 'p-mute');
   const word = s => ({ queued:'ready', busy:'working', done:'live', error:'failed',
                        blocked:'skipped', unrouted:'no match', layout:'new layout',
-                       skipped:'not loaded' }[s] || s);
+                       skipped:'not loaded', signedout:'signed out' }[s] || s);
 
   const rows = shown.map(it => `<tr>
     <td style="max-width:300px;overflow-wrap:anywhere">${esc(it.name)}
@@ -3871,7 +3969,7 @@ function renderQueue() {
              matched on the filename</div>` : ''}`
       : '<span style="color:var(--muted)">pick the supplier first</span>'}</td>
     <td class="num">${it.size ? (it.size/1048576).toFixed(2) + ' MB' : '—'}</td>
-    <td><span class="pill ${pill(it.state)}">${esc(word(it.state))}</span></td>
+    <td><span class="pill ${pill(st(it))}">${esc(word(st(it)))}</span></td>
     <td style="font-size:11.5px;color:var(--text-2);max-width:340px">${it.msg ? esc(it.msg) : ''}
       ${it.state === 'layout'
         ? `<div style="margin-top:6px"><button class="act ghost sm"
@@ -3956,11 +4054,22 @@ async function runQueue(inboxId) {
   for (const it of QUEUE) {
     if (it.state !== 'queued' || !it.product) continue;
     if (inboxId !== null && it.inboxId !== inboxId) continue;
+    if (it.signedOut) continue;                  // waits for the same person to sign in again (resumeLoads)
+    // 22 Dec 2026: nothing more starts once the sign-in has gone. The next file's checks would read nothing back
+    // and report a registered layout as new.
+    if (!(await sessionIsMine())) { stopForSignOut(it, false); renderQueue(); continue; }
     it.state = 'busy'; it.msg = 'reading…'; renderQueue();
     renderBusy(it.name);
     try { await processOne(it); }
-    catch (e) { it.state = 'error'; it.msg = e.message; }
-    finally { it.buf = null; it.file = null; }
+    catch (e) {
+      if (signedOutError(e)) stopForSignOut(it, true);
+      else { it.state = 'error'; it.msg = e.message; }
+    }
+    finally {
+      // A file a sign-out stopped keeps its bytes (the Blob processOne read them from) to be loaded again.
+      const again = it.signedOut ? (it.retry || it.file || null) : null;
+      it.buf = null; it.retry = null; it.file = again;
+    }
     renderQueue();
     loadLedger();
   }
@@ -4066,13 +4175,14 @@ async function processOne(it) {
   const skey = it.skey || $('upSupplier').value;
   const supplier = SUPPLIERS.find(x => x.supplier_key === skey) || {};
   const fuel = it.product.fuel;
-  let uploadId = null;
+  let uploadId = null, wentLive = false;
 
   let buf = await itemBuffer(it);
   const fileSha = await sha256Hex(buf);
   // The archive copy is kept as a Blob, which the browser can hold off the JS heap; the
   // ArrayBuffer itself is let go as soon as the workbook has been read out of it.
   const raw = it.file || new Blob([buf]);
+  it.retry = raw;                     // 22 Dec 2026: what runQueue keeps if a sign-out stops this file
   let { names, wb } = readWorkbook(new Uint8Array(buf), it.isCsv);
   buf = null; it.buf = null;
   const plan = sheetPlan(supplier.parser_key, names, fuel);
@@ -4120,6 +4230,9 @@ async function processOne(it) {
            + `${String(d0.uploaded_at || '').slice(11, 16)})`;
     return;
   }
+  // 22 Dec 2026: read with no sign-in, the fingerprint list comes back empty (200, no rows), which is not "this layout
+  // is new". BG's V320 acquisition book was called a NEW LAYOUT that way, two seconds after a sign-out elsewhere.
+  if (!mine.length && !(await sessionIsMine())) throw new LoadSignedOut(LOAD_STOPPED_TEXT);
   if (!mine.length) {
     it.state = 'layout';
     it.msg = elsewhere.length
@@ -4225,10 +4338,16 @@ async function processOne(it) {
     const total = rows.length;
     let elec = 0;
     for (let i = 0; i < total; i += BATCH) {
+      // 22 Dec 2026: the sign-in is checked before every batch. Without it the batches after a sign-out in another
+      // tab went out with no login, and the first refusal was reported as a database error.
+      if (!(await sessionIsMine())) throw new LoadSignedOut(LOAD_STOPPED_TEXT);
       const slice = rows.slice(i, i + BATCH);
       for (const r of slice) { r.upload_id = uploadId; if (r.fuel === 'electricity') elec++; }
-      const { error } = await sb.from('pricebook_rates').insert(slice);
-      if (error) throw new Error(`inserting rates at row ${i}: ${error.message}`);
+      const { error, status } = await sb.from('pricebook_rates').insert(slice);
+      if (error) {
+        if (isAuthLoss(error, status)) throw new LoadSignedOut(LOAD_STOPPED_TEXT);
+        throw new Error(`inserting rates at row ${i}: ${error.message}`);
+      }
       if ((i / BATCH) % 20 === 19) {
         sb.from('pricebook_uploads').update({ heartbeat_at: new Date().toISOString() })
           .eq('id', uploadId).then(() => {}, () => {});
@@ -4242,6 +4361,7 @@ async function processOne(it) {
     // "It needs to always replace the previous." One RPC, one transaction: retire whatever
     // was live for this supplier AND THIS PRODUCT, then promote this one.
     const live = await q(sb.rpc('pricebook_go_live', { p_upload: uploadId }), 'go live');
+    wentLive = true;
     const superseded = (live && live[0] && live[0].superseded) || 0;
 
     // The replaced book is then deleted outright: its rates, its archive file, and its row.
@@ -4259,6 +4379,18 @@ async function processOne(it) {
                          : ', nothing previous to replace')
            + (refused ? `. ${refused.toLocaleString()} rows refused${refusedWhy(parsed.refusals)}` : '');
   } catch (e) {
+    // 22 Dec 2026: signed out part-way. Marking the upload failed now would go out with no sign-in and change
+    // nothing (it did exactly that on 22 Dec), so it is failed once the same person is signed in again.
+    if (signedOutError(e)) {
+      if (wentLive) {
+        // Live already: only the tidy-up of the book it replaced was cut off, and the next load finishes that.
+        it.state = 'done';
+        it.msg = 'live. You were signed out before the old rates of the book it replaced were deleted: the next load deletes them.';
+        return;
+      }
+      if (uploadId) ABANDONED.add(uploadId);
+      throw new LoadSignedOut(LOAD_STOPPED_TEXT);
+    }
     // Leave the upload visibly broken rather than silently half-loaded; the sweeper takes its
     // rates and the row goes with the next tidy-up.
     if (uploadId) {
