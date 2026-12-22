@@ -77,7 +77,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#2B3878">
-  <meta name="build" content="index 2026-12-22a" /><!-- app-redesign-22dec --><!-- bump on every push -->
+  <meta name="build" content="index 2026-12-22b" /><!-- app-redesign-22dec --><!-- bump on every push -->
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1687,6 +1687,17 @@
     #dashStatsRow > div:first-child { padding-left: 20px; }
     #dashStatsRow .stat-label, #dashStatsRow .stat-foot { color: #C8CCE0 !important; }
     #dashStatsRow .stat-value { color: #fff; }
+    /* 22 Dec 2026 (CES): all five figures are one size on one line; the two counts take only the width they need and are centred in it */
+    @media (min-width: 769px) {
+      #dashStatsRow { display: flex !important; }
+      #dashStatsRow > div { flex: 0 0 auto; padding: 22px 18px; }
+      #dashStatsRow > div:first-child { padding-left: 18px; }
+      #dashStatsRow > .js-util-cost { flex: 1 1 0; padding-right: 0; }
+      #dashStatsRow .stat-foot { font-size: 12.5px !important; letter-spacing: -0.01em; }
+      #dashStatsRow .stat-value { font-size: 28px; }
+      #dashStatsRow > div:not(.js-util-cost) { text-align: center; }
+    }
+    #dashStatsRow .stat-foot { text-wrap: balance; } #dashStatsRow .foot-tax { display: block; font-size: inherit; letter-spacing: inherit; }
 
     /* ── report list ── */
     .report-grid { display: block; margin: 0; }
@@ -1866,6 +1877,9 @@
       .cmp-top { flex-wrap: wrap; } .cmp-meter { min-height: 40px; } #tab-reports, #tab-customers { overflow-x: visible; }
       #tab-reports .section-meta { flex-wrap: wrap; } #invFilters .filter-block { width: 100%; margin-left: 0 !important; min-width: 0; } #dashPage #invFilters select { min-width: 0; width: 100%; max-width: 100%; } #saEditor { overflow-x: auto; } #saEditor td:first-child { font-size: 12.5px; }
     }
+    @media (min-width: 769px) and (max-width: 1360px) { #dashStatsRow .stat-value { font-size: 24px; } }
+    @media (min-width: 769px) and (max-width: 1180px) { #dashStatsRow > div { padding-left: 14px !important; padding-right: 10px; } #dashStatsRow .stat-value { font-size: 18px; } }
+    @media (max-width: 768px) { #dashStatsRow > div:not(.js-util-cost) { text-align: center; } #dashStatsRow > div { padding-left: 14px !important; padding-right: 6px; } #dashStatsRow .stat-label { white-space: nowrap; letter-spacing: -0.01em; } #dashStatsRow .stat-value { font-size: 22px; } }
     @media (max-width: 400px) { .app-brand .app-rule { display: none; } #dashStatsRow { grid-template-columns: 1fr 1fr !important; } }
     @media (prefers-reduced-motion: reduce) { #dashPage *, #adminPage * { animation: none !important; transition: none !important; } }
   </style>
@@ -14704,7 +14718,7 @@
         var card = document.createElement('div');
         card.className = 'stat-card js-util-cost';
         // Water is not subject to VAT + CCL, so only electricity/gas show that note.
-        var foot = period + (u === 'water' ? '' : ' &middot; incl. VAT + CCL');
+        var foot = period + (u === 'water' ? '' : '<span class="foot-tax">incl. VAT + CCL</span>');
         card.innerHTML = '<div class="stat-label">' + labels[u] + ' cost</div>' +
           '<div class="stat-value">' + fmt(v) + '</div>' +
           '<div class="stat-foot" style="font-size:11px;color:var(--muted);margin-top:4px;font-family:\'Manrope\',sans-serif;">' + foot + '</div>';
