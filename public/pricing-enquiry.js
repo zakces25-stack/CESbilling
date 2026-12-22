@@ -6,7 +6,10 @@
  * So the card asks where the meter details come from. "Our own details" (the default) is today's desk: nothing is
  * searched and nothing is recorded. "ECOES / Xoserve" needs one of two things first:
  *   Valid LOA on file       an in-date LOA held in the desk for this meter's customer, ticked as checked
- *   New business customer   no LOA yet: who at the customer asked us for prices, when and how
+ *   New business customer   no LOA yet: their own email asking us for prices, who sent it, when, and where it is saved
+ * 22 Dec 2026 (Zak): written consent only, so a phone call, a visit or a web form no longer counts. What a search brings
+ * back is held once, against the meter, and shown here; it is deleted 30 days after the search, or later only while a
+ * quote or contract on the meter is live (enquiry_may_hold, nightly).
  * Either way the search is written to the log BEFORE anything is looked up (who, when, which meter, which customer,
  * what it rests on). The Price button refuses while ECOES / Xoserve is chosen and no search is recorded for the
  * meter on screen, and the saved quote carries the search reference so the data can be found and deleted.
@@ -23,8 +26,8 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-18.1';
-  var S = { sb: null, el: null, get: null, source: 'own', basis: null, permit: null, loas: null, uc: null, ucName: null, forRef: '', err: '', busy: false };
+  var VERSION = '2026-12-22.1';
+  var S = { sb: null, el: null, get: null, source: 'own', basis: null, permit: null, held: null, loas: null, uc: null, ucName: null, forRef: '', err: '', busy: false };
 
   var CSS = ''
     + '.enq-root{margin-top:14px;padding:14px 16px;border:1.5px solid #c9d3e0;border-radius:11px;background:#f7f9fc;color:#16242c}'
@@ -48,6 +51,8 @@
     + '.enq-root label.enq-check input{width:18px;height:18px;flex:none;padding:0;margin:1px 0 0}'
     + '.enq-root .enq-err{margin-top:12px;padding:9px 12px;border-radius:8px;background:#fdecea;color:#8c1d18;font-size:13.5px;line-height:1.45}'
     + '.enq-root .enq-ok{margin-top:12px;padding:10px 12px;border-radius:8px;background:#e8f5ec;color:#12582a;font-size:13.5px;line-height:1.5}'
+    + '.enq-root .enq-held{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px;margin-top:10px}'
+    + '.enq-root .enq-held span{display:block;font-size:12px}'
     + '.enq-root .enq-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}';
 
   function h(tag, attrs, kids) {
@@ -102,12 +107,31 @@
     render();
   }
 
+  /** What an earlier search brought back for this meter, while it may still be held. */
+  function loadHeld(m) {
+    S.held = null;
+    if (!m.good || !S.sb) return;
+    Promise.resolve(S.sb.rpc('enquiry_for_meter', { p_service: m.service, p_meter_ref: m.ref })).then(function (r) {
+      var row = r && !r.error && Array.isArray(r.data) ? r.data[0] : null;
+      if (row && S.forRef === m.ref) { S.held = row; render(); }
+    }).catch(function () { /* the card works without it */ });
+  }
+  function words2(k) { var t = String(k).replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); }
+  function heldBox(m) {
+    var d = S.held.details || {}, keys = Object.keys(d).filter(function (k) { return d[k] != null && d[k] !== '' && typeof d[k] !== 'object'; });
+    return h('div', { class: 'enq-ok', id: 'enqHeld' }, [
+      h('b', { text: m.serviceName + ' details held for this meter. ' }),
+      'From search ' + S.held.ref + ' by ' + S.held.who + ' on ' + ukDate(S.held.at) + '. Deleted automatically 30 days after the search, or once the live quote or contract is finished.',
+      keys.length ? h('div', { class: 'enq-held' }, keys.map(function (k) { return h('div', null, [h('span', { text: words2(k) }), h('b', { text: String(d[k]) })]); })) : null,
+    ]);
+  }
+
   function render() {
     if (!S.el) return;
     if (!document.getElementById('enqCss')) { var st = document.createElement('style'); st.id = 'enqCss'; st.textContent = CSS; document.head.appendChild(st); }
     var m = meter();
     if (!m) { S.el.textContent = ''; return; }
-    if (m.ref !== S.forRef) { S.forRef = m.ref; S.permit = null; S.basis = null; S.loas = null; S.uc = null; S.err = ''; S.source = 'own'; }
+    if (m.ref !== S.forRef) { S.forRef = m.ref; S.permit = null; S.basis = null; S.loas = null; S.uc = null; S.err = ''; S.source = 'own'; loadHeld(m); }
     var box = h('div', { class: 'enq-root', id: 'enqRoot' });
     box.appendChild(h('div', { class: 'enq-h', text: 'Where do the meter details come from?' }));
     box.appendChild(h('div', { class: 'enq-seg', role: 'group', 'aria-label': 'Where the meter details come from' }, [
@@ -115,6 +139,7 @@
       h('button', { class: 'enq-opt', type: 'button', id: 'enqSvc', 'aria-pressed': String(S.source === 'enquiry'), text: 'ECOES / Xoserve', on: { click: function () { S.source = 'enquiry'; S.err = ''; render(); } } }),
     ]));
 
+    if (S.held) box.appendChild(heldBox(m));
     if (S.source === 'own') {
       box.appendChild(h('p', { text: 'Pricing with what the customer, their bill or our own records gave us. Nothing is searched and nothing is recorded.' }));
     } else if (!m.good) {
@@ -124,7 +149,7 @@
     } else if (permitFits(m)) {
       box.appendChild(h('div', { class: 'enq-ok', role: 'status', id: 'enqPermit' }, [
         h('b', { text: 'Search ' + S.permit.ref + ' recorded. ' }),
-        'You can use ' + m.serviceName + ' details for ' + m.ref + '. This quote is marked as using them, and anything kept from the search is deleted by ' + ukDate(S.permit.delete_after) + '.',
+        'You can use ' + m.serviceName + ' details for ' + m.ref + '. This quote is marked as using them, and anything the search brings back is deleted after ' + ukDate(S.permit.delete_after) + ' unless a quote or contract on this meter is still live.',
       ]));
     } else {
       box.appendChild(h('p', { text: 'Before anything is looked up on ' + m.serviceName + ' for ' + m.ref + ', say what the search rests on. It is logged with your name.' }));
@@ -174,28 +199,23 @@
       } else if (S.basis === 'new_business') {
         var by = h('input', { class: 'enq-in', id: 'enqBy', type: 'text', autocomplete: 'off', placeholder: 'Name at the customer' });
         var on = h('input', { class: 'enq-in', id: 'enqOn', type: 'date', value: today(), max: today() });
-        var how = h('select', { class: 'enq-in', id: 'enqHow' }, [
-          h('option', { value: '', text: 'Choose...' }), h('option', { value: 'email', text: 'Email' }), h('option', { value: 'phone', text: 'Phone call' }),
-          h('option', { value: 'in_person', text: 'In person' }), h('option', { value: 'web_form', text: 'Web form' }), h('option', { value: 'letter', text: 'Letter' }),
-        ]);
-        var noteIn = h('input', { class: 'enq-in', id: 'enqNote', type: 'text', autocomplete: 'off', placeholder: 'Where the request is kept' });
+        var noteIn = h('input', { class: 'enq-in', id: 'enqNote', type: 'text', autocomplete: 'off', placeholder: 'For example, their SharePoint folder' });
         var go2 = h('button', { class: 'enq-go', type: 'button', id: 'enqRecord', text: 'Record the search' });
         go2.addEventListener('click', function () {
           if (cust.value.trim().length < 2) { S.err = 'Say which business this is for.'; return showErr(box); }
-          if (by.value.trim().length < 2) { S.err = 'Say who at the customer asked us for prices.'; return showErr(box); }
-          if (!how.value) { S.err = 'Say how they asked.'; return showErr(box); }
+          if (by.value.trim().length < 2) { S.err = 'Say who at the customer emailed us for prices.'; return showErr(box); }
           if (!purpose.value) { S.err = 'Say why the customer asked.'; return showErr(box); }
+          if (noteIn.value.trim().length < 3) { S.err = 'Say where the customer\'s email is saved.'; return showErr(box); }
           record({ service: m.service, meter_ref: m.ref, customer_name: cust.value.trim(), uc_customer_id: S.uc || null, purpose: purpose.value,
-                   basis: 'new_business', request_by: by.value.trim(), request_on: on.value, request_how: how.value, request_note: noteIn.value.trim() }, go2);
+                   basis: 'new_business', request_by: by.value.trim(), request_on: on.value, request_how: 'email', request_note: noteIn.value.trim() }, go2);
         });
-        box.appendChild(h('p', { text: 'No LOA yet, so the search rests on the customer having asked us for prices on their own meter. Record that request. Never use this for a business that has not asked.' }));
+        box.appendChild(h('p', { text: 'No LOA yet, so you need the customer\'s own email asking us for prices on this meter. A phone call or web form is not enough. No email, no search.' }));
         box.appendChild(h('div', { class: 'enq-grid' }, [
           h('div', null, [h('label', { class: 'enq-lab', for: 'enqCustomer', text: 'Business' }), cust]),
-          h('div', null, [h('label', { class: 'enq-lab', for: 'enqBy', text: 'Who asked us' }), by]),
-          h('div', null, [h('label', { class: 'enq-lab', for: 'enqOn', text: 'When' }), on]),
-          h('div', null, [h('label', { class: 'enq-lab', for: 'enqHow', text: 'How' }), how]),
+          h('div', null, [h('label', { class: 'enq-lab', for: 'enqBy', text: 'Who emailed us' }), by]),
+          h('div', null, [h('label', { class: 'enq-lab', for: 'enqOn', text: 'Date of their email' }), on]),
           h('div', null, [h('label', { class: 'enq-lab', for: 'enqPurpose', text: 'Why they asked' }), purpose]),
-          h('div', null, [h('label', { class: 'enq-lab', for: 'enqNote', text: 'Note' }), noteIn]),
+          h('div', null, [h('label', { class: 'enq-lab', for: 'enqNote', text: 'Where the email is saved' }), noteIn]),
         ]));
         box.appendChild(h('div', { class: 'enq-row' }, [go2]));
       } else {

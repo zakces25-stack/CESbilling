@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-22e" />
+  <meta name="build" content="pricing 2026-12-22f" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -1680,8 +1680,9 @@
 <script src="/pricing-multisite.js?v=2026-12-22.1"></script>
 <!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate; 20 Dec 2026: + the one-off new password after the code -->
 <script src="/pricing-mfa.js?v=2026-12-20.1"></script>
-<script src="/pricing-enquiry.js?v=2026-12-18.1"></script>
-<script src="/portal-switch.js?v=2026-11-29.1" data-portal="pricing"></script>
+<script src="/pricing-enquiry.js?v=2026-12-22.1"></script>
+<script src="/pricing-idle.js?v=2026-12-22.1"></script>
+<script src="/portal-switch.js?v=2026-12-22.1" data-portal="pricing"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════════════════
 // CES Pricing Desk
@@ -1903,16 +1904,33 @@ function loadingElsewhere() {
 }
 window.addEventListener('pagehide', clearLoadingNote);
 /** The sign-in card over a desk that is kept as it was, underneath. */
-function reSignIn() {
+function reSignIn(why) {
   const card = $('authLost'); if (card) card.classList.add('hide');
   showSignIn();
   tsReset();
   const err = $('loginErr');
   if (err) {
-    err.textContent = 'The session ended (usually another CES page in this browser signing out). Sign in again and the desk carries on where you were.';
+    err.textContent = typeof why === 'string' ? why : 'The session ended (usually another CES page in this browser signing out). Sign in again and the desk carries on where you were.';
     err.classList.remove('hide');
   }
   const u = $('u'); if (u) u.focus();
+}
+// 22 Dec 2026 (Zak): signed out after 30 minutes with nobody at the desk (pricing-idle.js decides when). The desk goes
+// behind the sign-in page, and the same person signing in again finds the meter and the quote as they left them.
+const IDLE_TEXT = 'You were signed out after 30 minutes without using the portal. Sign in again and the desk carries on where you were.';
+async function idleSignOut() {
+  AUTH_LOST = true;
+  reSignIn(IDLE_TEXT);
+  await endSession();
+}
+/** End this browser's sign-in. With no connection the server cannot be told, so what this browser holds goes anyway. */
+async function endSession() {
+  let bad = null;
+  try { bad = (await sb.auth.signOut({ scope: 'local' })).error; } catch (e) { bad = e; }
+  if (!bad) return;
+  console.warn('sign-out did not reach the server: ' + (bad.message || bad));
+  try { Object.keys(localStorage).filter(k => /^sb-.*-auth-token/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (_) { /* nothing kept */ }
+  location.reload();
 }
 function fail(el, msg) {
   el.classList.remove('hide');
@@ -10206,7 +10224,18 @@ checkMicrosoft();
 // getSession() waits for that. An error handed back instead is said on the sign-in card.
 // 15 Dec 2026: a sign-out in another tab arrives here as SIGNED_OUT (supabase-js passes it between tabs).
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT' && !SELF_SIGNOUT) authLost('the session ended'); });
-sb.auth.getSession().then(({ data: { session } }) => {
+// 22 Dec 2026: the page opened again after more than 30 minutes away is a sign-in, not a desk.
+const IDLE_AT_OPEN = !!(window.CesIdle && CesIdle.expired());
+if (window.CesIdle) CesIdle.start({ up: () => DESK_UP && !$('app').classList.contains('hide'),
+  busy: () => LOADS_PENDING > 0 || !!loadingElsewhere(), signOut: idleSignOut });
+sb.auth.getSession().then(async ({ data: { session } }) => {
+  if (session && IDLE_AT_OPEN && !/[?&]code=|access_token=/.test(location.search + location.hash)) {
+    SELF_SIGNOUT = true;
+    await endSession();
+    SELF_SIGNOUT = false;
+    const err = $('loginErr'); err.textContent = 'You were signed out after 30 minutes without using the portal. Sign in again.'; err.classList.remove('hide');
+    return;
+  }
   if (session) return afterSignIn();
   if (OAUTH_ERR) { const err = $('loginErr'); err.textContent = oauthWords(OAUTH_ERR); err.classList.remove('hide'); }
 });

@@ -31,7 +31,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-29.1';
+  var VERSION = '2026-12-22.1';
   var doc = root.document;
   var me = doc.currentScript;
   var CURRENT = (me && me.getAttribute('data-portal')) || '';
@@ -190,6 +190,14 @@
 
   var API = { VERSION: VERSION, current: CURRENT, portals: null, targets: targets, pairTarget: pairTarget, labels: PAIR_LABEL, refresh: function () { LAST_USER = null; var c = client(); if (c) c.auth.getSession().then(function (r) { refresh(r.data.session); }); } };
   root.PortalSwitch = API;
+
+  // 22 Dec 2026: the pricing portal signs out after 30 minutes with nobody at it, and every page here shares that sign-in.
+  // So work on this page counts (pricing-idle.js reads it; on the pricing page itself that file keeps the time).
+  if (CURRENT !== 'pricing') {
+    var SEEN = 0;
+    var seen = function () { var n = Date.now(); if (n - SEEN > 5000) { SEEN = n; try { root.localStorage.setItem('ces_active_at', String(n)); } catch (_) { /* private mode */ } } };
+    ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(function (ev) { doc.addEventListener(ev, seen, { passive: true, capture: true }); });
+  }
 
   // The page's client may be made after this file runs: try now, then for a few seconds.
   function boot() {
