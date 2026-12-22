@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-22b" />
+  <meta name="build" content="pricing 2026-12-22c" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -25,6 +25,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <!-- 22 Dec 2026: Instrument Sans, the sign-in page's typeface (patch_pricing_signin_22dec.py), as on the billing
+       and flex sign-ins -->
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet" />
   <style>
     /* Blue and white (CES, 4 Nov 2026), in the colours of the CES logo: a navy side menu, a
        white top bar carrying the logo, white cards on a pale blue-grey canvas. The canvas is not
@@ -239,85 +242,240 @@
     .note.warn{border-left-color:var(--warn);color:#5c4104;background:var(--warn-bg)}
     .note.good{border-left-color:var(--ok);color:#0d4a21;background:var(--ok-bg)}
 
-    /* The sign-in page. Its own door (3 Nov 2026). Since 16 Dec 2026 it stands on a moving night
-       skyline (pricing-skyline.js): the CES panel is a white bubble pinned top left and the sign-in
-       card sits in the middle of the screen (Zak, 16 Dec). Every word on the page is on white (measured), so the
-       picture behind never decides whether the page can be read. On a narrow or short screen the
-       bubble and the card stack in one column. */
-    #signin{min-height:100vh;position:relative;isolation:isolate;display:grid;place-items:center;
-      padding:40px 24px;background:#0b1440}
+    /* The sign-in page (22 Dec 2026, Zak's "Pricing sign in" design; patch_pricing_signin_22dec.py). The dark CES layout
+       of the billing and flex sign-ins: a header with the CES logo and the portals, the supplier band, the sign-in on
+       the left and a panel on the right where the moving skyline (pricing-skyline.js) now stands on a waterfront, and
+       a footer row. Every rule is scoped to #signin, and the desk's own rules for every label and input are undone here
+       (they would make the captions 11px capitals and the fields 35px), so nothing leaks either way. */
+    #signin{min-height:100vh;display:flex;flex-direction:column;background:#0E1336;color:#FFFFFF;color-scheme:dark;
+      font-family:'Instrument Sans','Helvetica Neue',Arial,sans-serif;font-size:16px;line-height:normal;
+      -webkit-font-smoothing:antialiased}
     #signin.hide{display:none!important}
-    .si-sky{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:-1;overflow:hidden;
-      pointer-events:none;background:linear-gradient(180deg,#0a1750 0%,#15277a 17%,#283184 28%,#3d3482 37%,
-      #5b4384 43%,#2b2556 47%,#141638 52%,#0a0d27 75%,#070a1f 100%)}
-    /* 17 Dec 2026: no fade-in. The script draws the whole sky in one pass before the first paint (it is no
-       longer deferred), so there is nothing to fade from: the 0.9 s fade only stretched the soft gradient. */
-    .si-sky > *{position:absolute;left:0;top:0}
-    .si-sky .sk-clouds,.si-sky .sk-avs{width:100%;height:100%;overflow:hidden}
-    .si-sky::after{content:"";position:absolute;inset:0;
-      background:radial-gradient(ellipse 75% 70% at 50% 46%,rgba(3,7,26,0) 55%,rgba(3,7,26,.42) 100%)}
-    .sk-cloud{position:absolute;left:0;will-change:transform;animation:skDrift linear infinite}
-    @keyframes skDrift{from{transform:translate3d(var(--from),0,0)}to{transform:translate3d(var(--to),0,0)}}
-    .sk-av{position:absolute;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#ff4a3d;
-      box-shadow:0 0 4px 1px rgba(255,74,61,.85),0 0 12px 3px rgba(255,74,61,.32);animation:skBlink 2.6s ease-in-out infinite}
-    .sk-av.strobe{background:#fff;box-shadow:0 0 5px 2px rgba(255,255,255,.9),0 0 16px 5px rgba(190,220,255,.45);
-      animation:skStrobe 2.8s linear infinite}
-    @keyframes skBlink{0%,100%{opacity:1}50%{opacity:.15}}
-    @keyframes skStrobe{0%,7%{opacity:1}12%,100%{opacity:.06}}
+    /* :where() keeps these at the weight of #signin alone, so every class rule below still wins over them */
+    #signin :where(*,*::before,*::after){box-sizing:border-box}
+    #signin :where(a){color:#DDE1F3}
+    #signin :where(a:hover){color:#FFFFFF}
+
+    /* header: the CES logo on a white chip (it is navy and grey: on this navy it all but vanishes), the product name,
+       and the portals menu. The menu is details/summary, so it opens with no script; a few lines below the sign-in
+       close it on an outside click or Esc. */
+    #signin .ps-header{position:relative;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;
+      min-height:64px;padding:8px 32px;border-bottom:1px solid #232A55}
+    #signin .ps-brand{display:flex;align-items:center;gap:16px;min-width:0}
+    #signin .ps-chip{flex:none;display:flex;align-items:center;justify-content:center;height:46px;padding:3px 9px;
+      background:#FFFFFF;border-radius:10px}
+    #signin .ps-logo{display:block;width:108px;height:40px;object-fit:contain}
+    #signin .ps-divider{flex:none;width:1px;height:24px;background:#2E3566}
+    #signin .ps-brandname{font-size:15px;font-weight:600;letter-spacing:-0.01em;color:#FFFFFF;white-space:nowrap}
+    #signin .ps-nav{position:relative}
+    #signin .ps-navlink{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:0;border-radius:8px;
+      background:transparent;font:inherit;font-size:14px;font-weight:500;color:#E6E8F2;white-space:nowrap;
+      cursor:pointer}
+    #signin .ps-navlink:hover,#signin .ps-menu[open] > summary{background:rgba(255,255,255,.07)}
+    #signin .ps-navlink svg{flex:none}
+    #signin .ps-menu{position:relative}
+    #signin .ps-menu > summary{list-style:none;-webkit-user-select:none;user-select:none}
+    #signin .ps-menu > summary::-webkit-details-marker{display:none}
+    #signin .ps-menu > summary::marker{content:""}
+    #signin .ps-menu[open] > summary svg{transform:rotate(180deg)}
+    #signin .ps-menu-list{position:absolute;right:0;top:calc(100% + 6px);z-index:60;width:232px;display:flex;flex-direction:column;
+      gap:2px;padding:6px;background:#1A2152;border:1px solid #2E3666;border-radius:12px;box-shadow:0 18px 40px -12px rgba(0,0,0,.55)}
+    #signin .ps-menu-item{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;font-size:14px;
+      line-height:1.3;color:#E6E8F2;text-decoration:none}
+    #signin .ps-menu-item:hover{background:rgba(255,255,255,.06);color:#FFFFFF}
+
+    /* supplier logos: the billing sign-in's 28, in its order and at its sizes, drawn white (/supplier-logos/white/, from
+       the design: the strip's own files with their white parts taken out, so npower's white box, Shell's and Marble's
+       white lettering do not turn into blocks). Two copies slide by one copy (50%), about 40px/s; a pointer on the band
+       holds it. Margins, not gap, so one copy is exactly half the track and the loop never jumps. */
+    #signin .ps-band{display:flex;align-items:center;gap:20px;min-height:52px;padding:0 32px;background:#141A45;
+      border-bottom:1px solid #232A55}
+    #signin .ps-band-label{margin:0;flex:none;font-size:12.5px;line-height:1.35;font-weight:500;color:#8C92B3;white-space:nowrap}
+    #signin .ps-marquee{flex:1;min-width:0;overflow:hidden;
+      -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 48px,#000 calc(100% - 48px),transparent 100%);
+      mask-image:linear-gradient(90deg,transparent 0,#000 48px,#000 calc(100% - 48px),transparent 100%)}
+    #signin .ps-track{display:flex;align-items:center;height:50px;width:max-content;animation:psMarquee 89s linear infinite}
+    #signin .ps-marquee:hover .ps-track{animation-play-state:paused}
+    #signin .ps-sup{flex:none;display:flex;align-items:center;height:50px;margin:0 24px}
+    #signin .ps-sup img{display:block;flex:none;opacity:.8}
+    @keyframes psMarquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+
+    /* the sign-in (left) and the panel (right) */
+    #signin .ps-main{position:relative;flex:1;display:grid;grid-template-columns:minmax(440px,4fr) minmax(0,7fr);gap:16px;padding:16px}
+    #signin .ps-signin{display:flex;align-items:center;justify-content:center;padding:32px}
+    #signin .ps-stack{width:100%;max-width:400px;display:flex;flex-direction:column;gap:28px}
+    #signin .ps-head{display:flex;flex-direction:column;gap:8px}
+    #signin .ps-h1{margin:0;font-size:36px;line-height:1.1;font-weight:600;letter-spacing:-0.025em;color:#FFFFFF}
+    #signin .ps-lede{margin:0;font-size:16px;line-height:1.5;color:#A9AECB;text-wrap:pretty}
+    #signin .ps-ways{display:flex;flex-direction:column;gap:18px}
+    #signin .ps-ms{display:block;width:100%;height:48px;margin:0;border:0;border-radius:10px;background:#FFFFFF;color:#1A2152;
+      font:inherit;font-size:16px;font-weight:600;cursor:pointer}
+    #signin .ps-ms:hover{background:#E6E9F7}
+    #signin .ps-ms:disabled{background:#FFFFFF;opacity:.6;cursor:not-allowed}
+    #signin .ps-msnote{margin:0;font-size:13px;line-height:1.5;color:#A9AECB}
+    #signin .ps-or{display:flex;align-items:center;gap:12px;font-size:13px;line-height:1.45;color:#8C92B3}
+    #signin .ps-or::before,#signin .ps-or::after{content:"";flex:1;height:1px;background:#2E3566}
+    #signin .ps-form{display:flex;flex-direction:column;gap:18px;margin:0}
+    #signin .ps-field{display:flex;flex-direction:column;gap:8px}
+    #signin .ps-label{display:block;margin:0;font-size:14px;line-height:1.4;font-weight:500;letter-spacing:0;text-transform:none;
+      color:#E6E8F2}
+    #signin .ps-input{display:block;width:100%;height:48px;margin:0;padding:0 14px;font:inherit;font-size:16px;color:#FFFFFF;
+      background:#161D4C;border:1px solid #6A72A3;border-radius:10px;box-shadow:none}
+    #signin .ps-input:hover{border-color:#8D94C2}
+    #signin .ps-input:focus{outline:none;border-color:#A3D45B;box-shadow:0 0 0 3px rgba(163,212,91,.28)}
+    #signin .ps-input:-webkit-autofill,#signin .ps-input:-webkit-autofill:hover,#signin .ps-input:-webkit-autofill:focus{
+      -webkit-box-shadow:0 0 0 48px #161D4C inset;-webkit-text-fill-color:#FFFFFF;caret-color:#FFFFFF}
+    #signin .ps-pw{position:relative}
+    #signin .ps-pw .ps-input{padding:0 80px 0 14px}
+    #signin .ps-show{position:absolute;top:2px;right:2px;min-width:64px;height:44px;margin:0;padding:0 12px;border:0;border-radius:8px;
+      background:transparent;font:inherit;font-size:14px;font-weight:600;color:#A3D45B;cursor:pointer}
+    #signin .ps-show:hover{background:rgba(255,255,255,.06)}
+    /* Cloudflare's human check (dark, full width): the box keeps its 65px so nothing moves when the check arrives */
+    #signin .ps-turnstile{min-height:65px}
+    #signin .ps-btn{display:block;width:100%;height:48px;margin:0;border:0;border-radius:10px;background:#A3D45B;color:#0E1336;
+      font:inherit;font-size:16px;font-weight:600;cursor:pointer}
+    #signin .ps-btn:hover{background:#B5E070}
+    #signin .ps-btn:disabled{background:#A3D45B;opacity:.75;cursor:progress}
+    /* what went wrong, and "the session ended": the design's notice. fail() writes a .note inside; it takes this look. */
+    #signin #loginErr{margin:0;padding:12px 14px;border-radius:8px;background:#3B1630;border:1px solid #9A4456;color:#FFD0CA;
+      font-size:14px;line-height:1.45;font-weight:500}
+    #signin #loginErr .note{margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;font-size:inherit;line-height:inherit}
+    #signin .ps-help{margin:0;font-size:13px;line-height:1.5;color:#A9AECB;text-wrap:pretty}
+
+    /* the panel: the city (#siSky, drawn by pricing-skyline.js), the words, and the quay with the energy line that runs
+       in and ticks the four points as it reaches them (about two seconds), then a pulse every seven seconds */
+    #signin .ps-panel{position:relative;min-height:600px;background:#0C112F;border-radius:20px;overflow:hidden}
+    #signin .ps-stage{position:absolute;left:0;right:0;top:0;bottom:0;overflow:hidden;pointer-events:none}
+    #signin .ps-still{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:50% 100%}
+    #signin .ps-stage.ps-drawn .ps-still{visibility:hidden}
+    #signin .ps-cv{position:absolute;left:0;top:0;width:100%;height:100%}
+    #signin .ps-cv-clouds{height:76.5%;
+      -webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,.28) 0,rgba(0,0,0,.35) 45%,#000 78%);
+      mask-image:linear-gradient(90deg,rgba(0,0,0,.28) 0,rgba(0,0,0,.35) 45%,#000 78%)}
+    #signin .ps-words{position:absolute;left:48px;top:44px;max-width:min(440px,54%);display:flex;flex-direction:column;gap:14px}
+    #signin .ps-h2{margin:0;font-size:52px;line-height:1.02;font-weight:600;letter-spacing:-0.035em;color:#FFFFFF}
+    #signin .ps-text{margin:0;font-size:17px;line-height:1.55;color:#D5D9EC;text-wrap:balance}
+    #signin .ps-quay{position:absolute;left:0;right:0;top:76.5%;bottom:0;
+      background:linear-gradient(180deg,rgba(12,17,47,0) 0,rgba(12,17,47,.08) 6px,rgba(12,17,47,.5) 28px,rgba(12,17,47,.56) 96px,rgba(12,17,47,.34) 100%)}
+    #signin .ps-rail{position:absolute;left:0;right:0;top:-1px;height:2px;background:#7FE6FF;
+      box-shadow:0 0 8px rgba(0,190,255,.85),0 0 24px rgba(0,170,255,.5);transform-origin:0 50%;animation:psRail 1.8s linear .5s backwards}
+    #signin .ps-runner{position:absolute;left:0;right:0;top:-13px;height:26px;transform:translateX(-100%);
+      animation:psRun 1.98s linear .5s,psLoop 7s linear 3.6s infinite}
+    #signin .ps-runner-glow{position:absolute;right:0;top:0;width:120px;height:26px;
+      background:radial-gradient(ellipse 50% 50% at 62% 50%,rgba(70,222,255,.75) 0,rgba(0,170,255,.28) 45%,rgba(0,170,255,0) 100%)}
+    #signin .ps-runner-core{position:absolute;right:18px;top:11px;width:74px;height:4px;border-radius:999px;
+      background:linear-gradient(90deg,rgba(226,253,255,0) 0,#E2FDFF 70%,#FFFFFF 100%)}
+    #signin .ps-points{position:relative;margin:0;padding:0 48px;list-style:none;display:grid;
+      grid-template-columns:repeat(4,minmax(0,1fr));gap:0 28px}
+    /* --d: when the line reaches the point; --f: when its every-seven-seconds flash first comes */
+    #signin .ps-point{display:flex;flex-direction:column;gap:13px}
+    #signin .ps-node{flex:none;width:22px;height:22px;margin-top:-11px;display:grid;place-items:center;border-radius:999px;
+      background:#0E1336;border:1.5px solid #7FE6FF;box-shadow:0 0 0 4px rgba(12,17,47,.55),0 0 14px rgba(0,170,255,.55);
+      animation:psHit .9s ease-out var(--d),psFlash 7s ease-out var(--f) infinite}
+    #signin .ps-node svg{display:block}
+    #signin .ps-dots{opacity:0;animation:psDots .2s linear var(--d) backwards}
+    #signin .ps-tick{animation:psDraw .3s ease-out var(--d) backwards}
+    #signin .ps-ptext{font-size:14.5px;line-height:1.42;color:#D5D9EC;text-wrap:balance;animation:psWake .4s ease-out var(--d) backwards}
+    #signin .ps-ptext strong{font-weight:600;color:#FFFFFF}
+    @keyframes psRail{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+    @keyframes psRun{from{transform:translateX(-100%)}to{transform:translateX(10%)}}
+    @keyframes psLoop{0%{transform:translateX(-100%)}62%{transform:translateX(10%)}100%{transform:translateX(10%)}}
+    @keyframes psDots{from{opacity:1}to{opacity:0}}
+    @keyframes psDraw{from{stroke-dasharray:1 2;stroke-dashoffset:1}to{stroke-dasharray:1 2;stroke-dashoffset:0}}
+    @keyframes psWake{from{opacity:.55}to{opacity:1}}
+    @keyframes psHit{0%{box-shadow:0 0 0 4px rgba(12,17,47,.55),0 0 0 4px rgba(127,230,255,.75),0 0 30px 6px rgba(70,222,255,.95)}
+      100%{box-shadow:0 0 0 4px rgba(12,17,47,.55),0 0 0 14px rgba(127,230,255,0),0 0 14px rgba(0,170,255,.55)}}
+    @keyframes psFlash{0%{box-shadow:0 0 0 4px rgba(12,17,47,.55),0 0 0 4px rgba(127,230,255,.6),0 0 26px 5px rgba(70,222,255,.9)}
+      14%,100%{box-shadow:0 0 0 4px rgba(12,17,47,.55),0 0 0 12px rgba(127,230,255,0),0 0 14px rgba(0,170,255,.55)}}
+
+    /* footer: the copyright and the policies (Privacy Policy for everyone, the Data Protection Policy for staff) */
+    #signin .ps-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 24px;padding:6px 32px;
+      border-top:1px solid #232A55}
+    #signin .ps-copy{margin:0;font-size:13px;line-height:1.5;color:#8C92B3}
+    #signin .ps-foot nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px}
+    #signin .ps-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px;font-weight:500;color:#DDE1F3;
+      text-decoration:none}
+    #signin .ps-link:hover{color:#DDE1F3;text-decoration:underline;text-underline-offset:3px}
+    #signin .ps-navlink:focus-visible,#signin .ps-menu-item:focus-visible,#signin .ps-btn:focus-visible,#signin .ps-ms:focus-visible,
+    #signin .ps-show:focus-visible,#signin .ps-link:focus-visible{outline:2px solid #FFFFFF;outline-offset:2px}
+
+    /* A short window (a laptop): the design's tighter sign-in. Below 871px of height the full one cannot fit with the
+       header, band and footer; the panel may then be shorter than 600px (down to 500px) so the page still fits the
+       window where it can. The design had 820px and kept the panel's 600px, so the page scrolled a little in a
+       821-870px high window, and the panel alone made it scroll in a 755-804px one (a 1440x900 screen once the browser's own bars are taken off). */
+    @media (min-width:1181px) and (max-height:870px){
+      #signin .ps-signin{padding:10px 32px}
+      #signin .ps-stack{gap:18px}
+      #signin .ps-h1{font-size:30px}
+      #signin .ps-lede{font-size:15px}
+      #signin .ps-form,#signin .ps-ways{gap:12px}
+      #signin .ps-btn,#signin .ps-ms,#signin .ps-input{height:44px}
+      #signin .ps-show{top:0}
+      #signin .ps-h2{font-size:46px}
+      #signin .ps-words{top:32px}
+      #signin .ps-panel{min-height:500px}
+    }
+    /* narrower: the design's own layouts (its export kept them switched off and scaled the 1440px page down instead,
+       which leaves the words about 4px high on a phone): one column, then the panel stacked with the points down
+       a line, then phones */
+    @media (max-width:1180px){
+      #signin .ps-main{grid-template-columns:minmax(0,1fr)}
+      #signin .ps-signin{padding:40px 24px}
+      #signin .ps-panel{min-height:620px}
+    }
+    @media (max-width:820px){
+      #signin .ps-panel{display:flex;flex-direction:column;min-height:0}
+      #signin .ps-stage{bottom:auto;height:470px}
+      #signin .ps-words{left:28px;top:28px;max-width:56%}
+      #signin .ps-h2{font-size:38px}
+      #signin .ps-text{font-size:16px}
+      #signin .ps-quay{position:relative;top:auto;bottom:auto;margin-top:360px;
+        background:linear-gradient(180deg,rgba(12,17,47,0) 0,rgba(12,17,47,.55) 28px,#0C112F 104px)}
+      #signin .ps-points{grid-template-columns:minmax(0,1fr);gap:18px 0;padding:26px 28px 32px}
+      #signin .ps-point{position:relative;flex-direction:row;gap:14px}
+      #signin .ps-node{margin-top:0}
+      #signin .ps-point::after{content:"";position:absolute;left:10px;top:22px;bottom:-18px;width:2px;background:#4FAFD6;
+        box-shadow:0 0 10px rgba(0,170,255,.6)}
+      #signin .ps-point:last-child::after{display:none}
+      #signin .ps-point:first-child::before{content:"";position:absolute;left:10px;top:-26px;height:26px;width:2px;background:#4FAFD6;
+        box-shadow:0 0 10px rgba(0,170,255,.6)}
+    }
+    @media (max-width:640px){
+      #signin .ps-header{padding:8px 16px}
+      #signin .ps-band{flex-wrap:wrap;padding:10px 16px 2px;gap:0 12px}
+      #signin .ps-band-label{width:100%;white-space:normal}
+      #signin .ps-main{padding:12px;gap:12px}
+      #signin .ps-signin{padding:24px 12px 32px}
+      #signin .ps-foot{padding:8px 16px 16px}
+    }
+    @media (max-width:600px){
+      #signin .ps-words{right:24px;left:24px;max-width:none}
+      #signin .ps-points{padding:26px 24px 32px}
+    }
+    @media (max-width:430px){
+      #signin .ps-divider,#signin .ps-navwide{display:none}
+      #signin .ps-brand{gap:11px}
+      #signin .ps-chip{height:40px;padding:3px 7px}
+      #signin .ps-logo{width:86px;height:32px}
+      #signin .ps-brandname{font-size:14.5px}
+      #signin .ps-navlink{padding:0 10px;text-transform:capitalize}
+    }
+    @media (max-width:360px){
+      #signin .ps-h2{font-size:34px}
+      #signin .ps-text{font-size:15px}
+    }
+    /* narrow phones (up to 347px, where 12px + 12px a side would leave the form under 300px): the form stays 300px
+       wide, because Cloudflare's check is never narrower (as on the flex sign-in) */
+    @media (max-width:347px){
+      #signin .ps-main{padding:8px}
+      #signin .ps-signin{padding-left:2px;padding-right:2px}
+    }
+    @media (max-width:340px){
+      #signin .ps-brandname{display:none}
+    }
     @media (prefers-reduced-motion:reduce){
-      .sk-cloud{animation:none!important;transform:translate3d(var(--still),0,0)}
-      .sk-av{animation:none!important}
+      #signin *{animation:none !important}
     }
-    .si-brand{position:absolute;left:clamp(24px,4vw,64px);top:clamp(20px,5vh,56px);z-index:1;
-      width:min(410px,28vw);padding:30px 32px 24px;border-radius:14px;color:var(--text);
-      background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(10px) saturate(1.2);backdrop-filter:blur(10px) saturate(1.2);
-      box-shadow:0 22px 60px rgba(3,8,30,.45),0 2px 8px rgba(3,8,30,.22)}
-    .si-logo{display:inline-flex}
-    .si-logo img{height:46px;width:auto;display:block}
-    .si-brand h1{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:22px 0 8px;color:var(--navy)}
-    .si-brand p{font-size:14px;line-height:1.6;color:var(--text-2)}
-    .si-brand ul{list-style:none;margin-top:18px;display:grid;gap:9px;font-size:13.5px;line-height:1.45;color:var(--text)}
-    .si-brand li{display:grid;grid-template-columns:7px 1fr;column-gap:10px;align-items:start}
-    .si-brand li::before{content:"";width:7px;height:7px;border-radius:50%;background:#86a813;margin-top:calc(.725em - 3.5px)}
-    .si-foot{font-size:11.5px;color:var(--muted);margin-top:22px;padding-top:14px;border-top:1px solid var(--line)}
-    .si-panel{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:12px;
-      width:100%;max-width:380px}
-    .si-card{width:100%;background:var(--panel);border:1px solid rgba(255,255,255,.75);border-radius:14px;
-      box-shadow:0 24px 64px rgba(3,8,30,.5),0 2px 8px rgba(3,8,30,.22);padding:28px}
-    .si-card h2{font-size:20px;margin-bottom:4px}
-    .si-card .si-sub{font-size:12.5px;color:var(--muted);margin-bottom:6px}
-    .si-card label{margin-top:12px}
-    .si-card .cf-turnstile{margin:16px 0 2px;min-height:65px;display:flex;justify-content:center}
-    .si-card button.act{width:100%;margin-top:12px}
-    .si-help{font-size:11.5px;color:var(--muted);margin-top:14px;line-height:1.5;text-align:center}
-    /* 7 Nov 2026: CES staff sign in with their Microsoft work account; the username form stays. */
-    .si-card button.act.ms{margin-top:14px;background:#fff;color:var(--navy);border:1px solid var(--line-2);font-weight:800}
-    .si-card button.act.ms:hover{border-color:var(--cyan-dim);background:var(--cyan-glow)}
-    .si-card button.act.ms:disabled{opacity:.6;cursor:not-allowed}
-    .si-or{display:flex;align-items:center;gap:10px;margin:18px 0 2px;font-size:11.5px;color:var(--muted)}
-    .si-or:before,.si-or:after{content:"";flex:1;height:1px;background:var(--line)}
-    #msNote{margin-top:8px;text-align:left}
-    .si-links{font-size:12px;margin-top:14px;text-align:center;color:var(--muted)}
-    /* Too narrow or too short for the bubble beside a centred card: one column, the bubble a compact
-       header at the top left above the card (logo beside the title, no list) so the card is still on
-       the first screen. */
-    @media (max-width:1199px),(max-height:559px){
-      #signin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px 16px}
-      .si-brand{position:relative;left:auto;top:auto;align-self:flex-start;width:100%;max-width:560px;padding:18px 22px}
-      .si-brand > div:first-child{display:grid;grid-template-columns:auto 1fr;column-gap:20px;align-items:center}
-      .si-logo{grid-row:span 2}
-      .si-logo img{height:40px}
-      .si-brand h1{font-size:24px;margin:0 0 2px}
-      .si-brand p{font-size:13px;line-height:1.5}
-      .si-brand ul,.si-foot{display:none}
-    }
-    @media (max-width:899px){ #signin{padding-top:70px} }      /* room for the portals tab, top right */
-    @media (max-width:560px){
-      #signin{justify-content:flex-start}
-      .si-brand > div:first-child{display:block}
-      .si-brand h1{margin:12px 0 6px}
-    }
-    #loginErr{margin-top:12px;font-size:12px;color:var(--fail);line-height:1.5}
     /* Pricebooks tab (4 Nov 2026): live books only, one button for the mailbox. */
     .bk-head{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
     .bk-head .sub{margin-bottom:10px}
@@ -463,105 +621,157 @@
     .ces-legal a:hover,.ces-legal a:focus-visible{text-decoration:underline}
     /* On a laptop the desk fits the window (body.desk-on): the footer is the last row of #app's
        column, under the side menu and the page, so it is always on screen and covers nothing. On a
-       phone it is the end of the page. The sign-in screen has its own, under the card. */
+       phone it is the end of the page. The sign-in screen has its own row at the bottom (#signin .ps-foot). */
     .ces-legal{color:var(--text-2)}
     .ces-legal a{color:var(--cyan)}
     .desk-legal{padding:6px 22px;background:#fff;border-top:1px solid var(--line)}
     body.desk-on #app > .desk-legal{flex:0 0 auto}
-    .si-legal{justify-content:center;text-align:center;max-width:380px;padding:7px 14px;border-radius:10px;
-      background:rgba(255,255,255,.94);box-shadow:0 8px 24px rgba(3,8,30,.35)}
-    .si-legal nav{justify-content:center}
     @media (max-width:640px){ .desk-legal{padding:8px 14px} }
 </style>
 </head>
 <body>
 
 <div id="signin">
-  <!-- 16 Dec 2026: the moving night skyline behind the sign-in, drawn by /pricing-skyline.js. -->
-  <div class="si-sky" id="siSky" aria-hidden="true"></div>
-  <style>#signin{position:relative} .si-ptab{position:absolute;top:18px;right:22px;z-index:20}
-    @media (max-width:860px){ .si-ptab{top:14px;right:14px} }</style>
-  <div class="si-ptab">
-  <style>
-    /* 16 Dec 2026: the billing portal's "Internal portals" tab (patch_portal_tabs.py). */
-    details.ces-ptab{position:relative;display:inline-block;margin:0;padding:0;font-family:inherit;line-height:1.2;text-align:left}
-    details.ces-ptab > summary{list-style:none;display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;
-      background:#e8eaf6;border:1px solid #2f3d7e;color:#232e63;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap;
-      -webkit-user-select:none;user-select:none}
-    details.ces-ptab > summary::-webkit-details-marker{display:none}
-    details.ces-ptab > summary::marker{content:""}
-    details.ces-ptab[open] > summary{background:#2f3d7e;color:#fff}
-    details.ces-ptab > summary:focus-visible{outline:3px solid #93c43a;outline-offset:2px}
-    details.ces-ptab .ces-ptab-dot{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
-    details.ces-ptab .ces-ptab-caret{display:inline-block;width:0;height:0;margin-left:2px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor}
-    details.ces-ptab .ces-ptab-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:1000;background:#fff;border:1px solid #d7dbe8;
-      border-radius:10px;box-shadow:0 10px 30px rgba(20,29,69,0.18);padding:6px;min-width:172px}
-    details.ces-ptab.ces-ptab-right .ces-ptab-menu{left:auto;right:0}
-    details.ces-ptab .ces-ptab-menu a{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;color:#232e63;
-      font-weight:700;font-size:13px;line-height:1.2;text-decoration:none;white-space:nowrap}
-    details.ces-ptab .ces-ptab-menu a:hover,details.ces-ptab .ces-ptab-menu a:focus-visible{background:#eef1fb;outline:none}
-    details.ces-ptab .ces-ptab-menu a i{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
-  </style>
-  <details class="ces-ptab ces-ptab-right">
-    <summary title="CES internal portals"><span class="ces-ptab-dot" aria-hidden="true"></span>Internal&nbsp;portals<span class="ces-ptab-caret" aria-hidden="true"></span></summary>
-    <div class="ces-ptab-menu">
-      <a href="/" title="Open the CES Billing portal"><i style="background:#93c43a" aria-hidden="true"></i>Billing&nbsp;portal</a>
-      <a href="/flex" title="Open the CES Flex trading portal (FDB)"><i style="background:#2f3d7e" aria-hidden="true"></i>Flex&nbsp;portal</a>
-      <a href="/sales" title="Open the CES Sales performance portal"><i style="background:#1d9e75" aria-hidden="true"></i>Sales&nbsp;portal</a>
+  <!-- 22 Dec 2026: the sign-in redesigned from Zak's "Pricing sign in" design (patch_pricing_signin_22dec.py): the dark
+       CES layout of the billing and flex sign-ins. Every id the sign-in code uses is kept (u, p, loginBtn, msBtn, msNote,
+       loginErr) and the Turnstile box keeps its site key and callbacks. The moving skyline now stands in the panel on
+       the right (#siSky), drawn by /pricing-skyline.js just below. -->
+  <header class="ps-header">
+    <div class="ps-brand">
+      <span class="ps-chip"><img class="ps-logo" src="/ces_logo.png" alt="Commercial Energy Solutions" width="108" height="40"
+        onerror="this.parentNode.style.display='none'" /></span>
+      <span class="ps-divider" aria-hidden="true"></span>
+      <span class="ps-brandname">Pricing Portal</span>
     </div>
-  </details>
-  </div>
-  <div class="si-brand">
-    <div>
-      <div class="si-logo"><img src="/ces_logo.png" alt="Commercial Energy Solutions"
-           onerror="this.parentNode.style.display='none'" /></div>
-      <h1>Pricing Portal</h1>
-      <p>Supplier pricebooks, portfolio pricing and every customer record, in one place for the
-         CES pricing team and brokers.</p>
-      <ul>
-        <li>Price any meter off the live supplier books</li>
-        <li>Requests from the pricing mailbox, each with a name on it</li>
-        <li>Brokers: your contracts ending, and who has your requests</li>
-        <li>Ask Claude about any customer, contract or renewal</li>
-      </ul>
+    <nav class="ps-nav" aria-label="Other portals">
+      <details class="ps-menu internal-portals">
+        <summary class="ps-navlink" title="CES internal portals"><span><span class="ps-navwide">Internal </span>portals</span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+        <div class="ps-menu-list">
+          <a class="ps-menu-item" href="/" title="Open the CES Billing portal">Billing portal</a>
+          <a class="ps-menu-item" href="/flex" title="Open the CES Flex trading portal (FDB)">Flex portal</a>
+          <a class="ps-menu-item" href="/sales" title="Open the CES Sales performance portal">Sales portal</a>
+        </div>
+      </details>
+    </nav>
+  </header>
+
+  <section class="ps-band" aria-labelledby="psSuppliers">
+    <p class="ps-band-label" id="psSuppliers">Suppliers we have direct agreements with</p>
+    <div class="ps-marquee">
+      <div class="ps-track"><span class="ps-sup"><img src="/supplier-logos/white/Water2Business.png" alt="Water2Business" width="55" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/bg.png" alt="British Gas" width="77" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/bgl.png" alt="British Gas Lite" width="82" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/brookgreen.png" alt="Brook Green Supply" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/castlewater.png" alt="Castle Water" width="33" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/corona.png" alt="Corona Energy" width="108" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/crown.png" alt="Crown Gas &amp; Power" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/drax.png" alt="Drax" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/ecotricity.png" alt="Ecotricity" width="41" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/edf.png" alt="EDF" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/eonnext.png" alt="E.ON Next" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/goodenergy.png" alt="Good Energy" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/marblepower.png" alt="Marble Power" width="83" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/npower.png" alt="npower" width="85" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/pe.png" alt="Pozitive Energy" width="53" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/regent.png" alt="Regent Gas" width="125" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/scottishpower.png" alt="ScottishPower" width="121" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/sefe.png" alt="SEFE" width="86" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/shellenergy.png" alt="Shell Energy" width="105" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/smartestenergy.png" alt="Smartest Energy" width="156" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/sse.png" alt="SSE" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/tem.png" alt="tem" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/totalenergies.png" alt="TotalEnergies" width="52" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/ugp.png" alt="United Gas &amp; Power" width="52" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/utilita.png" alt="Utilita" width="66" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/waterplus.png" alt="Water Plus" width="116" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/wave.png" alt="Wave" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup"><img src="/supplier-logos/white/yuenergy.png" alt="Y&#252; Energy" width="83" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/Water2Business.png" alt="" width="55" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/bg.png" alt="" width="77" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/bgl.png" alt="" width="82" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/brookgreen.png" alt="" width="145" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/castlewater.png" alt="" width="33" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/corona.png" alt="" width="108" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/crown.png" alt="" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/drax.png" alt="" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/ecotricity.png" alt="" width="41" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/edf.png" alt="" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/eonnext.png" alt="" width="70" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/goodenergy.png" alt="" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/marblepower.png" alt="" width="83" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/npower.png" alt="" width="85" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/pe.png" alt="" width="53" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/regent.png" alt="" width="125" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/scottishpower.png" alt="" width="121" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/sefe.png" alt="" width="86" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/shellenergy.png" alt="" width="105" height="25" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/smartestenergy.png" alt="" width="156" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/sse.png" alt="" width="64" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/tem.png" alt="" width="38" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/totalenergies.png" alt="" width="52" height="38" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/ugp.png" alt="" width="52" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/utilita.png" alt="" width="66" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/waterplus.png" alt="" width="116" height="21" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/wave.png" alt="" width="71" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span><span class="ps-sup" aria-hidden="true"><img src="/supplier-logos/white/yuenergy.png" alt="" width="83" height="30" decoding="async" fetchpriority="low" onerror="this.style.visibility='hidden'" /></span></div>
     </div>
-    <div class="si-foot">&copy; Commercial Energy Solutions Ltd &middot; CES internal</div>
+  </section>
+
+  <div class="ps-main">
+    <section class="ps-signin" aria-labelledby="psTitle">
+      <div class="ps-stack">
+        <div class="ps-head">
+          <h1 class="ps-h1" id="psTitle">Sign in</h1>
+          <p class="ps-lede">CES staff: your Microsoft work account. Each person gets their own pages.</p>
+        </div>
+        <div class="ps-ways">
+          <!-- 7 Nov 2026. Supabase's Azure provider, locked to the CES tenant. A person signs in with a
+               username once and presses "Link Microsoft" (top right), so their Microsoft account joins
+               the login their sales figures already hang off; after that this button is all they need. -->
+          <button class="ps-ms" type="button" id="msBtn" onclick="signInMicrosoft()">Sign in with Microsoft</button>
+          <p id="msNote" class="ps-msnote hide"></p>
+          <div class="ps-or">or a portal username</div>
+          <!-- A form, so Enter in either box signs in (and does nothing while "Signing in..." is on the button), and so a
+               password manager sees a sign-in. It never leaves the page: signIn() does the work. -->
+          <form class="ps-form" id="loginForm" novalidate onsubmit="event.preventDefault();signIn()">
+            <div class="ps-field">
+              <label class="ps-label" for="u">Username</label>
+              <input class="ps-input" id="u" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" />
+            </div>
+            <div class="ps-field">
+              <label class="ps-label" for="p">Password</label>
+              <div class="ps-pw">
+                <input class="ps-input" id="p" name="password" type="password" autocomplete="current-password" />
+                <button class="ps-show" type="button" id="psShowPw" aria-controls="p" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <!-- Turnstile: the same site key as the sales and billing portals (it is bound to the
+                 billcesgb.com hostname). The token is single use, so it is reset after every try. -->
+            <div class="cf-turnstile ps-turnstile" data-sitekey="0x4AAAAAADVk1PbXl4rZN4aL" data-theme="dark" data-size="flexible"
+                 data-callback="onTurnstileOk" data-error-callback="onTurnstileGone"
+                 data-expired-callback="onTurnstileGone"></div>
+            <button class="ps-btn" type="submit" id="loginBtn">Sign in</button>
+          </form>
+          <div id="loginErr" class="hide" role="alert"></div>
+          <p class="ps-help">Forgotten the password? Ask a CES portal admin to reset it. There is no reset email: these
+            logins have no mailbox behind them.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="ps-panel" aria-labelledby="psPortal">
+      <!-- the city (pricing-skyline.js). The still picture is the same scene, there for when it cannot be drawn. -->
+      <div class="ps-stage" id="siSky" aria-hidden="true">
+        <img class="ps-still" src="/pricing-signin-still.webp" alt="" width="1772" height="1390" decoding="async" fetchpriority="low" />
+        <canvas class="ps-cv ps-cv-sky"></canvas>
+        <canvas class="ps-cv ps-cv-clouds"></canvas>
+        <canvas class="ps-cv ps-cv-back"></canvas>
+        <canvas class="ps-cv ps-cv-near"></canvas>
+        <canvas class="ps-cv ps-cv-front"></canvas>
+      </div>
+      <div class="ps-words">
+        <h2 class="ps-h2" id="psPortal">Pricing Portal</h2>
+        <p class="ps-text">Supplier pricebooks, portfolio pricing and every customer record, in one place for the CES
+          pricing team and brokers.</p>
+      </div>
+      <div class="ps-quay">
+        <span class="ps-rail" aria-hidden="true"></span>
+        <span class="ps-runner" aria-hidden="true"><span class="ps-runner-glow"></span><span class="ps-runner-core"></span></span>
+        <ul class="ps-points">
+          <li class="ps-point" style="--d:.62s;--f:3.76s"><span class="ps-node" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path class="ps-dots" d="M5 12h.01M12 12h.01M19 12h.01" stroke="#A9AECB"></path><path class="ps-tick" d="M4.5 12.5l5 5L19.5 7" pathLength="1"></path></svg></span><span class="ps-ptext"><strong>Price any meter</strong> off the live supplier books</span></li>
+          <li class="ps-point" style="--d:1.04s;--f:4.68s"><span class="ps-node" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path class="ps-dots" d="M5 12h.01M12 12h.01M19 12h.01" stroke="#A9AECB"></path><path class="ps-tick" d="M4.5 12.5l5 5L19.5 7" pathLength="1"></path></svg></span><span class="ps-ptext"><strong>Requests</strong> from the pricing mailbox, each with a name on it</span></li>
+          <li class="ps-point" style="--d:1.45s;--f:5.59s"><span class="ps-node" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path class="ps-dots" d="M5 12h.01M12 12h.01M19 12h.01" stroke="#A9AECB"></path><path class="ps-tick" d="M4.5 12.5l5 5L19.5 7" pathLength="1"></path></svg></span><span class="ps-ptext"><strong>Brokers:</strong> your contracts ending, and who has your requests</span></li>
+          <li class="ps-point" style="--d:1.87s;--f:6.5s"><span class="ps-node" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#A3D45B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path class="ps-dots" d="M5 12h.01M12 12h.01M19 12h.01" stroke="#A9AECB"></path><path class="ps-tick" d="M4.5 12.5l5 5L19.5 7" pathLength="1"></path></svg></span><span class="ps-ptext"><strong>Ask Claude</strong> about any customer, contract or renewal</span></li>
+        </ul>
+      </div>
+    </section>
   </div>
-  <div class="si-panel">
-    <div class="si-card">
-      <h2>Sign in</h2>
-      <div class="si-sub">CES staff: your Microsoft work account. Each person gets their own pages.</div>
-      <!-- 7 Nov 2026. Supabase's Azure provider, locked to the CES tenant. A person signs in with a
-           username once and presses "Link Microsoft" (top right), so their Microsoft account joins
-           the login their sales figures already hang off; after that this button is all they need. -->
-      <button class="act ms" id="msBtn" onclick="signInMicrosoft()">Sign in with Microsoft</button>
-      <div id="msNote" class="si-help hide"></div>
-      <div class="si-or">or a portal username</div>
-      <label for="u">Username</label>
-      <input id="u" autocomplete="username" autocapitalize="none" spellcheck="false" />
-      <label for="p">Password</label>
-      <input id="p" type="password" autocomplete="current-password" />
-      <!-- Turnstile: the same site key as the sales and billing portals (it is bound to the
-           billcesgb.com hostname). The token is single use, so it is reset after every try. -->
-      <div class="cf-turnstile" data-sitekey="0x4AAAAAADVk1PbXl4rZN4aL" data-theme="light"
-           data-callback="onTurnstileOk" data-error-callback="onTurnstileGone"
-           data-expired-callback="onTurnstileGone"></div>
-      <button class="act" id="loginBtn" onclick="signIn()">Sign in</button>
-      <div id="loginErr" class="hide"></div>
-      <div class="si-help">Forgotten the password? Ask a CES portal admin to reset it. There is no
-        reset email: these logins have no mailbox behind them.</div>
-    </div>
-    <footer class="ces-legal si-legal">
-      <nav aria-label="Policies"><a href="/privacy-policy.html" target="_blank" rel="noopener">Privacy Policy</a><a href="/data-protection-policy.html" target="_blank" rel="noopener">Data Protection Policy (staff)</a><a href="https://cesgb.com" target="_blank" rel="noopener">cesgb.com</a></nav>
-    </footer>
-  </div>
+
+  <footer class="ps-foot">
+    <p class="ps-copy">&copy; Commercial Energy Solutions Ltd &middot; CES internal</p>
+    <nav aria-label="Policies"><a class="ps-link" href="/privacy-policy.html" target="_blank" rel="noopener">Privacy Policy</a><a class="ps-link" href="/data-protection-policy.html" target="_blank" rel="noopener">Data Protection Policy (staff)</a><a class="ps-link" href="https://cesgb.com" target="_blank" rel="noopener">cesgb.com</a></nav>
+  </footer>
 </div>
 <!-- 16 Dec 2026: the skyline runs only while the sign-in is on screen, and frees its canvases when the desk opens.
-     17 Dec 2026: not deferred. It draws the sky as soon as the sign-in exists, ahead of the desk's twenty scripts
-     below, so the first paint already shows the skyline. Deferred, it waited about 1.5 s behind them, then 0.3 s,
-     then faded in over 0.9 s, and the sign-in showed only the soft gradient under it ("blurry for circa 2 seconds"). -->
-<script src="/pricing-skyline.js?v=2026-12-17.1"></script>
+     17 Dec 2026: not deferred. It draws the city as soon as the sign-in exists, ahead of the desk's twenty scripts
+     below, so the first paint already shows it. Deferred, it waited about 1.5 s behind them, then 0.3 s, then faded
+     in over 0.9 s, and the sign-in showed only the soft gradient under it ("blurry for circa 2 seconds").
+     22 Dec 2026: the same, for the scene in the panel. -->
+<script src="/pricing-skyline.js?v=2026-12-22.1"></script>
 <span id="siSkyDrawn" hidden></span>
+<script>
+/* 22 Dec 2026: the sign-in's small parts (patch_pricing_signin_22dec.py): show / hide the password, and the portals
+   menu closing on an outside click or Esc. Signing in itself is signIn() and signInMicrosoft(), as before. */
+(function () {
+  var pw = document.getElementById('p'), show = document.getElementById('psShowPw'), form = document.getElementById('loginForm');
+  function setShown(on) {
+    pw.type = on ? 'text' : 'password';
+    show.textContent = on ? 'Hide' : 'Show';
+    show.setAttribute('aria-label', on ? 'Hide password' : 'Show password');
+  }
+  if (pw && show) {
+    show.addEventListener('mousedown', function (e) { e.preventDefault(); });   // keep the caret in the field
+    show.addEventListener('click', function () { setShown(pw.type === 'password'); });
+    // back to hidden the moment a sign-in starts, so a shown password is never left on screen behind "Signing in..."
+    if (form) form.addEventListener('submit', function () { setShown(false); }, true);
+  }
+  var menu = document.querySelector('#signin details.ps-menu');
+  if (menu) {
+    document.addEventListener('click', function (e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !menu.open) return;
+      var inside = menu.contains(document.activeElement);
+      menu.open = false;
+      if (inside) { var s = menu.querySelector('summary'); if (s) s.focus(); }
+    });
+  }
+})();
+</script>
 
 <!--
   Who is at the keyboard?
@@ -9999,7 +10209,7 @@ document.addEventListener('click', (e) => {
 })();
 
 $('whoName').addEventListener('keydown', (e) => { if (e.key === 'Enter') setWho(); });
-['u','p'].forEach(id => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') signIn(); }));
+// 22 Dec 2026: Enter in the username or password box signs in through the sign-in's form (#loginForm) now.
 checkMicrosoft();
 // Coming back from Microsoft, supabase-js reads the session off the address bar while it starts;
 // getSession() waits for that. An error handed back instead is said on the sign-in card.
