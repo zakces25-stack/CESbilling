@@ -46,12 +46,20 @@
  * 7 Nov 2026 (07b): the company page's account manager can be changed by the pricing team
  * (crm_set_account_manager), shown "set on the desk" with what UtilityClick says.
  *
+ * 22 Dec 2026 (Zak: "+ add customer ... add a meter ... add a contract and list within it as new business, live, or
+ * lead, out of contract ... then price these meters with the NHH & Gas multisite generator"):
+ *   opts.add             CrmAdd (pricing-crm-add.js), the pricing team's only: "+ Add customer" on Portfolios and the
+ *                        customer lists; "Add a meter" and "Add a contract" on the company page (Sites and meters, Supply
+ *                        contracts, the meter rows); Edit details and Remove for what was added on the desk.
+ *   opts.openMultisite   ({ id, name }): open the NHH & Gas Multisite generator with this company's meters, for the
+ *                        logins that have it (pricing.html decides).
+ *
  * ASCII only. Special characters are HTML entities, never literal.
  */
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-12-16.1';
+  var VERSION = '2026-12-22.1';
   var PAGE = 50, BIG_PAGE = 100;
 
   var LIFE = {
@@ -374,6 +382,14 @@
     '.co-form label.ck{display:flex;flex-direction:row;align-items:center;gap:7px;font-size:12.5px;font-weight:400;text-transform:none;letter-spacing:0;margin:0}',
     '.co-form label.ck input{width:16px;height:16px;flex:none;padding:0}',
     '.co-form .cf-btns{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}',
+    // ---- 22 Dec 2026: adding by hand (pricing-crm-add.js)
+    '.co-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}',
+    '.co-bar .sp{flex:1}',
+    '.co-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}',
+    '.co-acts .crm-back{margin:0}',
+    '.co-empty{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px dashed var(--cyan-dim);background:var(--cyan-glow)}',
+    '.co-empty .t{flex:1 1 260px;font-size:13px;color:var(--text);line-height:1.5}',
+    '.pf-top .pf-add{align-self:flex-end}',
   ].join('\n');
 
   function injectStyles(doc) {
@@ -396,6 +412,10 @@
     // 8 Nov 2026 (08a): brokers price meters and keep their own quotes (CES: "Brokers should also
     // have the option to price meters"). Pricing is its own permission; fixing and filing stay RO.
     var CAN_PRICE = opts.canPrice != null ? !!opts.canPrice : !RO;
+    // 22 Dec 2026: adding customers, meters and contracts by hand (the pricing team's; the database checks it too), and the
+    // multisite generator for a company's meters (only on the logins that have it).
+    var ADD = !RO && opts.add ? opts.add : null;
+    var openMs = typeof opts.openMultisite === 'function' ? opts.openMultisite : null;
     injectStyles(doc);
 
     var S = {
@@ -669,7 +689,8 @@
           '<div class="pf-top"><div><h2>Portfolios</h2><div class="sub" style="margin-bottom:0">Every customer on the desk, ' +
           'by account manager. Open one for its customers, renewals and meters.</div></div>' +
           '<div style="flex:1;min-width:260px;max-width:460px"><label for="pfQ">Find a customer in any portfolio</label>' +
-          '<input id="pfQ" placeholder="Name, postcode, company number or MPAN"></div></div>' +
+          '<input id="pfQ" placeholder="Name, postcode, company number or MPAN"></div>' +
+          (ADD ? '<button class="act pf-add" id="crmAddCust">+ Add customer</button>' : '') + '</div>' +
           '<div class="pf-strip"><span><b>' + n0(tcust) + '</b>customers</span><span><b>' + n0(tlive) + '</b>live contracts</span>' +
           '<span><b>' + n0(tdue) + '</b>renewals due in 90 days</span><span><b>' + n0(tout) + '</b>meters with no contract</span>' +
           (o.tenders ? '<span><b>' + n0(o.tenders.open) + '</b>open tenders</span>' : '') + '</div>' +
@@ -682,6 +703,7 @@
         [].forEach.call(body.querySelectorAll('.pf-tile'), function (b) {
           b.addEventListener('click', function () { openPortfolio(b.getAttribute('data-am')); });
         });
+        wireAddCustomer();
         var inp = body.querySelector('#pfQ');
         inp.addEventListener('keydown', function (e) {
           if (e.key === 'Enter' && inp.value.trim()) {
@@ -809,7 +831,8 @@
               '<span><b>' + n0(pf.live_contracts) + '</b>live contract' + (Number(pf.live_contracts) === 1 ? '' : 's') + '</span>' +
               '<span><b>' + n0(pf.renewals_90) + '</b>renewal' + (Number(pf.renewals_90) === 1 ? '' : 's') + ' due in 90 days</span>' +
               '<span><b>' + n0(pf.out_of_contract) + '</b>meter' + (Number(pf.out_of_contract) === 1 ? '' : 's') + ' with no contract</span>' +
-              (Number(pf.leads) ? '<span><b>' + n0(pf.leads) + '</b>lead' + (Number(pf.leads) === 1 ? '' : 's') + '</span>' : '') + '</div>' : '') + '</div>' +
+              (Number(pf.leads) ? '<span><b>' + n0(pf.leads) + '</b>lead' + (Number(pf.leads) === 1 ? '' : 's') + '</span>' : '') + '</div>' : '') +
+            (ADD ? '<div class="fc-actions"><button class="act" id="crmAddCust">+ Add customer</button></div>' : '') + '</div>' +
             '<div class="toolbar">' +
             '<input id="crmCq" class="tb-q" value="' + esc(f.q) + '" placeholder="' + (f.am ? 'Find in this portfolio' : 'Name, postcode, company number or MPAN') + '" aria-label="Search">' +
             sel('crmCs', 'Show', [['customers', 'Active customers'], ['loa_expired', 'LOA expired, live contracts'], ['inactive', 'Inactive customers'], ['leads', 'Leads'], ['all', 'Everyone']], f.status) +
@@ -843,10 +866,55 @@
           body.querySelector('#crmCam').addEventListener('change', run);
           body.querySelector('#crmCso').addEventListener('change', run);
           body.querySelector('#crmPfBack').addEventListener('click', function () { go('portfolios'); });
+          wireAddCustomer();
           wirePager(body, function (p) { f.page = p; go('customers'); });
           [].forEach.call(body.querySelectorAll('tr[data-c]'), function (tr) {
             tr.addEventListener('click', function () { go('customer', tr.getAttribute('data-c')); });
           });
+        });
+      });
+    }
+
+    // ---------------------------------------------------------------- 22 Dec 2026: adding by hand
+    /** + Add customer: the new company's page opens once it is added (Sites and meters, to add its first meter). */
+    function wireAddCustomer() {
+      var b = body.querySelector('#crmAddCust');
+      if (!b || !ADD) return;
+      b.addEventListener('click', function () {
+        ADD.customer({
+          done: function (id) { S.lists = null; S.customer = { id: id }; S.ctab = 'live'; S.cpage = 0; S.cview = 'sites'; go('customer', id); },
+          open: function (id) { go('customer', id); },
+        });
+      });
+    }
+    /** After an add or a remove: the lists' filters (account managers, suppliers) and the page on screen, drawn again. */
+    function changed() {
+      S.lists = null;
+      if (S.view === 'customer' && S.customer) return go('customer', S.customer.id, { keepScroll: true });
+      return go(S.view, null, { keepScroll: true });
+    }
+    function addMeter(ctx) { if (ADD) ADD.meter(ctx, { done: changed }); }
+    function addContract(ctx, mpan) {
+      if (ADD) ADD.contract(ctx, { mpan: mpan || null, done: changed, addMeter: function () { addMeter(ctx); } });
+    }
+    /** The buttons over Sites and meters and Supply contracts: add a meter, add a contract, the multisite generator. */
+    function coBar(ctx, where) {
+      if (!ADD && !openMs) return '';
+      var msMeters = ctx.meters.filter(function (m) { return (m.fuel === 'electricity' || m.fuel === 'gas') && String(m.supply_type || '').toUpperCase() !== 'HH'; });
+      return '<div class="co-bar">' +
+        (ADD ? '<button class="act sm" data-co="meter">+ Add a meter</button><button class="act sm" data-co="contract">+ Add a contract</button>' : '') +
+        '<span class="sp"></span>' +
+        (openMs && msMeters.length ? '<button class="act ghost sm" data-co="multisite" title="Open the NHH &amp; Gas Multisite generator with ' + esc(ctx.c.name) + '&rsquo;s ' +
+          msMeters.length + ' meter' + (msMeters.length === 1 ? '' : 's') + '">Price ' + (msMeters.length === 1 ? 'it' : 'these ' + msMeters.length) + ' on the multisite generator &rarr;</button>' : '') +
+        '</div>';
+    }
+    function wireCoBar(box, ctx) {
+      [].forEach.call(box.querySelectorAll('[data-co]'), function (b) {
+        b.addEventListener('click', function () {
+          var w = b.getAttribute('data-co');
+          if (w === 'meter') addMeter(ctx);
+          else if (w === 'contract') addContract(ctx);
+          else if (w === 'multisite' && openMs) openMs({ id: ctx.c.uc_customer_id, name: ctx.c.name });
         });
       });
     }
@@ -973,7 +1041,9 @@
           '<div class="co-facts">' + facts + (where ? '<br>' + esc(where) : '') + (comm ? ' &middot; Preferred commission ' + comm : '') + '</div>' +
           (primary ? '<div class="co-who">Primary contact ' + contactLine(primary) + (primary.job_title ? ' <span class="crm-small">' + esc(primary.job_title) + '</span>' : '') + '</div>' : '') +
           (c.customer_notes ? '<div class="sub clamp" style="margin:6px 0 0">' + esc(c.customer_notes) + '</div>' : '') +
-          '</div><button class="crm-back" id="crmBack">&larr; Back to customers</button></div>' +
+          '</div><div class="co-acts">' + (ADD && c.source === 'desk' ? '<button class="act ghost sm" id="coEdit">Edit details</button>' +
+            '<button class="act ghost sm" id="coRemove">Remove from the desk</button>' : '') +
+          '<button class="crm-back" id="crmBack">&larr; Back to customers</button></div></div>' +
           '<div class="co-stats">' +
           stat(n0(nSites), nSites === 1 ? 'site' : 'sites') +
           stat(n0(c.active_meter_count), 'active meter' + (Number(c.active_meter_count) === 1 ? '' : 's') + (c.meter_count !== c.active_meter_count ? ' of ' + n0(c.meter_count) : '')) +
@@ -992,6 +1062,11 @@
           '<div class="co-body" id="crmCbody"></div></div>';
 
         body.querySelector('#crmBack').addEventListener('click', function () { go(S.back && S.back !== 'customer' ? S.back : 'portfolios'); });
+        if (body.querySelector('#coEdit')) body.querySelector('#coEdit').addEventListener('click', function () { ADD.editCustomer(c, { done: changed }); });
+        if (body.querySelector('#coRemove')) body.querySelector('#coRemove').addEventListener('click', function () {
+          ADD.remove('customer', c, { done: function () { S.lists = null; S.customer = null; if (opts.onCompany) { try { opts.onCompany(null); } catch (_) { /* the page's */ } }
+                                                           go(S.back && S.back !== 'customer' ? S.back : 'portfolios'); } });
+        });
         amOverride(id, c);
         if (body.querySelector('#coMissing')) body.querySelector('#coMissing').addEventListener('click', function () {
           if (opts.openNoContract) opts.openNoContract(c.name);
@@ -1143,14 +1218,15 @@
             '<td class="nowrap">' + (priceable && CAN_PRICE ? '<button class="act sm" data-price="' + i + '">Price</button> ' : '') +
             (fixable && !RO ? '<button class="act ' + (flagged ? '' : 'ghost ') + 'sm" data-fix="' + i + '">' + (flagged ? 'Fix' : 'Edit') + '</button>' : '') + '</td></tr>');
         });
-        box.innerHTML = '<div class="k-legend"><span><i style="background:#2e9d5e"></i>Current Contract</span><span><i style="background:#d98b00"></i>Current Contract ending within 90 days</span>' +
+        box.innerHTML = coBar(ctx, 'sites') + '<div class="k-legend"><span><i style="background:#2e9d5e"></i>Current Contract</span><span><i style="background:#d98b00"></i>Current Contract ending within 90 days</span>' +
             '<span><i style="background:#2f6fe0"></i>Upcoming Contract</span></div>' +
           (pcFlags && !RO ? '<div class="note bad" style="margin:0 0 10px;padding:7px 12px">' + pcFlags + ' meter' + (pcFlags === 1 ? '' : 's') +
             ' with a profile class to check: press <b>Fix</b> on the row.</div>' : '') +
           (meters.length ? grid('<table id="crmMeters"><thead><tr><th class="rm-cell"></th>' + (docs ? '<th class="dc-cell">Contract</th>' : '') +
             '<th>Meter</th><th class="k-cur">Current Contract</th><th class="k-next">Upcoming Contract</th><th class="num">AQ</th>' +
             (elec ? '<th class="c-opt">MOP and DC / DA</th>' : '') + '<th></th></tr></thead><tbody>' + rows.join('') + '</tbody></table>')
-            : '<div class="note">No meters on file.</div>');
+            : '<div class="note">No meters on file' + (ADD ? ' yet. Press <b>+ Add a meter</b> above to add the first one.' : '.') + '</div>');
+        wireCoBar(box, ctx);
         var priceIt = function (m) { if (opts.onPriceMeter) opts.onPriceMeter(Object.assign({}, m, { customer_name: c.name, account_manager: c.account_manager })); };
         [].forEach.call(box.querySelectorAll('[data-price]'), function (b) {
           b.addEventListener('click', function () { priceIt(meters[Number(b.getAttribute('data-price'))]); });
@@ -1170,6 +1246,8 @@
             upBtn && !RO ? [k && Number(k.signed_docs) ? 'Add a file to this contract' : 'Upload the signed contract', function () { upBtn.click(); }] : null,
             fixBtn && !RO ? ['Profile class and rate type', function () { fixBtn.click(); }] : null,
             m.mpan && CAN_PRICE ? ['Saved quotes for this meter', function () { S.sq = Object.assign({}, S.sq, { status: 'all', q: m.mpan, page: 0, sel: null }); go('saved'); }] : null,
+            ADD && (m.fuel === 'electricity' || m.fuel === 'gas') ? ['Add a contract on this meter', function () { addContract(ctx, m.mpan); }] : null,
+            ADD && m.source === 'desk' ? ['Remove this meter (added on the desk)', function () { ADD.remove('meter', m, { done: changed }); }] : null,
           ];
         });
         return Promise.resolve();
@@ -1315,9 +1393,13 @@
         '<div class="row"><div>Signed contracts</div><div class="r"><b>' + n0(ctx.onFile) + ' of ' + n0(ctx.deals.length) + '</b><div class="crm-small">live and upcoming deals with the contract on file</div></div></div>' +
         '<div class="row"><div>Letters of Authority</div><div class="r"><b>' + n0(nLoa) + '</b> <button class="crm-link" data-goto="loa">open</button></div></div>' +
         '<div class="row"><div>Direct Debit mandates</div><div class="r"><b>' + n0(mand.length) + '</b></div></div></div>';
-      box.innerHTML = '<div class="ov"><div class="wide twin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">' + curCard + nxtCard + '</div>' +
+      var firstMeter = ADD && !ctx.meters.length ? '<div class="ovc wide co-empty"><div class="t"><b>No meters on the desk for ' + esc(c.name) + ' yet.</b> Add its meters, ' +
+          'then a contract on each (New business, Live, Lead or Out of contract), and they can be priced here and on the multisite generator.</div>' +
+          '<button class="act sm" data-co="meter">+ Add a meter</button></div>' : '';
+      box.innerHTML = '<div class="ov">' + firstMeter + '<div class="wide twin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">' + curCard + nxtCard + '</div>' +
         loaCard + contactCard + payCard + readCard + noteCard + docCard + '</div>';
       [].forEach.call(box.querySelectorAll('[data-goto]'), function (x) { x.addEventListener('click', function () { gotoTab(x.getAttribute('data-goto')); }); });
+      wireCoBar(box, ctx);
       [].forEach.call(box.querySelectorAll('[data-doc-open]'), function (x) {
         x.addEventListener('click', function () { var d = ctx.files.filter(function (f) { return f.id === x.getAttribute('data-doc-open'); })[0]; if (d && docs) docs.view(d).catch(fail); });
       });
@@ -1428,7 +1510,9 @@
       var box = body.querySelector('#crmCbody');
       if (!box) return Promise.resolve();
       if (!box.querySelector('#crmClist')) {
-        box.innerHTML = '<div class="crm-tabs" id="crmCtabs"></div><div class="grid" id="crmClist"><div class="note">Loading&hellip;</div></div><div class="fc-foot" id="crmCfoot"></div>';
+        var cctx = S.customer && S.customer.ctx;
+        box.innerHTML = (cctx ? coBar(cctx, 'contracts') : '') + '<div class="crm-tabs" id="crmCtabs"></div><div class="grid" id="crmClist"><div class="note">Loading&hellip;</div></div><div class="fc-foot" id="crmCfoot"></div>';
+        if (cctx) wireCoBar(box, cctx);
       }
       var tabs = box.querySelector('#crmCtabs'), list = box.querySelector('#crmClist'), foot = box.querySelector('#crmCfoot');
       return Promise.all(CONTRACT_TABS.map(function (l) {
@@ -2126,6 +2210,7 @@
         docs && k.uc_tender_id && Number(k.signed_docs) ? ['Download every file (zip)', function () { return docs.downloadAll(k); }] : null,
         upBtn ? [Number(k.signed_docs) ? 'Add a file to this contract' : 'Upload the signed contract', function () { upBtn.click(); }] : null,
         k.mpan && CAN_PRICE ? ['Saved quotes for this meter', function () { S.sq = Object.assign({}, S.sq, { status: 'all', q: k.mpan, page: 0, sel: null }); go('saved'); }] : null,
+        ADD && k.source === 'desk' ? ['Remove this contract (added on the desk)', function () { ADD.remove('contract', k, { done: changed }); }] : null,
       ];
     }
 

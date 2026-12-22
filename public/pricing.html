@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-22a" />
+  <meta name="build" content="pricing 2026-12-22b" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -1449,7 +1449,8 @@
 <script src="/pricing-7z.js?v=2026-11-18.1"></script>
 <script src="/pricing-crm-import.js?v=2026-11-09.1"></script>
 <script src="/pricing-docs.js?v=2026-11-09.1"></script>
-<script src="/pricing-crm.js?v=2026-12-16.1"></script>
+<script src="/pricing-crm.js?v=2026-12-22.1"></script>
+<script src="/pricing-crm-add.js?v=2026-12-22.1"></script>
 <script src="/pricing-loa.js?v=2026-12-18.1"></script>
 <script src="/pricing-team.js?v=2026-11-09.1"></script>
 <script src="/pricing-contracts.js?v=2026-12-20.1"></script>
@@ -1465,7 +1466,7 @@
      and the gas zone from the full postcode (British Gas's and UGP's postcode tables). -->
 <script src="/pricing-quote-extras.js?v=2026-12-01.1"></script>
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
-<script src="/pricing-multisite.js?v=2026-12-20.1"></script>
+<script src="/pricing-multisite.js?v=2026-12-22.1"></script>
 <!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate; 20 Dec 2026: + the one-off new password after the code -->
 <script src="/pricing-mfa.js?v=2026-12-20.1"></script>
 <script src="/pricing-enquiry.js?v=2026-12-18.1"></script>
@@ -2251,7 +2252,7 @@ function openSection(sec, sub, arg) {
   if (pane === 'contracts') contractsInit();
   if (pane === 'quotes') quotesInit();
   if (pane === 'upload') uploadInit();
-  if (pane === 'multisite') multisiteInit();
+  if (pane === 'multisite') multisiteInit(arg);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -2263,8 +2264,9 @@ const MS_CRM_COLS = 'uc_meter_id,uc_customer_id,customer_name,account_manager,mp
   + 'utility,meter_type,registers,aq,aq_unit,profile_class,ssc,llfc,site_name,address_1,postcode,'
   + 'active,is_lead,customer_is_lead,cur_supplier,cur_end,next_supplier,next_start,next_end,'
   + 'last_supplier,last_end,contract_state,supplied_until';
-function multisiteInit() {
-  if (MS_API) return;
+function multisiteInit(arg) {
+  // 22 Dec 2026: opened from a company page ("Price these on the multisite generator"): that company's meters, ready
+  if (MS_API) { if (arg && arg.crmCustomer && MS_API.addCrmCustomer) MS_API.addCrmCustomer(arg.crmCustomer, arg.name || ''); return; }
   if (typeof Multisite === 'undefined') {
     $('msHost').innerHTML = '<div class="note bad">The multisite module did not load (pricing-multisite.js). Hold Shift and reload.</div>';
     return;
@@ -2273,6 +2275,9 @@ function multisiteInit() {
     sb, q, esc, supplierKeyOf, supplierName, logoFileFor, normRegs, energyCost, tradingName, meterTopLine,
     custName, loadCustNames, meterSearchRows, presetMeterRows, crmSearchRows,
     crmSearchByMpans: (mpans) => q(sb.from('crm_meters_v').select(MS_CRM_COLS).in('mpan', mpans).limit(500), 'meter search'),
+    // 22 Dec 2026: every electricity and gas meter of one company on the desk (Add every meter of; the company page's button)
+    crmCustomerRows: (id) => q(sb.from('crm_meters_v').select(MS_CRM_COLS).eq('uc_customer_id', id).in('fuel', ['electricity', 'gas'])
+      .order('site_name').order('mpan').limit(500), 'the company\'s meters'),
     meterCols: METER_COLS, ucRegisters: UC_REGISTERS,
     splitToBoxes: (typeof MeterTools !== 'undefined' && MeterTools.splitToBoxes) ? MeterTools.splitToBoxes : null,
     // 20 Dec 2026: a supplier's own contract for the meters it priced (TotalEnergies, UGP), filled on Contract forms
@@ -2280,6 +2285,7 @@ function multisiteInit() {
     openContract: (payload) => contractOpenMulti(payload),
   });
   window.MS_API = MS_API;
+  if (arg && arg.crmCustomer && MS_API.addCrmCustomer) MS_API.addCrmCustomer(arg.crmCustomer, arg.name || '');
 }
 
 function paintSubTabs() {
@@ -2325,7 +2331,12 @@ function crmInit(view, explicit, arg) {
     DOCS_API = typeof CrmDocs !== 'undefined' ? CrmDocs.create({ sb, esc, who: () => WHO, loadPdfJs, readOnly }) : null;
     // 9 Nov 2026 (09a): Letters of Authority: the company's LOA tab, the renewal LOA, the LOA tracker.
     const LOA_API = typeof CrmLoa !== 'undefined' ? CrmLoa.create({ sb, esc, who: () => WHO, loadPdfJs, loadPdfLib: pdflibLib, readOnly, docs: DOCS_API }) : null;
+    // 22 Dec 2026 (Zak): + Add customer, Add a meter, Add a contract (New business / Live / Lead / Out of contract), for the
+    // pricing team (/pricing-crm-add.js); the database's own functions check it again (migration 20261222_ac1).
+    const ADD_API = !readOnly && typeof CrmAdd !== 'undefined' ? CrmAdd.create({ sb, esc, who: () => WHO }) : null;
     CRM_API = CrmDesk.mount($('crmHost'), { sb, esc, XLSX: window.XLSX, who: () => WHO, onPriceMeter: priceFromCrm, readOnly,
+                                            add: ADD_API,
+                                            openMultisite: isMultisiteUser() ? (c) => openSection('pricing', 'multisite', { crmCustomer: c.id, name: c.name }) : null,
                                             canPrice: true,     // 8 Nov 2026 (08a): every desk login prices
                                             docs: DOCS_API, loa: LOA_API, nav: false, onView: crmOnView, start: false,
                                             scroller: deskScroller, onCompany: crmOnCompany,
@@ -6136,30 +6147,79 @@ async function loadCurrentContract() {
   CURRENT = null;
   // 15 Dec 2026: a renewal offer belongs to the meter it was typed for; drawing the same meter again keeps it.
   if (RENEWAL && RENEWAL.meterKey !== meterKeyOf(METER)) RENEWAL = null;
-  if (!METER || METER.manual || !METER.mpan) { paintCurrent(); return; }
+  // 22 Dec 2026: a meter priced from the desk's own record (a company page; one added there by hand) has no broker-portfolio
+  // contract, but the desk's record can carry its rates: a Lead's, or an out-of-contract meter's, are what they pay now.
+  const deskOnly = !!(METER && METER.manual && METER.crm && METER.mpan);
+  if (!METER || (METER.manual && !deskOnly) || !METER.mpan) { paintCurrent(); return; }
   // 17 Dec 2026: the contract of a meter no longer on screen is dropped. It used to land on the next meter picked.
   const m = METER, gen = DRAW_GEN, gone = () => METER !== m || gen !== DRAW_GEN;
-  try {
-    const cs = await q(sb.from('meter_contracts')
-      .select('supplier,product,contract_start,contract_end,uc_deal_status,unit_rate,'
-            + 'day_rate,night_rate,eveweekend_rate,standing_charge')
-      .eq('mpan', METER.mpan).order('contract_end', { ascending: false }).limit(5),
-      'current contract');
+  const today = new Date().toISOString().slice(0, 10);
+  let live = null, running = null;
+  if (!deskOnly) {
+    try {
+      const cs = await q(sb.from('meter_contracts')
+        .select('supplier,product,contract_start,contract_end,uc_deal_status,unit_rate,'
+              + 'day_rate,night_rate,eveweekend_rate,standing_charge')
+        .eq('mpan', METER.mpan).order('contract_end', { ascending: false }).limit(5),
+        'current contract');
+      if (gone()) return;
+      // The one running now: the latest that has actually started. A locked-in contract for
+      // 2028 sets the START DATE but it is not what they are paying today.
+      running = cs.find(c => (!c.contract_start || c.contract_start <= today)
+                          && (!c.contract_end || c.contract_end >= today)) || null;
+      live = running || cs[0] || null;
+    } catch (_) { /* no contract is a normal state, not an error */ }
     if (gone()) return;
-    // The one running now: the latest that has actually started. A locked-in contract for
-    // 2028 sets the START DATE but it is not what they are paying today.
-    const today = new Date().toISOString().slice(0, 10);
-    const live = cs.find(c => (!c.contract_start || c.contract_start <= today)
-                           && (!c.contract_end || c.contract_end >= today)) || cs[0];
-    if (live && (live.unit_rate != null || live.day_rate != null || live.standing_charge != null)) {
-      CURRENT = { supplier: live.supplier || '', product: live.product || '',
-                  u: live.unit_rate, d: live.day_rate, nt: live.night_rate,
-                  ew: live.eveweekend_rate, sc: live.standing_charge,
-                  ends: live.contract_end, source: 'portfolio', edited: false };
-    }
-  } catch (_) { /* no contract is a normal state, not an error */ }
-  if (gone()) return;
+  }
+  const mcRates = !!live && (live.unit_rate != null || live.day_rate != null || live.standing_charge != null);
+  // In order: the portfolio contract running today (as before); the desk's contract running today; the portfolio's
+  // latest (as before); the desk's out-of-contract record. With nothing on the desk this is what it always was.
+  let desk = null;
+  if (!(mcRates && running)) {
+    try { desk = await deskCurrentContract(m, today, mcRates); } catch (_) { desk = null; }
+    if (gone()) return;
+  }
+  if (desk) CURRENT = desk;
+  else if (mcRates) {
+    CURRENT = { supplier: live.supplier || '', product: live.product || '',
+                u: live.unit_rate, d: live.day_rate, nt: live.night_rate,
+                ew: live.eveweekend_rate, sc: live.standing_charge,
+                ends: live.contract_end, source: 'portfolio', edited: false };
+  }
   paintCurrent();
+}
+/** An ISO date n days on (UTC arithmetic: no daylight-saving hour moves the day). */
+function addDaysIso(iso, n) {
+  const d = new Date(String(iso).slice(0, 10) + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+/**
+ * 22 Dec 2026: what the desk's own contract record says this meter is on (crm_contracts: imported, or added by hand on a
+ * company page): the supply contract running today with rates, else (only when the portfolio has no rates either) the
+ * out-of-contract record, when nothing is running or lined up and the last contract is marked Out of Contract.
+ */
+async function deskCurrentContract(m, today, portfolioHasRates) {
+  const mp = String(m.mpan || '').replace(/\s/g, '');
+  if (!mp) return null;
+  const rows = await q(sb.from('crm_contracts')
+    .select('uc_customer_id,supplier,product,meter_start,meter_end,contract_start,contract_end,meter_deal_status,'
+          + 'unit_rate_p_kwh,day_rate_p_kwh,night_rate_p_kwh,ew_rate_p_kwh,standing_charge_p_day')
+    .eq('mpan', mp).is('uc_removed_at', null).in('status_group', ['supply', 'other_broker']).eq('is_service', false)
+    .order('meter_end', { ascending: false, nullsFirst: false }).limit(50), 'the desk\'s contract for this meter');
+  const cust = m.crm && m.crm.uc_customer_id;
+  const mine = cust && rows.some(r => r.uc_customer_id === cust) ? rows.filter(r => r.uc_customer_id === cust) : rows;
+  const st = (r) => r.meter_start || r.contract_start || null, en = (r) => r.meter_end || r.contract_end || null;
+  const rated = (r) => r.unit_rate_p_kwh != null || r.day_rate_p_kwh != null || r.night_rate_p_kwh != null || r.ew_rate_p_kwh != null
+    || r.standing_charge_p_day != null;
+  const asCurrent = (r, source) => ({ supplier: r.supplier || '', product: r.product || '', u: r.unit_rate_p_kwh, d: r.day_rate_p_kwh,
+    nt: r.night_rate_p_kwh, ew: r.ew_rate_p_kwh, sc: r.standing_charge_p_day, ends: en(r), source, edited: false });
+  const now = mine.filter(r => st(r) && st(r) <= today && en(r) && en(r) >= today && rated(r))
+    .sort((a, b) => (st(a) < st(b) ? 1 : st(a) > st(b) ? -1 : 0))[0];
+  if (now) return asCurrent(now, 'desk');
+  if (portfolioHasRates || mine.some(r => en(r) && en(r) >= today)) return null;
+  const last = mine.filter(r => en(r)).sort((a, b) => (en(a) < en(b) ? 1 : en(a) > en(b) ? -1 : 0))[0];
+  return last && /^out of contract$/i.test(String(last.meter_deal_status || '').trim()) && rated(last) ? asCurrent(last, 'desk_ooc') : null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -6515,7 +6575,7 @@ function setCurrent(field, value, el) {
   if (!CURRENT) CURRENT = { supplier:'', product:'', u:null, d:null, nt:null, ew:null, sc:null,
                             source:'typed', edited:true };
   CURRENT[field] = val === '' ? null : val;
-  if (CURRENT.source === 'portfolio') CURRENT.edited = true;
+  if (CURRENT.source === 'portfolio' || CURRENT.source === 'desk' || CURRENT.source === 'desk_ooc') CURRENT.edited = true;
   if (QUOTE) renderQuotes();
   // 15 Dec 2026: the note and the Clear button only. Drawing every box again on each change threw away the box the
   // broker had just tabbed into, so the next figure they typed went nowhere.
@@ -6535,7 +6595,13 @@ function curNoteHtml(problem) {
     ? 'Typed in here. Not saved against the customer.'
     : CURRENT.edited
     ? 'Edited here. The change is used for this comparison only and is not written back '
-      + 'to the portfolio.'
+      + (CURRENT.source === 'portfolio' ? 'to the portfolio.' : 'to the customer record.')
+    // 22 Dec 2026: from the desk's own record (a company page)
+    : CURRENT.source === 'desk_ooc'
+    ? `Out of contract${CURRENT.ends ? ' since ' + uk(addDaysIso(CURRENT.ends, 1)) : ''}: what they pay now, from the customer record. `
+      + 'Click any figure to correct it.'
+    : CURRENT.source === 'desk'
+    ? `From the customer record${CURRENT.ends ? ', contract ends ' + uk(CURRENT.ends) : ''}. Click any figure to correct it.`
     : `From the portfolio${CURRENT.ends ? ', contract ends ' + uk(CURRENT.ends) : ''}. `
       + 'Click any figure to correct it.';
 }
@@ -8140,7 +8206,9 @@ function paintMeterFacts() {
     if (!METER.ldz && !METER.exit_zone) missing.push('LDZ / exit zone');
   }
   const dno = METER.dno_id || (METER.mpan || '').slice(0,2);
-  const idno = /^\d\d$/.test(dno) && (Number(dno) < 10 || Number(dno) > 23);
+  // 22 Dec 2026: electricity only. A gas MPRN's first two digits are not a distributor, so every gas meter with no region
+  // set (all of them priced off a company page) was told it sat on an independent network and could not be priced here.
+  const idno = METER.utility === 'electricity' && /^\d\d$/.test(dno) && (Number(dno) < 10 || Number(dno) > 23);
   const top = meterTopLine(METER);
   $('meterFacts').innerHTML = `
     <dl class="kv">

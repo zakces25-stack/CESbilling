@@ -88,11 +88,21 @@
  *        server match the desk's Price a meter uses) with the desk's own sale-type gate, uplift and annual maths
  *        (normRegs / energyCost are passed in from pricing.html, not copied).
  *
+ * 22 Dec 2026 (Zak: "+ add customer ... add a meter ... add a contract and list within it as new business, live, or lead,
+ * out of contract. This should then allow us to price these meters with the NHH & Gas multisite generator"): the desk's own
+ * contract records (crm_contracts, imported or added by hand on a company page) now give a meter its Current Contract
+ * rates when no broker-portfolio contract has them running today, so a Lead's or an out-of-contract meter's Vs Current is
+ * against what the customer pays now. A meter whose last contract is marked Out of Contract, with nothing running or
+ * lined up, is priced from tomorrow and said so (not "start date guessed"). Lead, Live and New business need nothing new:
+ * crm_meters_v already gives the day after their end. A company's meters come in with one press (addCrmCustomer: the
+ * company page's button, and "Add every ... meter of" for a company found in the CRM data). A meter whose broker-portfolio
+ * contract is running with rates is read exactly as before.
+ *
  * Only the logins switched on for it see the page (isOwner). It reads nothing a pricing login cannot already read.
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-20.1';
+  var VERSION = '2026-12-22.1';
   // 19 Dec 2026: a block's key is its supplier, or its supplier and product ("corona~Fixed") where a supplier's
   // products are separate offers. The supplier part is what ticks, logos, names and the renewal match go by.
   function supOf(key) { var k = String(key == null ? '' : key), i = k.indexOf('~'); return i < 0 ? k : k.slice(0, i); }
@@ -1636,7 +1646,7 @@
      * included, which is when the next contract to be quoted starts. start is the date it is priced from (the upcoming
      * CSD, or tomorrow when that has passed or nothing is on record), why says where that came from.
      */
-    var meterDates = function (ucRows, contracts, today) {
+    var meterDates = function (ucRows, contracts, today, ooc) {
       var tomorrow = addDays(today, 1);
       var d = { ced: null, cedSupplier: '', csd: null, lined: null, ended: null, start: tomorrow, why: '', guessed: false, src: null };
       var best = (ucRows || []).filter(function (r) { return r.supplied_until; })
@@ -1650,6 +1660,12 @@
         d.start = s0 > today ? s0 : tomorrow;
         d.why = ((d.lined && d.lined.supplier) || best.cur_supplier || 'Current supplier') + ' runs to ' + dmy(best.supplied_until)
           + (s0 <= today ? '; that has passed, so tomorrow' : '');
+        return d;
+      }
+      // 22 Dec 2026 (Zak: out of contract is "priced from tomorrow"): the desk's record says so, so tomorrow is not a guess
+      if (ooc && kEnd(ooc)) {
+        d.src = 'ooc'; d.ooc = true; d.ended = kEnd(ooc); d.csd = tomorrow; d.start = tomorrow;
+        d.why = 'Out of contract since ' + dmy(addDays(kEnd(ooc), 1)) + ' (' + (ooc.supplier || 'its supplier') + '), so from tomorrow';
         return d;
       }
       var ends = (contracts || []).filter(function (x) { return x.contract_end; })
@@ -1672,11 +1688,48 @@
       d.why = 'No contract end on record, so tomorrow. Set the real date.';
       return d;
     };
+    // 22 Dec 2026: the desk's own contract records (crm_contracts: imported, or added by hand on a company page), for their
+    // rates and for "out of contract". Supply contracts only (not MOP or DC / DA), and not removed.
+    var CRMK_COLS = 'mpan,uc_customer_id,supplier,product,meter_start,meter_end,contract_start,contract_end,meter_deal_status,status_group,'
+      + 'unit_rate_p_kwh,day_rate_p_kwh,night_rate_p_kwh,ew_rate_p_kwh,standing_charge_p_day,source';
+    var crmContractRows = function (mpans) {
+      var got = {};
+      return Promise.all(chunk(mpans, 40).map(function (part) {
+        return D.q(D.sb.from('crm_contracts').select(CRMK_COLS).in('mpan', part).is('uc_removed_at', null).in('status_group', ['supply', 'other_broker'])
+              .eq('is_service', false).order('meter_end', { ascending: false, nullsFirst: false }).limit(1000), 'CRM contract rates')
+          .then(function (rows) { (rows || []).forEach(function (x) { (got[x.mpan] = got[x.mpan] || []).push(x); }); })
+          .catch(function () { /* a nicety: without them the meter is read as before */ });
+      })).then(function () { return got; });
+    };
+    var kStart = function (x) { return x.meter_start || x.contract_start || null; };
+    var kEnd = function (x) { return x.meter_end || x.contract_end || null; };
+    var kRates = function (x) {
+      return !!x && (x.unit_rate_p_kwh != null || x.day_rate_p_kwh != null || x.night_rate_p_kwh != null || x.ew_rate_p_kwh != null
+                     || x.standing_charge_p_day != null);
+    };
+    // the rows of this entry's company when it is known and has any, else every row for the meter
+    var kMine = function (rows, custId) {
+      var mine = custId ? (rows || []).filter(function (x) { return x.uc_customer_id === custId; }) : [];
+      return mine.length ? mine : (rows || []);
+    };
+    // the contract supplying it today with rates (the latest to start)
+    var kLive = function (rows, today) {
+      return (rows || []).filter(function (x) { var a = kStart(x), b = kEnd(x); return a && a <= today && b && b >= today && kRates(x); })
+        .sort(function (x, y) { return kStart(x) < kStart(y) ? 1 : kStart(x) > kStart(y) ? -1 : 0; })[0] || null;
+    };
+    // out of contract: nothing running or lined up, and the last contract to end is marked Out of Contract
+    var kOoc = function (rows, today) {
+      rows = rows || [];
+      if (rows.some(function (x) { var b = kEnd(x); return b && b >= today; })) return null;
+      var last = rows.filter(function (x) { return kEnd(x); }).sort(function (x, y) { return kEnd(x) < kEnd(y) ? 1 : kEnd(x) > kEnd(y) ? -1 : 0; })[0];
+      return last && /^out of contract$/i.test(String(last.meter_deal_status || '').trim()) ? last : null;
+    };
     // the rows meterDates reads, for a batch of meters: { mpan: { uc: [...], mc: [...] } }
     var datesRows = function (mpans) {
       var got = {};
-      mpans.forEach(function (m) { got[m] = { uc: [], mc: [] }; });
-      return Promise.all(chunk(mpans, 40).map(function (part) {
+      mpans.forEach(function (m) { got[m] = { uc: [], mc: [], k: [] }; });
+      var kRead = crmContractRows(mpans).then(function (k) { Object.keys(k).forEach(function (m) { if (got[m]) got[m].k = k[m]; }); });
+      return Promise.all([kRead].concat(chunk(mpans, 40).map(function (part) {
         return Promise.all([
           D.q(D.sb.from('crm_meters_v').select('mpan,cur_supplier,cur_end,next_supplier,next_start,next_end,last_supplier,last_end,supplied_until,contract_state')
                 .in('mpan', part).limit(1000), 'CRM contracts').catch(function () { return []; }),
@@ -1686,7 +1739,7 @@
           (r[0] || []).forEach(function (x) { if (got[x.mpan]) got[x.mpan].uc.push(x); });
           (r[1] || []).forEach(function (x) { if (got[x.mpan]) got[x.mpan].mc.push(x); });
         });
-      })).then(function () { return got; });
+      }))).then(function () { return got; });
     };
 
     host.classList.add('ms-root');
@@ -1823,6 +1876,10 @@
           var custs = {};
           port.forEach(function (m) { if (m.customer_id) custs[m.customer_id] = 1; });
           S.foundCust = Object.keys(custs).slice(0, 6);
+          // 22 Dec 2026: and a company only the CRM data holds (one added on the desk, a lead), by its own id
+          var ccust = {};
+          ucOnly.forEach(function (u) { if (u.uc_customer_id && !(u.uc_customer_id in ccust)) ccust[u.uc_customer_id] = u.customer_name || ''; });
+          S.foundCrmCust = Object.keys(ccust).slice(0, 6).map(function (id) { return { id: id, name: ccust[id] }; });
           // the dates come after the list: it shows at once, the dates fill in
           S.foundDates = {}; S.foundDatesBusy = true; S.searched = true;
           paintFound();
@@ -1830,7 +1887,7 @@
           return datesRows(mpans).then(function (got) {
             if (mine !== S.seq) return;
             var today = londonToday(), map = {};
-            Object.keys(got).forEach(function (mp) { map[mp] = meterDates(got[mp].uc, got[mp].mc, today); });
+            Object.keys(got).forEach(function (mp) { map[mp] = meterDates(got[mp].uc, got[mp].mc, today, kOoc(got[mp].k, today)); });
             S.foundDates = map; S.foundDatesBusy = false;
             paintFound();
           });
@@ -1881,8 +1938,12 @@
         return '<span class="ms-date">' + dmy(d.csd) + '</span>' + (d.csd <= today ? ' <span class="ms-small">(passed)</span>' : '')
           + (d.lined ? '<div class="ms-small">' + esc(canonSupplier(d.lined.supplier)) + ' lined up' + (d.lined.start ? ' from ' + dmy(d.lined.start) : '') + '</div>' : '');
       };
-      var custBtns = S.foundCust.length ? '<div class="ms-cust-add">' + S.foundCust.map(function (id) {
+      var crmCusts = (S.foundCrmCust || []).filter(function (x) { return D.crmCustomerRows; });
+      var custBtns = S.foundCust.length || crmCusts.length ? '<div class="ms-cust-add">' + S.foundCust.map(function (id) {
         return '<button class="act ghost sm" data-cust="' + esc(id) + '">Add every ' + FUEL_WORD[S.fuel] + ' meter of ' + esc(D.custName({ customer_id: id })) + '</button>';
+      }).join('') + crmCusts.map(function (x) {
+        return '<button class="act ghost sm" data-crmcust="' + esc(x.id) + '" data-name="' + esc(x.name) + '">Add every ' + FUEL_WORD[S.fuel] + ' meter of '
+          + esc(D.tradingName(x.name) || x.name) + '</button>';
       }).join('') + '</div>' : '';
       out.innerHTML = custBtns + '<div class="scroll" style="margin-top:8px"><table><thead><tr>'
         + '<th><input type="checkbox" id="msFoundAll" aria-label="Tick every meter found"></th><th>MPAN / MPRN</th><th>Fuel</th><th>Customer</th><th>Site</th>'
@@ -1916,6 +1977,11 @@
         var picks = [].slice.call(host.querySelectorAll('#msFound input[data-found]:checked:not(:disabled)')).map(function (c) { return S.found[Number(c.dataset.found)]; });
         if (!picks.length) { $('msAddMsg').textContent = 'Tick at least one meter.'; return; }
         addMeters(picks);
+      }
+      if (b.dataset.crmcust) {
+        b.disabled = true;
+        addCrmCustomer(b.dataset.crmcust, b.dataset.name || '', { fuelOnly: true }).then(function () { b.disabled = false; }, function () { b.disabled = false; });
+        return;
       }
       if (b.dataset.cust) {
         var gen = S.gen;       // 17 Dec 2026: a Reset before the answer adds nothing
@@ -1995,6 +2061,55 @@
       });
       markStale();
     };
+    /**
+     * 22 Dec 2026: every NHH electricity and gas meter of a company the desk holds (by its CRM id): the company page's
+     * "Price these on the multisite generator" (opt.fresh: on a clean page, its name on the sheet) and "Add every ... meter
+     * of" for a company found in the CRM data (opt.fuelOnly: the fuel on screen). A meter the import brought that a broker
+     * portfolio also holds is taken from the portfolio, as the search does (it carries more); one added on the desk is
+     * taken as the desk has it.
+     */
+    var addCrmCustomer = function (id, name, opt) {
+      opt = opt || {};
+      if (!D.crmCustomerRows || !id) return Promise.resolve();
+      if (opt.fresh && (S.basket.length || S.searched)) reset();
+      var gen = S.gen, nm = D.tradingName(name || '') || name || '';
+      var say = function (cls, html) { $('msFound').innerHTML = '<div class="note ' + cls + '" style="margin-top:10px">' + html + '</div>'; };
+      if (opt.fresh) { say('', 'Reading the meters of ' + esc(nm || 'the company') + '&hellip;'); S.customer = nm; S.customerAuto = !nm; $('msCust').value = nm; }
+      return D.crmCustomerRows(id).then(function (rows) {
+        if (gen !== S.gen) return;
+        rows = (rows || []).filter(function (m) { return (m.fuel === 'electricity' || m.fuel === 'gas') && m.mpan && m.mpan_valid !== false; });
+        var hh = rows.filter(function (m) { return m.fuel === 'electricity' && String(m.supply_type || '').toUpperCase() === 'HH'; }).length;
+        rows = rows.filter(function (m) { return !(m.fuel === 'electricity' && String(m.supply_type || '').toUpperCase() === 'HH'); });
+        if (opt.fuelOnly) rows = rows.filter(function (m) { return m.fuel === S.fuel; });
+        if (!rows.length) {
+          say('warn', esc(nm || 'That company') + ' has no ' + (opt.fuelOnly ? FUEL_LABEL[S.fuel] : 'NHH electricity or gas') + ' meters on the desk'
+            + (hh ? ' (' + hh + ' half-hourly: those go on the HH price sheet)' : '') + '.');
+          return;
+        }
+        var ucIds = rows.filter(function (m) { return m.source !== 'desk'; }).map(function (m) { return m.mpan; });
+        return Promise.all(chunk(ucIds, 60).map(function (part) {
+          return D.q(D.sb.from('meters').select(D.meterCols).in('mpan', part).in('utility', ['electricity', 'gas']).limit(500), 'meters')
+            .catch(function () { return []; });
+        })).then(function (parts) {
+          var port = [].concat.apply([], parts);
+          return D.loadCustNames(port.map(function (m) { return m.customer_id; })).then(function () { return port; });
+        }).then(function (port) {
+          if (gen !== S.gen) return;
+          var have = {};
+          port.forEach(function (m) { if (!have[m.mpan]) have[m.mpan] = m; });
+          var picks = rows.map(function (m) { return m.source !== 'desk' && have[m.mpan] ? { src: 'portfolio', row: have[m.mpan] } : { src: 'uc', row: m }; });
+          if (opt.fresh && !rows.some(function (m) { return m.fuel === S.fuel; })) setFuel(otherFuel(S.fuel));
+          addMeters(picks);
+          if (opt.fresh) {
+            S.customer = nm; S.customerAuto = !nm; $('msCust').value = nm;
+            var nE = rows.filter(function (m) { return m.fuel === 'electricity'; }).length, nG = rows.length - nE;
+            say('good', 'Added ' + esc(nm || 'the company') + '&rsquo;s meters: ' + [nE ? nE + ' NHH electricity' : '', nG ? nG + ' gas' : ''].filter(Boolean).join(' and ')
+              + (hh ? ' (' + hh + ' half-hourly left out: those go on the HH price sheet)' : '')
+              + '. Check each start date and consumption below, then price them.' + (nE && nG ? ' Each fuel is its own sheet: switch with the buttons at the top.' : ''));
+          }
+        });
+      }).catch(function (e) { if (gen === S.gen) say('bad', esc(e && e.message ? e.message : String(e))); });
+    };
     // 19 Dec 2026: the list (and so the sheet) in upcoming CSD order, soonest first; a meter still being read goes last
     var sortBasket = function () {
       var key = function (e) { return e.ready && e.start ? e.start : '9999-12-31'; };
@@ -2032,7 +2147,8 @@
     /** Everything the desk reads for a meter before pricing it, for a batch of meters at once. */
     var enrich = function (entries) {
       var mpans = entries.map(function (e) { return e.mpan; });
-      var uc = {}, mc = {}, bands = {};
+      var uc = {}, mc = {}, bands = {}, kc = {};
+      var kRead = crmContractRows(mpans).then(function (k) { kc = k; });
       var reads = chunk(mpans, 40).map(function (part) {
         return Promise.all([
           D.q(D.sb.from('crm_meters_v').select('mpan,registers,profile_class,pc_source,supplied_until,cur_supplier,cur_end,next_supplier,next_start,next_end,last_supplier,last_end,contract_state')
@@ -2051,16 +2167,16 @@
         return D.q(D.sb.from('ref_llfc_band').select('band').eq('dno_id', dno).eq('llfc', ll).limit(1), 'TCR band')
           .then(function (b) { if (b && b.length && /^band_\d$/.test(b[0].band)) bands[e.mpan] = b[0].band; }).catch(function () {});
       });
-      return Promise.all(reads.concat(bandReads)).then(function () {
+      return Promise.all(reads.concat(bandReads, [kRead])).then(function () {
         entries.forEach(function (e) {
           // one meter that cannot be read must not leave the rest saying "Reading this meter…" for ever
-          try { settle(e, uc[e.mpan] || [], mc[e.mpan] || [], bands[e.mpan] || null); }
+          try { settle(e, uc[e.mpan] || [], mc[e.mpan] || [], bands[e.mpan] || null, kc[e.mpan] || []); }
           catch (err) { e.blocked = 'Could not read this meter: ' + (err && err.message || err); e.ready = true; e.flags = []; }
         });
       });
     };
     /** The desk's rules for one meter: its type, region, start date, incumbent, current contract and consumption. */
-    var settle = function (e, ucRows, contracts, band) {
+    var settle = function (e, ucRows, contracts, band, kRows) {
       var today = londonToday(), tomorrow = addDays(today, 1);
       var m = e.meter, c = e.crm, flags = [];
       var a = {};
@@ -2100,7 +2216,9 @@
 
       // start date and who holds the supply then (defaultStartDate's rules: UC first, then the portfolio's contracts);
       // 19 Dec 2026: the same reading gives the current CED shown with it (meterDates)
-      var dt = meterDates(ucRows, contracts, today);
+      // 22 Dec 2026: the desk's contract records of this meter's company (its rates; out of contract)
+      var kmine = kMine(kRows, c ? c.uc_customer_id : null), ooc = kOoc(kmine, today);
+      var dt = meterDates(ucRows, contracts, today, ooc);
       if (dt.guessed) flags.push(['warn', 'Start date guessed']);
       e.start = dt.start; e.startWhy = dt.why; e.ced = dt.ced; e.cedSupplier = dt.cedSupplier;
       var lined = dt.lined && dt.src === 'uc' ? dt.lined.supplier : null;
@@ -2108,10 +2226,20 @@
       e.incumbent = lineUp ? lined : (a.supplier || '');
 
       // what they pay today (loadCurrentContract): the contract running now, else the latest
-      var live = contracts.find(function (x) { return (!x.contract_start || x.contract_start <= today) && (!x.contract_end || x.contract_end >= today); }) || contracts[0];
+      var running = contracts.find(function (x) { return (!x.contract_start || x.contract_start <= today) && (!x.contract_end || x.contract_end >= today); });
+      var live = running || contracts[0];
       var cur = { supplier: canonSupplier((live && live.supplier) || a.supplier || ''), u: '', d: '', nt: '', ew: '', sc: '' };
-      if (live && (live.unit_rate != null || live.day_rate != null || live.eveweekend_rate != null || live.standing_charge != null)) {
-        var f3 = function (v) { return v == null ? '' : String(Number(Number(v).toFixed(4))); };
+      var f3 = function (v) { return v == null ? '' : String(Number(Number(v).toFixed(4))); };
+      var mcRates = !!live && (live.unit_rate != null || live.day_rate != null || live.eveweekend_rate != null || live.standing_charge != null);
+      // 22 Dec 2026: in order, the broker-portfolio contract running today (as before); the desk's contract running today; the
+      // portfolio's latest (as before); the desk's out-of-contract record (what they pay now). Nothing on the desk: as before.
+      var kNow = mcRates && running ? null : kLive(kmine, today), kFrom = kNow || (!mcRates && ooc && kRates(ooc) ? ooc : null);
+      if (kFrom) {
+        cur.supplier = canonSupplier(kFrom.supplier || a.supplier || '');
+        cur.u = f3(kFrom.unit_rate_p_kwh); cur.d = f3(kFrom.day_rate_p_kwh); cur.nt = f3(kFrom.night_rate_p_kwh); cur.ew = f3(kFrom.ew_rate_p_kwh);
+        cur.sc = f3(kFrom.standing_charge_p_day);
+        if (kFrom === ooc) flags.push(['mute', 'Current: out-of-contract rates']);
+      } else if (mcRates) {
         cur.u = f3(live.unit_rate); cur.d = f3(live.day_rate); cur.nt = f3(live.night_rate); cur.ew = f3(live.eveweekend_rate); cur.sc = f3(live.standing_charge);
       } else flags.push(['mute', 'No current rates on record']);
       e.current = cur;
@@ -3016,6 +3144,7 @@
     paintRen();
     loadLive();
     return { state: S, addMeters: addMeters, search: search, buildSpec: buildSpec, download: download, plan: plan, reset: reset, setFuel: setFuel,
+             addCrmCustomer: function (id, name) { return addCrmCustomer(id, name, { fresh: true }); },
              repaint: function () { paintBasket(); paintResults(); paintRen(); } };
   }
 
