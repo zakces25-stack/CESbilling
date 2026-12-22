@@ -9,11 +9,11 @@
        requires on every password sign-in (it is enforced server-side, so a sign-in box
        without it can never succeed: that is why this page used to send everyone via the
        sales portal). It needs script, frame and connect permission. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://challenges.cloudflare.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: data: https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://challenges.cloudflare.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: data: https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-22d" />
+  <meta name="build" content="pricing 2026-12-22e" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -994,7 +994,7 @@
       <div class="card" id="inboxCard">
         <h2>Mailbox</h2>
         <div class="sub">
-          What the collector took from pricingteam@cesgb.com: every folder, every 15 minutes on
+          What the collector took from the pricing team mailbox: every folder, every 15 minutes on
           weekdays. <b>Load the latest from email</b> above does this whole list in one go; it is here
           for anything that needs a person. Suppliers who send a link instead of a file (SSE, and UGP
           once its 30-minute link has expired) are listed to open. Files are kept for 14 days.
@@ -1476,7 +1476,7 @@
         <div id="admTeamList"><div class="note">Loading&hellip;</div></div>
         <div class="row" style="margin-top:14px;align-items:flex-end">
           <div style="flex:2"><label for="admAmName">First and last name</label><input id="admAmName" placeholder="Laura Smith" /></div>
-          <div style="flex:2"><label for="admAmEmail">Email (optional)</label><input id="admAmEmail" placeholder="laura@cesgb.com" /></div>
+          <div style="flex:2"><label for="admAmEmail">Email (optional)</label><input id="admAmEmail" placeholder="name@example.com" /></div>
           <div style="flex:0 0 auto"><button class="act" onclick="admAddManager()">Add</button></div>
         </div>
         <div id="admTeamMsg" style="margin-top:10px"></div>
@@ -1658,17 +1658,18 @@
 <script src="/pricing-parsers.js?v=2026-12-19.1"></script>
 <script src="/pricing-7z.js?v=2026-11-18.1"></script>
 <script src="/pricing-crm-import.js?v=2026-11-09.1"></script>
-<script src="/pricing-docs.js?v=2026-11-09.1"></script>
+<script src="/pdf-loader.js?v=2026-12-22.1"></script>
+<script src="/pricing-docs.js?v=2026-12-22.1"></script>
 <script src="/pricing-crm.js?v=2026-12-22.1"></script>
 <script src="/pricing-crm-add.js?v=2026-12-22.1"></script>
 <script src="/pricing-loa.js?v=2026-12-18.1"></script>
-<script src="/pricing-team.js?v=2026-11-09.1"></script>
+<script src="/pricing-team.js?v=2026-12-22.1"></script>
 <script src="/pricing-contracts.js?v=2026-12-20.1"></script>
-<script src="/supplier-quotes.js?v=2026-12-18.1"></script>
+<script src="/supplier-quotes.js?v=2026-12-22.1"></script>
 <script src="/pricing-upload.js?v=2026-12-18.1"></script>
 <!-- 28 Nov 2026: Supplier notices (what the mailbox watcher read in supplier emails) and the top line check
      against a supplier portal (Drax, TotalEnergies). -->
-<script src="/pricing-supplier-notes.js?v=2026-11-28.1"></script>
+<script src="/pricing-supplier-notes.js?v=2026-12-22.1"></script>
 <script src="/pricing-topline.js?v=2026-12-02.1"></script>
 <!-- 28 Nov 2026 (round 4): the search drop-down, TotalEnergies filling a meter typed in, Meter details, Manual review -->
 <script src="/pricing-meter-tools.js?v=2026-12-02.1"></script>
@@ -3630,7 +3631,7 @@ async function loadInbox() {
     ? '<div class="note warn">The mailbox has not been read yet.</div>'
     : /^not configured/.test(run.error || '')
     ? `<div class="note warn"><b>Not connected to the mailbox yet.</b> The collector is installed and runs every
-       15 minutes, but a Microsoft 365 admin still has to give it read access to pricingteam@cesgb.com
+       15 minutes, but a Microsoft 365 admin still has to give it read access to the pricing team mailbox
        (a one-off step). Until then, drop files in below as before.</div>`
     : run.ok
     ? `<div class="note good">Mailbox last read ${uk(run.started_at)} at ${String(run.started_at).slice(11, 16)} UTC:
@@ -5114,19 +5115,9 @@ async function retire(id, purge, btn) {
 // the pages through pdf.js with the boxes outlined, let the desk correct a box and redraw,
 // and download. Same shape as the COT desk's form tab, so it needs no explaining twice.
 // ═══════════════════════════════════════════════════════════════════════════════════════
-const PDFJS_VER = '3.11.174', PDFLIB_VER = '1.17.1';
-let _pdfjs = null, _pdflib = null;
-// Not "pdfjsLib": that is the global pdf.js itself assigns when it loads, and a function
-// of the same name is overwritten by it after the first call — "pdfjsLib is not a function"
-// on the second redraw. Same trap as an element id shadowing a function of the same name.
-async function loadPdfJs() {
-  if (_pdfjs) return _pdfjs;
-  await loadOnce(`https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VER}/pdf.min.js`);
-  const lib = window.pdfjsLib || (window['pdfjs-dist/build/pdf']);
-  if (!lib) throw new Error('pdf.js did not load');
-  lib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VER}/pdf.worker.min.js`;
-  return (_pdfjs = lib);
-}
+const PDFLIB_VER = '1.17.1';
+let _pdflib = null;
+function loadPdfJs() { return cesPdfJs(); }      // /pdf-loader.js
 async function pdflibLib() {
   if (_pdflib) return _pdflib;
   await loadOnce(`https://cdn.jsdelivr.net/npm/pdf-lib@${PDFLIB_VER}/dist/pdf-lib.min.js`);

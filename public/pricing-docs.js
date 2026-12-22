@@ -20,7 +20,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-11-09.1';
+  var VERSION = '2026-12-22.1';
   var BUCKET = 'crm-documents';
   var MAX_BYTES = 50 * 1024 * 1024;
   var TYPES = {
@@ -462,7 +462,7 @@
                 .then(function (tc) { out.push(tc.items.map(function (it) { return it.str; }).join(' ')); });
             })(i);
           }
-          return p.then(function () { try { pdf.destroy(); } catch (_) { /* gone */ } return out.join('\n'); });
+          return p.then(function () { try { pdf.loadingTask.destroy(); } catch (_) { /* gone */ } return out.join('\n'); });
         });
       }).catch(function () { return ''; });       // a scan or a damaged PDF has no text: fall back to the name
     }

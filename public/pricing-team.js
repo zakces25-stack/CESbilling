@@ -29,7 +29,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-11-09.1';
+  var VERSION = '2026-12-22.1';
 
   var OUTCOMES = [
     ['renewal_in_place', 'Renewal in place', 'p-ok'],
@@ -441,7 +441,7 @@
           '</div></div>' +
           '<div class="tm-col"><h3>My requests to pricing</h3><div class="grid" id="mineReqs" style="padding:8px;background:var(--panel-2)">' +
           (reqs.length ? reqs.map(function (x) { return reqCard(x, P); }).join('')
-            : '<div class="crm-small" style="padding:6px">Nothing from you in the pricingteam@ inbox lately. Email pricingteam@cesgb.com as usual: requests show here with who has them.</div>') +
+            : '<div class="crm-small" style="padding:6px">Nothing from you in the pricingteam@ inbox lately. Email the pricing team as usual: requests show here with who has them.</div>') +
           '</div></div></div></div>';
         wireAs();
         [].forEach.call(body.querySelectorAll('#mineWins [data-w]'), function (b) {

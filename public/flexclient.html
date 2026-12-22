@@ -22,15 +22,15 @@
      portal's live cursors out of this page is (a) no realtime code here at all
      and (b) the flex_cursors_team_only policy on realtime.messages, which gates
      that topic on is_flex_team(). -->
-<!-- cdnjs is here for pdf.js (the in-portal report viewer), loaded on demand.
-     worker-src blob: is required because pdf.js wraps a cross-origin worker
-     script in a blob to spawn it. frame-src and object-src stay 'none': the
-     PDF is drawn onto a canvas, never embedded, so no framing is needed.
+<!-- pdf.js (the in-portal report viewer) is served from this site by pdf-loader.js, so its
+     worker is same-origin. frame-src and object-src stay 'none': the PDF is drawn onto a
+     canvas, never embedded, so no framing is needed.
      cdn.jsdelivr.net also serves ExcelJS for the positions-and-trades spreadsheet, again
      loaded on first use only. It needs nothing else from this policy: no eval, no worker. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co https://cdnjs.cloudflare.com; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; worker-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self';" />
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="/pdf-loader.js?v=2026-12-22.1"></script>
 <!-- Shared render core, identical file to the one flex.html loads. Every figure, unit
      and column heading on this page comes from it, so the customer and the trading desk
      cannot be shown the same position two different ways. -->
@@ -3753,31 +3753,8 @@ function openReport(id){
 // a canvas with pdf.js, not embedded in an iframe: iOS Safari renders framed
 // PDFs as a grey box or a single page, and this portal is opened on phones.
 // The Download button above stays as the fallback and the printable copy.
-const PDFJS_VER='3.11.174';
 const PDF_MAX_PAGES=40;
-let _pdfLib=null,_pdfDoc=null,_pdfResizeT=null,_pdfPainting=false;
-function loadPdfJs(){
-  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
-  if(_pdfLib) return _pdfLib;
-  // ~340 KB, and most visits never open a report, so it is fetched on first use
-  // rather than on every page load.
-  _pdfLib=new Promise((resolve,reject)=>{
-    const s=document.createElement('script');
-    s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/'+PDFJS_VER+'/pdf.min.js';
-    s.onload=()=>{
-      if(!window.pdfjsLib){ reject(new Error('pdf.js did not initialise')); return; }
-      // Cross-origin worker: pdf.js wraps this in a blob to spawn it, which is
-      // why the CSP carries worker-src blob:. If the worker cannot start,
-      // pdf.js falls back to the main thread rather than failing outright.
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc=
-        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/'+PDFJS_VER+'/pdf.worker.min.js';
-      resolve(window.pdfjsLib);
-    };
-    s.onerror=()=>{ _pdfLib=null; reject(new Error('pdf.js could not be loaded')); };
-    document.head.appendChild(s);
-  });
-  return _pdfLib;
-}
+let _pdfDoc=null,_pdfResizeT=null,_pdfPainting=false;
 async function cxSignedPdfUrl(r,forDownload){
   const { data, error } = await CX.sb.storage.from('flex-reports')
     .createSignedUrl(r.pdf_path, 300, forDownload ? { download: r.pdf_name || 'report.pdf' } : undefined);
@@ -3788,7 +3765,7 @@ async function cxPdfOpen(r){
   const host=document.getElementById('pdfPages'), count=document.getElementById('pdfCount');
   if(!host) return;
   try{
-    const [lib,url]=await Promise.all([loadPdfJs(),cxSignedPdfUrl(r,false)]);
+    const [lib,url]=await Promise.all([cesPdfJs(),cxSignedPdfUrl(r,false)]);
     _pdfDoc=await lib.getDocument({ url:url, isEvalSupported:false }).promise;
     if(count) count.textContent=_pdfDoc.numPages+(_pdfDoc.numPages===1?' page':' pages');
     await cxPdfPaint();
@@ -3843,7 +3820,7 @@ async function cxPdfPaint(){
 // Free the document when leaving the report, or a client flicking through
 // several reports on a phone accumulates them all in memory.
 function cxPdfClose(){
-  if(_pdfDoc){ try{ _pdfDoc.destroy(); }catch(e){} _pdfDoc=null; }
+  if(_pdfDoc){ try{ _pdfDoc.loadingTask.destroy(); }catch(e){} _pdfDoc=null; }
 }
 window.addEventListener('resize',()=>{
   if(!_pdfDoc) return;

@@ -4,10 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Readable in a plain fetch of the URL, so "which build is live" needs no login. Bump on every push. -->
-  <meta name="build" content="sales 2026-12-18b" /><!-- isdp-18dec -->
+  <meta name="build" content="sales 2026-12-22a" /><!-- isdp-18dec -->
 <style>/* 18 Dec 2026: the COT portal is switched off (ISDP audit C3). The elements stay so nothing that looks them up breaks. */
 [data-cot-off]{display:none !important}</style>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://api.simplylookupadmin.co.uk; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://api.simplylookupadmin.co.uk; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>CES Sales Portal</title>
@@ -20,17 +20,13 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
-  <link rel="dns-prefetch" href="https://unpkg.com" />
-  <link rel="preload" as="script" crossorigin href="https://unpkg.com/react@18.3.1/umd/react.development.js" />
-  <link rel="preload" as="script" crossorigin href="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" />
-  <link rel="preload" as="script" crossorigin href="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="/supplier-quotes.js?v=2026-12-18.1"></script>
+  <script src="/pdf-loader.js?v=2026-12-22.1"></script>
+  <script src="/supplier-quotes.js?v=2026-12-22.1"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
   <script src="/mobile-bill.js?v=2026-12-18.1"></script>
   <!-- Cloudflare Turnstile — human verification on the login form -->
@@ -2548,11 +2544,11 @@
           <div class="form-card" id="meActHost" style="margin-top:16px;"></div>
           <div class="form-card" style="margin-top:16px;max-width:680px;">
             <h3 style="font-size:14px;font-weight:800;margin-bottom:6px;">Month-end report recipients</h3>
-            <p style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">The automated Excel + AI report is emailed to everyone on this list once all brokers have confirmed. Add as many executives as needed. If the list is empty, it falls back to pricingteam@cesgb.com as a safety net.</p>
+            <p style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">The automated Excel + AI report is emailed to everyone on this list once all brokers have confirmed. Add as many executives as needed. If the list is empty, it falls back to the pricing team mailbox as a safety net.</p>
             <div class="success-box" id="mrMsg">Saved.</div>
             <div id="mrList" style="margin-bottom:12px;"></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <input type="email" id="mrEmail" placeholder="e.g. adam.carter@cesgb.com" style="flex:1;min-width:220px;padding:10px 12px;border:1.5px solid var(--border);border-radius:7px;font:inherit;font-size:13.5px;" onkeydown="if(event.key==='Enter')mrAdd()" />
+              <input type="email" id="mrEmail" placeholder="name@example.com" style="flex:1;min-width:220px;padding:10px 12px;border:1.5px solid var(--border);border-radius:7px;font:inherit;font-size:13.5px;" onkeydown="if(event.key==='Enter')mrAdd()" />
               <button class="btn-primary" style="width:auto;padding:10px 16px;" onclick="mrAdd()">Add recipient</button>
             </div>
           </div>
@@ -4449,7 +4445,9 @@
       html = html
         .replace("{kind: isFail ? 'fail' : 'info'}, iss.sev)", "{kind: isFail ? 'fail' : 'info'}, isFail ? 'Error' : 'Comment')")
         .replace("count: issues.length, failCount}", "count: failCount, failCount}")
-        .replace(/Validation completed [^·]*· /, '');
+        .replace(/Validation completed [^·]*· /, '')
+        // Older reports name the Babel version they were built with: give them the current 7.x one instead.
+        .replace(/(https:\/\/unpkg\.com\/@babel\/standalone@)7\.\d+\.\d+(\/babel\.min\.js"(?![^>]*\bintegrity=))/g, '$17.29.21$2');
       // Widen the issue-card rail (56px → 90px) so the "Comment" badge fits cleanly on one line.
       var css = "<style>.issue-card{grid-template-columns:90px 1fr!important;}.issue-card__rail .badge{white-space:nowrap;}</style>";
       return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, css + "</head>") : css + html;
@@ -5526,7 +5524,7 @@
               '<span style="font-size:13px;font-weight:700;">' + escapeHtml(x.email) + '</span>' +
               '<button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:12px;color:#b5340f;border-color:#e3b3a6;" onclick="mrRemove(\'' + x.id + '\')">Remove</button></div>';
           }).join('')
-        : '<p style="font-size:12.5px;color:var(--muted);">No recipients yet — the report currently falls back to pricingteam@cesgb.com.</p>';
+        : '<p style="font-size:12.5px;color:var(--muted);">No recipients yet — the report currently falls back to the pricing team mailbox.</p>';
     }
     async function mrAdd(){
       var el = document.getElementById('mrEmail');
@@ -7275,7 +7273,7 @@
           '<td><input type="number" step="1" min="0" id="cb_' + r.id + '" value="' + c.base_salary + '" style="width:108px"></td>' +
           '<td><input type="month" id="cf_' + r.id + '" value="' + deflt + '"' + (minMonth ? ' min="' + minMonth + '"' : '') + ' style="width:150px"></td>' +
           '<td><input type="number" step="1" id="ct_' + r.id + '" value="' + (Number(r.monthly_target)||0) + '" style="width:118px"></td>' +
-          '<td><input type="email" id="ce_' + r.id + '" value="' + escapeHtml(r.email||'') + '" placeholder="broker@cesgb.com" style="width:200px"></td>' +
+          '<td><input type="email" id="ce_' + r.id + '" value="' + escapeHtml(r.email||'') + '" placeholder="name@example.com" style="width:200px"></td>' +
           '<td><button class="btn-primary" style="padding:6px 12px;width:auto" onclick="skSaveComp(\'' + r.id + '\')">Save</button></td></tr>';
       }).join('');
       // Plan history — what applied when, so any past figure can be explained.
@@ -9691,18 +9689,6 @@
     // ── Vodafone mobile bill (9 Nov 2026) ──
     // pdf.js reads the PDF here; mobile-bill.js parses it and refuses any mobile whose calls do not add
     // up to the bill's own "Total of N calls". Only calls on a broker's number are sent.
-    var _MG_PDFJS = '3.11.174';
-    function _mgPdfJs(){
-      if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
-      return new Promise(function(res, rej){
-        var s = document.createElement('script');
-        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + _MG_PDFJS + '/pdf.min.js';
-        s.onload = function(){ var lib = window.pdfjsLib; if(!lib) return rej(new Error('pdf.js did not load.'));
-          lib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + _MG_PDFJS + '/pdf.worker.min.js'; res(lib); };
-        s.onerror = function(){ rej(new Error('pdf.js could not be loaded. Check the connection and try again.')); };
-        document.head.appendChild(s);
-      });
-    }
     async function _mgLoadMobile(force){
       if(_MG.mb && !force) return _MG.mb;
       var a = await sb.from('broker_mobile_lines').select('line,rep_id,note,updated_at');
@@ -9749,7 +9735,7 @@
       try {
         var buf = await f.arrayBuffer();
         var sha = await MobileBill.sha256Bytes(buf);
-        var lib = await _mgPdfJs();
+        var lib = await cesPdfJs();
         var text = await MobileBill.textFromPdf(lib, new Uint8Array(buf));
         var parsed = MobileBill.parseText(text);
         if(parsed.problems.length){ box.innerHTML = '<div class="mg-flag data">' + escapeHtml(parsed.problems.join(' ')) + '</div>'; return; }

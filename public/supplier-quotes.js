@@ -32,11 +32,10 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '2026-12-18.1';
+  var VERSION = '2026-12-22.1';
   // Where the two CES price sheet templates live. Same ?v= discipline as this file: .htaccess
   // caches for 30 days, so a changed template needs a changed URL or nobody receives it.
   var TEMPLATE_BASE = '/quote-templates/';
-  var PDFJS_VER = '3.11.174';
 
   // ── CES's disclosure, WORD FOR WORD as CES supplied it, 14 Sep 2026 ─────────────────────
   //
@@ -913,26 +912,11 @@
     }
 
     // ── text out of whatever was dropped ──
-    function loadPdfJs() {
-      return new Promise(function (res, rej) {
-        if (root.pdfjsLib && root.pdfjsLib.getDocument) return res();
-        var src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/pdf.min.js';
-        var existing = Array.prototype.some.call(document.scripts, function (sc) { return sc.src === src; });
-        var done = function () {
-          if (!root.pdfjsLib) return rej(new Error('pdf.js did not load'));
-          root.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/pdf.worker.min.js';
-          res();
-        };
-        if (existing) { var t = setInterval(function () { if (root.pdfjsLib) { clearInterval(t); done(); } }, 50); setTimeout(function () { clearInterval(t); if (!root.pdfjsLib) rej(new Error('pdf.js did not load')); }, 15000); return; }
-        var sc = document.createElement('script'); sc.src = src; sc.onload = done; sc.onerror = function () { rej(new Error('pdf.js did not load')); };
-        document.head.appendChild(sc);
-      });
-    }
     async function textOf(f) {
       var name = f.name.toLowerCase();
       if (/\.pdf$/.test(name)) {
-        await loadPdfJs();
-        var doc = await root.pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false }).promise;
+        var pdfjs = await root.cesPdfJs();
+        var doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false }).promise;
         var text = '', images = [];
         for (var n = 1; n <= Math.min(doc.numPages, 12); n++) {
           var page = await doc.getPage(n);

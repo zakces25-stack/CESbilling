@@ -34,7 +34,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-11-28.1';
+  var VERSION = '2026-12-22.1';
   var TZ = 'Europe/London';
   var CACHE_MS = 30000;            // the status bar is read on every Pricebooks page; this saves the repeat
   var NOTICE_DAYS = 30;            // the Supplier notices page
@@ -417,7 +417,7 @@
       sups.sort(function (a, b) { return supName(a).localeCompare(supName(b)); });
       var h = '<div class="card">'
         + '<h2>Supplier notices</h2>'
-        + '<div class="sub keep">What the mailbox watcher read in supplier emails to pricingteam@cesgb.com in the last ' + NOTICE_DAYS + ' days: '
+        + '<div class="sub keep">What the mailbox watcher read in supplier emails to the pricing team mailbox in the last ' + NOTICE_DAYS + ' days: '
         + 'new books and how long they are valid, books pulled, portal problems. A &ldquo;valid until&rdquo; is a note only. Each one quotes the '
         + 'supplier&rsquo;s own words, checked against the email.</div>'
         + statusStrip(S.status, S.err, esc, supName)
