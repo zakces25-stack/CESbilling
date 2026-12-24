@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="build" content="presence-board 2026-12-16.1">
+<meta name="build" content="presence-board 2026-12-24.1">
 <meta name="robots" content="noindex, nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
 <meta name="color-scheme" content="dark">
@@ -18,6 +18,7 @@
   function every 30 seconds with the signed-in management session and passes each answer in by
   postMessage (same origin, from the parent window only). The board itself is the TV board's:
   same layout, same colours, same wording, same rule that old data must never look current.
+  Up to date with the TV board's v4 (24 Dec 2026): phone numbers under the names.
 -->
 <style>
 @font-face {
@@ -158,8 +159,11 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
 
 .who { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
 .name { font-size: var(--name); font-weight: 650; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note { margin-top: .2em; font-size: calc(var(--status) * .86); line-height: 1.2; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note:empty { display: none; }
+.extra { display: flex; gap: .7em; margin-top: .2em; font-size: calc(var(--status) * .86); line-height: 1.2; color: var(--ink-muted); white-space: nowrap; overflow: hidden; }
+.extra:empty { display: none; }
+.phone { flex: none; font-variant-numeric: tabular-nums; letter-spacing: .03em; }
+.note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.phone + .note::before { content: "·"; margin-right: .7em; }
 .status { font-size: var(--status); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--c); white-space: nowrap; }
 .row[data-state="offline"] .name,
 .row[data-state="unknown"] .name,
@@ -237,7 +241,10 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
     badge.setAttribute("aria-hidden", "true");
     badge.innerHTML = '<svg viewBox="0 0 24 24">' + (ICONS[p.icon] || "") + "</svg>";
     const who = el("span", "who");
-    who.append(el("span", "name", String(p.name || "")), el("span", "note", String(p.note || "")));
+    const extra = el("span", "extra");  // small line under the name: phone number, then any note
+    if (p.phone) extra.append(el("span", "phone", String(p.phone)));
+    if (p.note) extra.append(el("span", "note", String(p.note)));
+    who.append(el("span", "name", String(p.name || "")), extra);
     li.append(badge, who, el("span", "status", String(p.label || "")));
     return li;
   }
