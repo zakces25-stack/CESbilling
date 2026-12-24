@@ -13,7 +13,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Bump on every push: a plain fetch of the live page can then tell this build from the last. -->
-  <meta name="build" content="pricing 2026-12-22f" />
+  <meta name="build" content="pricing 2026-12-24a" />
   <title>CES Pricing Portal</title>
   <!-- 17 Dec 2026: the browser draws nothing of this page until #siSkyDrawn (just after pricing-skyline.js) has been
        read, so the first thing on screen is the sign-in with its skyline already drawn, never the bare gradient
@@ -1550,6 +1550,14 @@
         <div id="admPwMsg" style="margin-top:10px"></div>
       </div>
 
+      <!-- 24 Dec 2026 (Zak): who signed in last, from where, and when their password last changed. His login only:
+           pricing_login_audit() refuses everybody else, so hiding the tab is a convenience, not the lock. -->
+      <div class="card adm" id="adm-logins">
+        <h2>Login audit</h2>
+        <div class="sub">Everyone who can open the pricing portal. Only your login can see this page.</div>
+        <div id="admLogins"><div class="note">Loading&hellip;</div></div>
+      </div>
+
       <div class="card adm" id="adm-storage">
         <h2>Storage</h2>
         <div class="sub">
@@ -1679,7 +1687,7 @@
 <!-- 15 Dec 2026: NHH & Gas Multisite generator (Zak's login only) -->
 <script src="/pricing-multisite.js?v=2026-12-22.1"></script>
 <!-- isdp-18dec: the emailed sign-in code step and the ECOES / Xoserve gate; 20 Dec 2026: + the one-off new password after the code -->
-<script src="/pricing-mfa.js?v=2026-12-20.1"></script>
+<script src="/pricing-mfa.js?v=2026-12-24.1"></script>
 <script src="/pricing-enquiry.js?v=2026-12-22.1"></script>
 <script src="/pricing-idle.js?v=2026-12-22.1"></script>
 <script src="/portal-switch.js?v=2026-12-22.1" data-portal="pricing"></script>
@@ -2165,6 +2173,8 @@ function subAllowed(sub) {
   // 15 Dec 2026 (CES): "only add this to my account 'zak'"; 16 Dec: Ben's too. A switch on the login
   // (profiles.pricing_multisite, staff_whoami's multisite). Before every other rule, the simplified desk's included.
   if (sub === 'multisite') return isMultisiteUser();
+  // 24 Dec 2026 (Zak): the login audit is his login's alone. The database refuses it to anybody else.
+  if (sub === 'admin:logins') return !!(ME && ME.login_audit);
   if (isSimple()) return SIMPLE_SUBS.has(sub); return isPricing() || BROKER_SUBS.has(sub);
 }
 const isMultisiteUser = () => typeof Multisite !== 'undefined' && Multisite.isOwner(ME);
@@ -2380,7 +2390,7 @@ const SECTIONS = {
   reference: { title: 'Reference', subs: [['ref:ldz', 'Gas postcode to LDZ'], ['ref:band', 'MPAN top line'], ['ref:topline', 'Top line check']] },
   settings:  { title: 'Settings', subs: [['team:staff', 'People'], ['admin:team', 'Account managers'], ['admin:customers', 'Add a customer'], ['admin:status', 'Status bar'],
                                          ['admin:products', 'Products'], ['admin:import', 'Import data'], ['admin:storage', 'Storage'],
-                                         ['admin:review', 'Manual review'], ['admin:password', 'Password']] },   // 28 Nov 2026 (round 4): Manual review
+                                         ['admin:review', 'Manual review'], ['admin:password', 'Password'], ['admin:logins', 'Login audit']] },   // 28 Nov 2026 (round 4): Manual review
 };
 const SIDE_ID = { mine: 'tab-mine', today: 'tab-today', requests: 'tab-req', pricing: 'tab-price', renewals: 'tab-ren', customers: 'tab-crm',
                   upload: 'tab-upload', nocontract: 'tab-nc', books: 'tab-books', reference: 'tab-ref' };
@@ -2475,6 +2485,7 @@ function openSection(sec, sub, arg) {
     if (sub === 'admin:team') admLoadTeam();
     if (sub === 'admin:customers') admLoadCustomers();
     if (sub === 'admin:status') admLoadStatus();
+    if (sub === 'admin:logins') admLoadLogins();
     if (sub === 'admin:review') reviewInit();   // 28 Nov 2026 (round 4)
   }
   if (pane === 'aq') aqInit();
@@ -2994,6 +3005,33 @@ async function adm(fn, args, what) {
   }
 }
 const admNote = (el, cls, msg) => { if (el) el.innerHTML = msg ? `<div class="note ${cls}">${msg}</div>` : ''; };
+
+// ---- login audit (24 Dec 2026, the Zak login only)
+const admWhen = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const admDay = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+function admBrowser(ua) {
+  if (!ua) return '';
+  const b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const o = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone or iPad' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return o ? `${b} on ${o}` : b;
+}
+async function admLoadLogins() {
+  const box = $('admLogins');
+  let A;
+  try { A = await adm('pricing_login_audit', {}, 'login audit'); }
+  catch (e) { box.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+  const dim = (t) => `<span style="color:var(--muted)">${t}</span>`;
+  const small = (t) => (t ? `<div style="font-size:11.5px;color:var(--muted)">${esc(t)}</div>` : '');
+  box.innerHTML = `<div class="scroll"><table><thead><tr><th>Person</th><th>Last signed in</th><th>IP address</th><th>Password last changed or reset</th>
+      <th>Security question</th></tr></thead><tbody>${(A.rows || []).map(r => `<tr>
+        <td><b>${esc(r.name)}</b>${r.disabled ? ' <span class="pill p-warn">login disabled</span>' : ''}${small(r.login)}</td>
+        <td>${r.last_login ? esc(admWhen(r.last_login)) + small(admBrowser(r.user_agent)) : dim('None recorded')}</td>
+        <td class="mono">${r.ip ? esc(r.ip) : ''}</td>
+        <td>${r.password_at ? esc(admWhen(r.password_at)) + small(r.password_by_them ? 'Changed by them, on this portal' : 'Reset, or changed on another CES portal') : dim('None recorded')}</td>
+        <td>${r.question_at ? 'Answered ' + esc(admDay(r.question_at)) + small('Asked again from ' + admDay(r.question_next)) : dim(A.question_on ? 'Asked at next sign-in' : 'Not switched on yet')}</td></tr>`).join('')}</tbody></table></div>
+    <div class="sub" style="margin:12px 0 0">Sign-ins to this portal are recorded from ${esc(A.since ? admDay(A.since) : 'today')}, and every password change or reset from 24 Dec 2026.
+      Forgotten a security answer? Reset it under Sign-in codes, top right.</div>`;
+}
 
 // ---- account managers
 let TEAM = [];

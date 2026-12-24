@@ -16,6 +16,11 @@
  * database also refuses the pricing engine to any session that passed the code after the rule came in until the
  * new password is set, so skipping this step in the browser gets nobody anywhere.
  *
+ * 24 Dec 2026 (Zak): THE SECURITY QUESTION. Every 3 months each login answers a security question, straight after the
+ * emailed code. The first time it chooses one from a list. While it is due the database does not accept a remembered
+ * device, so the code is always asked with it. All of it is decided in the database (mfa_question_status,
+ * mfa_question_give), and mfa_session_ok() refuses a session that owes an answer.
+ *
  * API:  CesMfa.gate(sb, me)   -> Promise<boolean>   true once this session is verified (or the server says the
  *                                                    step is switched off) and any new password is set; false if
  *                                                    the person signs out instead
@@ -25,7 +30,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2026-12-20.1';
+  var VERSION = '2026-12-24.1';
   var STORE = 'ces-mfa-device';
   var FN = 'mfa-email';
   var PW_FN = 'pricing-password';
@@ -38,15 +43,15 @@
     + 'padding:8vh 16px 24px;background:rgba(9,20,38,.78);font-family:inherit;color:#16242c}'
     + '.mfa-root *{box-sizing:border-box}'
     + '.mfa-card{width:100%;max-width:440px;background:#fff;border-radius:14px;padding:26px 26px 22px;box-shadow:0 24px 60px rgba(0,0,0,.35)}'
-    + '.mfa-card.wide{max-width:760px}'
+    + '.mfa-card.wide{max-width:960px}'
     + '.mfa-root h2{margin:0 0 6px;font-size:20px;line-height:1.25;font-weight:800;color:#0b2545;letter-spacing:0;text-transform:none}'
     + '.mfa-root h3{margin:20px 0 8px;font-size:14px;font-weight:800;color:#0b2545;letter-spacing:0;text-transform:none}'
     + '.mfa-root p{margin:0 0 14px;font-size:14px;line-height:1.5;color:#3b4a57}'
     + '.mfa-root label.mfa-lab{display:block;margin:0 0 6px;font-size:13px;font-weight:700;color:#16242c;text-transform:none;letter-spacing:0}'
-    + '.mfa-root input.mfa-in{display:block;width:100%;height:46px;padding:0 13px;border:1.5px solid #8794a4;border-radius:9px;'
+    + '.mfa-root .mfa-in{display:block;width:100%;height:46px;padding:0 13px;border:1.5px solid #8794a4;border-radius:9px;'
     + 'font:inherit;font-size:16px;color:#16242c;background:#fff}'
     + '.mfa-root input.mfa-code{font-size:24px;letter-spacing:6px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}'
-    + '.mfa-root input.mfa-in:focus{outline:3px solid #9cc2ff;outline-offset:1px;border-color:#1558d6}'
+    + '.mfa-root .mfa-in:focus{outline:3px solid #9cc2ff;outline-offset:1px;border-color:#1558d6}'
     + '.mfa-root label.mfa-check{display:flex;align-items:center;gap:9px;margin:14px 0 0;font-size:14px;font-weight:500;color:#16242c;'
     + 'text-transform:none;letter-spacing:0;cursor:pointer}'
     + '.mfa-root label.mfa-check input{width:18px;height:18px;flex:none;padding:0;margin:0}'
@@ -160,6 +165,18 @@
     return r.data || {};
   }
 
+  /** 24 Dec 2026: the security question. fn not on the server yet = the rule is not installed, so nothing is due.
+   *  Any other failure throws: the desk does not open on a guess. */
+  async function qRpc(sb, fn, args) {
+    var r = await sb.rpc(fn, args);
+    if (r.error) {
+      if (r.error.code === 'PGRST202' && fn === 'mfa_question_status') { console.warn('mfa_question_status is not on the server yet: no security question asked'); return { due: false }; }
+      var e = new Error('Could not check your security question. Check your connection and try again.');
+      e.status = r.error.code; throw e;
+    }
+    return r.data || {};
+  }
+
   function overlay(wide) {
     addCss();
     var card = h('div', { class: 'mfa-card' + (wide ? ' wide' : '') });
@@ -189,7 +206,7 @@
     opts = opts || {};
     var uid = (me && me.user_id) || '';
     return new Promise(function (resolve) {
-      var ui = null, st = null, resendAt = 0, timer = null;
+      var ui = null, st = null, qs = {}, resendAt = 0, timer = null;
       function done(ok) { if (timer) clearInterval(timer); if (ui) ui.close(); resolve(ok); }
       function foot() {
         return h('div', { class: 'mfa-foot' }, [
@@ -300,7 +317,8 @@
         });
         draw([
           h('h2', { id: 'mfaTitle', text: 'One more step' }),
-          h('p', { text: 'To open the pricing portal we will email a 6-digit code to ' + st.email + '.' }),
+          h('p', { text: 'To open the pricing portal we will email a 6-digit code to ' + st.email + '.'
+            + (qs.due ? ' Every 3 months we also ask a security question, straight after the code.' : '') }),
           h('div', { class: 'mfa-row' }, [go]),
           h('p', { class: 'mfa-mute', style: 'margin:14px 0 0;font-size:13px', text: 'No longer use that mailbox? Ask a portal admin to reset your sign-in codes.' }),
         ]);
@@ -308,7 +326,51 @@
 
       // 20 Dec 2026 (Zak): the new password comes straight after the code is confirmed (or a remembered device lets
       // this browser skip the code). Only a login the database says must (mfa_password_status) sees it.
+      // 24 Dec 2026 (Zak): and before that, every 3 months, the security question.
       async function afterCode() {
+        try { qs = await qRpc(sb, 'mfa_question_status'); }
+        catch (e) { return failed(e, afterCode); }
+        if (qs.due === true) return qs.needs_code ? challengeStep() : questionStep();
+        afterQuestion();
+      }
+
+      function questionStep() {
+        var fresh = !qs.question;
+        var form = h('form', { id: 'mfaQForm', novalidate: true, autocomplete: 'off' });
+        var pick = fresh ? h('select', { class: 'mfa-in', id: 'mfaQPick' }, [h('option', { value: '', text: 'Choose a question' })]
+          .concat((qs.choices || []).map(function (c) { return h('option', { value: c, text: c }); }))) : null;
+        var input = h('input', { class: 'mfa-in', id: 'mfaQAns', type: 'text', autocomplete: 'off', autocapitalize: 'off',
+          spellcheck: 'false', maxlength: '100', 'aria-describedby': 'mfaQHelp' });
+        var go = h('button', { class: 'mfa-btn', type: 'submit', id: 'mfaQGo', text: fresh ? 'Save my answer' : 'Continue' });
+        form.addEventListener('submit', async function (ev) {
+          ev.preventDefault();
+          if (go.disabled) return;
+          if (pick && !pick.value) { note(ui.card, 'err', 'Choose a question from the list.'); pick.focus(); return; }
+          if (!input.value.trim()) { note(ui.card, 'err', 'Type your answer.'); input.focus(); return; }
+          note(ui.card, '', '');
+          busy(go, true, 'Checking...');
+          var out;
+          try { out = await qRpc(sb, 'mfa_question_give', { p_answer: input.value, p_question: pick ? pick.value : null }); }
+          catch (e) { out = { error: e.message }; }
+          if (out.ok) return afterQuestion();
+          busy(go, false);
+          note(ui.card, 'err', out.error || 'That did not work. Try again.');
+          if (out.locked) { go.disabled = true; input.disabled = true; } else { input.select(); input.focus(); }
+        });
+        (fresh ? [h('label', { class: 'mfa-lab', for: 'mfaQPick', text: 'Question' }), pick] : [])
+          .concat([h('label', { class: 'mfa-lab' + (fresh ? ' mfa-gap' : ''), for: 'mfaQAns', text: fresh ? 'Your answer' : qs.question }), input,
+            h('p', { id: 'mfaQHelp', class: 'mfa-mute', style: 'margin:8px 0 0;font-size:13px', text: 'Capitals, spaces and punctuation do not matter.'
+              + (fresh ? ' It is stored scrambled, so nobody at CES can read it back to you.' : ' Forgotten it? Ask a portal admin to reset it.') }),
+            h('div', { class: 'mfa-row' }, [go])]).forEach(function (k) { form.appendChild(k); });
+        draw([
+          h('h2', { id: 'mfaTitle', text: fresh ? 'Set up your security question' : 'Your security question' }),
+          h('p', { text: fresh ? 'Choose a question only you can answer. We ask it every 3 months, along with the code sent to your email.'
+            : 'We ask this every 3 months, along with the code sent to your email.' }),
+          form,
+        ]);
+      }
+
+      async function afterQuestion() {
         var pw;
         try { pw = await pwStatus(sb); }
         catch (e) { return failedPw(e); }
@@ -318,9 +380,9 @@
       function failedPw(e) {
         draw([
           h('h2', { id: 'mfaTitle', text: 'New password' }),
-          h('p', { text: 'Your sign-in code was accepted.' }),
+          h('p', { text: 'Your sign-in was accepted.' }),
           h('div', { class: 'mfa-err', role: 'alert', text: e.message }),
-          h('div', { class: 'mfa-row' }, [h('button', { class: 'mfa-btn', type: 'button', id: 'mfaPwRetry', text: 'Try again', on: { click: afterCode } })]),
+          h('div', { class: 'mfa-row' }, [h('button', { class: 'mfa-btn', type: 'button', id: 'mfaPwRetry', text: 'Try again', on: { click: afterQuestion } })]),
         ]);
       }
       function loginName() {
@@ -428,10 +490,13 @@
       }
 
       async function start() {
-        try { st = await call(sb, { action: 'status', device: deviceFor(uid) }); }
-        catch (e) { return failed(e, start); }
-        if (st.verified) return afterCode();
-        if (deviceFor(uid)) dropDevice(uid);          // the token we held was not accepted: expired, forgotten or reset
+        // While the security question is due a remembered device is not offered, so the code is asked with it.
+        try {
+          qs = await qRpc(sb, 'mfa_question_status');
+          st = await call(sb, { action: 'status', device: qs.needs_code ? '' : deviceFor(uid) });
+        } catch (e) { return failed(e, start); }
+        if (st.verified && !qs.needs_code) return afterCode();
+        if (deviceFor(uid) && !qs.needs_code) dropDevice(uid);          // the token we held was not accepted: expired, forgotten or reset
         if (st.required === false) { console.warn('sign-in codes are switched off on the server (mfa_settings.ui_required)'); return done(true); }
         if (st.enrolled) challengeStep(); else enrolStep();
       }
@@ -449,11 +514,11 @@
     function closeBtn() { return h('button', { class: 'mfa-btn mfa-ghost', type: 'button', text: 'Close', on: { click: shut } }); }
     ui.card.appendChild(h('h2', { id: 'mfaTitle', text: 'Sign-in codes' }));
     ui.card.appendChild(h('p', { text: 'Loading...' }));
-    var mine, people = null, st;
+    var mine, people = null, asked = {}, st;
     try {
       st = await call(sb, { action: 'status', device: deviceFor(uid) });
       mine = await call(sb, { action: 'devices' });
-      if (st.admin) people = (await call(sb, { action: 'admin_list' })).people || [];
+      if (st.admin) { people = (await call(sb, { action: 'admin_list' })).people || []; asked = await qRpc(sb, 'mfa_question_admin'); }
     } catch (e) {
       ui.card.textContent = '';
       ui.card.appendChild(h('h2', { id: 'mfaTitle', text: 'Sign-in codes' }));
@@ -490,14 +555,20 @@
             h('td', { text: p.email || 'not set up yet' }), h('td', { text: p.devices ? p.devices + ' remembered' : '' }),
             // 20 Dec 2026: who has set the new password (mfa_admin_overview, migration 20261220_01)
             h('td', { text: p.password_due === true ? 'not yet' : (p.password_changed_at ? 'set ' + when(p.password_changed_at) : '') }),
-            h('td', null, [p.email ? h('button', { class: 'mfa-link', type: 'button', text: 'Reset', on: { click: async function () {
+            // 24 Dec 2026: the security question, and a reset for a forgotten answer
+            h('td', null, asked[p.user_id] ? ['answered ' + when(asked[p.user_id]) + ' ', h('button', { class: 'mfa-link', type: 'button', text: 'Reset question', on: { click: async function () {
+              if (!root.confirm('Reset the security question for ' + (p.name || p.login) + '? They will choose a new one, after the emailed code, the next time they sign in.')) return;
+              try { asked = await qRpc(sb, 'mfa_question_admin', { p_reset: p.user_id }); paint('Security question reset for ' + (p.name || p.login) + '.'); }
+              catch (e) { note(ui.card, 'err', e.message); }
+            } } })] : ['not set up yet']),
+            h('td', null, [p.email ? h('button', { class: 'mfa-link', type: 'button', text: 'Reset codes', on: { click: async function () {
               if (!root.confirm('Reset sign-in codes for ' + (p.name || p.login) + '? They will choose a mailbox again the next time they sign in, and their remembered devices are forgotten.')) return;
               try { await call(sb, { action: 'admin_reset', user_id: p.user_id }); people = (await call(sb, { action: 'admin_list' })).people || []; paint('Reset. ' + (p.name || p.login) + ' sets up again at the next sign-in.'); }
               catch (e) { note(ui.card, 'err', e.message); }
             } } }) : null]),
           ]));
         });
-        ui.card.appendChild(h('div', { class: 'mfa-scroll' }, [h('table', null, [h('thead', null, [h('tr', null, [h('th', { text: 'Person' }), h('th', { text: 'Login' }), h('th', { text: 'Codes go to' }), h('th', { text: 'Devices' }), h('th', { text: 'New password' }), h('th', { text: '' })])]), pb])]));
+        ui.card.appendChild(h('div', { class: 'mfa-scroll' }, [h('table', null, [h('thead', null, [h('tr', null, [h('th', { text: 'Person' }), h('th', { text: 'Login' }), h('th', { text: 'Codes go to' }), h('th', { text: 'Devices' }), h('th', { text: 'New password' }), h('th', { text: 'Security question' }), h('th', { text: '' })])]), pb])]));
       }
       ui.card.appendChild(h('div', { class: 'mfa-foot' }, [closeBtn(), h('span', { class: 'mfa-mute', style: 'font-size:12.5px', text: 'Sign-in codes ' + VERSION })]));
       if (msg) note(ui.card, 'ok', msg);
