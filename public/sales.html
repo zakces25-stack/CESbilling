@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Readable in a plain fetch of the URL, so "which build is live" needs no login. Bump on every push. -->
-  <meta name="build" content="sales 2026-12-24a" /><!-- isdp-18dec -->
+  <meta name="build" content="sales 2026-12-24b" /><!-- isdp-18dec -->
 <style>/* 18 Dec 2026: the COT portal is switched off (ISDP audit C3). The elements stay so nothing that looks them up breaks. */
 [data-cot-off]{display:none !important}</style>
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://api.simplylookupadmin.co.uk; frame-src 'self' blob: data: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';" />
@@ -9269,47 +9269,75 @@
     }
 
     // ── Live remote worker tracking (16 Dec 2026, management login only) ──
-    // CES's Office TV presence board (presence-board.html) in a frame. This page asks the
-    // presence-board edge function every 30 seconds with the signed-in session and passes each
-    // answer into the frame by postMessage; the frame holds no session of its own. The function
-    // checks the login itself (presence_board_allowed(): exec_view, not a broker, not an admin),
-    // and the Microsoft 365 client secret never leaves Supabase Vault. It asks only while the tab
-    // is on screen: another tab, another view, a hidden browser tab or a sign-out stops it.
-    var PB_VERSION = '2026-12-24.1';   // must equal presence-board.html's build meta
-    var _PB = { timer:null, busy:false, last:null };
+    // CES's Office TV presence board (presence-board.html) in a frame. This page follows the
+    // presence-board edge function with the signed-in session: one request stays open for two
+    // minutes and brings the statuses every second (so a day is about 720 requests, not 86,400),
+    // then the next one opens. Each answer goes into the frame by postMessage; the frame holds no
+    // session of its own. The function checks the login itself, on every request
+    // (presence_board_allowed(): exec_view, not a broker, not an admin), and the Microsoft 365
+    // client secret never leaves Supabase Vault. It runs only while the tab is on screen: another
+    // tab, another view, a hidden browser tab or a sign-out stops it.
+    var PB_VERSION = '2026-12-24.2';   // must equal presence-board.html's build meta
+    var PB_RETRY = 5000;               // after a request that brought nothing
+    var PB_QUIET = 25000;              // give up on a request that has gone silent for this long
+    var _PB = { timer:null, run:0, on:false, reader:null, last:null };
     function _pbFrame(){ return document.getElementById('pbFrame'); }
     function _pbOnScreen(){
       var p = document.getElementById('ceoPane-presence');
       return !!(p && p.classList.contains('active') && p.offsetParent !== null && !document.hidden && currentUser && currentUser.execOnly);
     }
     function _pbPost(msg){ var f = _pbFrame(); if(f && f.contentWindow) f.contentWindow.postMessage(msg, location.origin); }
-    function _pbStop(){ if(_PB.timer){ clearTimeout(_PB.timer); _PB.timer = null; } }
-    function _pbStart(){ _pbStop(); _pbPoll(); }
-    async function _pbPoll(){
+    function _pbSend(msg){ _PB.last = msg; _pbPost(msg); }
+    function _pbDrop(stream){ try { if(stream) stream.cancel().catch(function(){}); } catch(e){ /* already closed */ } }
+    function _pbStop(){
+      _PB.run++; _PB.on = false;
+      if(_PB.timer){ clearTimeout(_PB.timer); _PB.timer = null; }
+      if(_PB.reader){ _pbDrop(_PB.reader); _PB.reader = null; }
+    }
+    function _pbStart(){ _pbStop(); _pbFollow(); }
+    function _pbWithin(promise){
+      var t;
+      return Promise.race([promise, new Promise(function(_, no){ t = setTimeout(function(){ no(new Error('no answer in time')); }, PB_QUIET); })])
+        .finally(function(){ clearTimeout(t); });
+    }
+    async function _pbFollow(){
       _PB.timer = null;
-      if(_PB.busy || !_pbOnScreen()) return;
-      _PB.busy = true;
-      var msg, wait = 30000;
+      if(!_pbOnScreen()){ _PB.on = false; return; }
+      _PB.on = true;
+      var run = ++_PB.run, began = Date.now(), got = false, status = 0, reader = null, late = false;
       try {
-        var r = await sb.functions.invoke('presence-board', { body: {} });
+        var asked = sb.functions.invoke('presence-board', { body: { stream: true } });
+        asked.then(function(x){ if((late || run !== _PB.run) && x.data && x.data.body) _pbDrop(x.data.body); }, function(){});
+        var r = await _pbWithin(asked);
+        if(run !== _PB.run) return;
         if(r.error){
           // supabase-js puts a non-2xx answer in error.context, not in data
-          var ctx = r.error.context, st = ctx && typeof ctx.status === 'number' ? ctx.status : 0;
-          msg = { type:'presence-error', status: st, at: Date.now() };
-          wait = 15000;
-        } else {
-          msg = { type:'presence-data', data: r.data, at: Date.now() };
-          if(r.data && r.data.poll_seconds) wait = Math.max(15, Number(r.data.poll_seconds) || 30) * 1000;
+          var ctx = r.error.context; status = ctx && typeof ctx.status === 'number' ? ctx.status : 0;
+        } else if(r.data && r.data.body){
+          reader = _PB.reader = r.data.body.getReader();
+          var dec = new TextDecoder(), buf = '', cut;
+          for(;;){
+            var part = await _pbWithin(reader.read());
+            if(run !== _PB.run) return;
+            if(part.done) break;
+            if(!_pbOnScreen()){ _pbStop(); return; }
+            buf += dec.decode(part.value, { stream: true });
+            while((cut = buf.indexOf('\n\n')) >= 0){
+              var block = buf.slice(0, cut); buf = buf.slice(cut + 2);
+              if(block.indexOf('data: ') !== 0) continue;   // a keep-alive line
+              _pbSend({ type:'presence-data', data: JSON.parse(block.slice(6)), at: Date.now() });
+              got = true;
+            }
+          }
         }
-      } catch(e){
-        msg = { type:'presence-error', status: 0, at: Date.now() };
-        wait = 15000;
+      } catch(e){ late = true; console.warn('Presence board:', e && e.message); }
+      if(run !== _PB.run) return;
+      _pbDrop(reader); _PB.reader = null;
+      if(!got){
+        _pbSend({ type:'presence-error', status: status, at: Date.now() });
+        if(status === 401 || status === 403){ _PB.on = false; return; }   // asking again won't help
       }
-      _PB.busy = false;
-      _PB.last = msg;
-      _pbPost(msg);
-      if(msg.type === 'presence-error' && (msg.status === 401 || msg.status === 403)) return;   // asking again won't help
-      if(_pbOnScreen()) _PB.timer = setTimeout(_pbPoll, wait);
+      _PB.timer = setTimeout(_pbFollow, got && Date.now() - began > PB_RETRY ? 0 : PB_RETRY);
     }
     function renderMgmtPresence(){
       _mgEnsureCss();
@@ -9317,7 +9345,7 @@
       if(!_pbFrame()){
         if(_PB.last && _PB.last.type !== 'presence-data') _PB.last = null;   // a new frame starts from statuses, never an old error
         var full = document.fullscreenEnabled ? '<button type="button" class="mg-btn" id="pbFullBtn" onclick="pbFullScreen()">Full screen</button>' : '';
-        pane.innerHTML = '<div class="pb-head"><p class="mg-note">Microsoft Teams status for the remote team, updated every 30 seconds. '
+        pane.innerHTML = '<div class="pb-head"><p class="mg-note">Microsoft Teams status for the remote team, updated every second. '
           + 'Teams shows Away after a few idle minutes, so read it as who is free for a call, not hours worked. '
           + 'Only calls, meetings, presenting, focusing and do not disturb count as busy: a plain Busy from the calendar shows as Available. '
           + 'Calls on 8x8 don\'t show in Teams, so someone on an 8x8 call can still show as Available.</p>' + full + '</div>'
@@ -9342,7 +9370,8 @@
       var f = _pbFrame(); if(f) _pbPost({ type:'presence-fullscreen', on: document.fullscreenElement === f });
     });
     document.addEventListener('visibilitychange', function(){
-      if(!document.hidden && !_PB.timer && !_PB.busy && _pbOnScreen()) _pbPoll();
+      if(document.hidden){ if(_PB.on) _pbStop(); }
+      else if(!_PB.on && _pbOnScreen()) _pbFollow();
     });
 
     // ── data ──

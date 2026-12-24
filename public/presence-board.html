@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="build" content="presence-board 2026-12-24.1">
+<meta name="build" content="presence-board 2026-12-24.2">
 <meta name="robots" content="noindex, nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
 <meta name="color-scheme" content="dark">
@@ -14,11 +14,11 @@
   Live remote worker tracking (16 Dec 2026): CES's Office TV presence board (board.html), shown
   inside the sales portal for the management login (Management > Live remote worker tracking).
 
-  This page holds no session and makes no requests. sales.html asks the presence-board edge
-  function every 30 seconds with the signed-in management session and passes each answer in by
+  This page holds no session and makes no requests. sales.html follows the presence-board edge
+  function, which sends the statuses every second, and passes each one in by
   postMessage (same origin, from the parent window only). The board itself is the TV board's:
   same layout, same colours, same wording, same rule that old data must never look current.
-  Up to date with the TV board's v4 (24 Dec 2026): phone numbers under the names.
+  Up to date with the TV board's v4 (24 Dec 2026): phone numbers and 8x8 extensions under the names.
 -->
 <style>
 @font-face {
@@ -162,6 +162,8 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
 .extra { display: flex; gap: .7em; margin-top: .2em; font-size: calc(var(--status) * .86); line-height: 1.2; color: var(--ink-muted); white-space: nowrap; overflow: hidden; }
 .extra:empty { display: none; }
 .phone { flex: none; font-variant-numeric: tabular-nums; letter-spacing: .03em; }
+.ext { font-weight: 700; color: var(--ink); }
+.num + .ext { margin-left: .6em; }
 .note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .phone + .note::before { content: "·"; margin-right: .7em; }
 .status { font-size: var(--status); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--c); white-space: nowrap; }
@@ -225,6 +227,8 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
     failedSince: 0,
     blocked: null,    // "direct" | "signed-out" | "not-allowed"
   };
+  let shown = null;        // what the rows were last drawn from: they're redrawn only when it changes
+  let bannerShown = null;  // same for the banner
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -241,8 +245,13 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
     badge.setAttribute("aria-hidden", "true");
     badge.innerHTML = '<svg viewBox="0 0 24 24">' + (ICONS[p.icon] || "") + "</svg>";
     const who = el("span", "who");
-    const extra = el("span", "extra");  // small line under the name: phone number, then any note
-    if (p.phone) extra.append(el("span", "phone", String(p.phone)));
+    const extra = el("span", "extra");  // small line under the name: phone number and extension, then any note
+    if (p.phone || p.extension) {
+      const phone = el("span", "phone");
+      if (p.phone) phone.append(el("span", "num", String(p.phone)));
+      if (p.extension) phone.append(el("b", "ext", "Ex " + p.extension));
+      extra.append(phone);
+    }
     if (p.note) extra.append(el("span", "note", String(p.note)));
     who.append(el("span", "name", String(p.name || "")), extra);
     li.append(badge, who, el("span", "status", String(p.label || "")));
@@ -251,13 +260,18 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
 
   // headline: what the room needs to know. detail: the reason, for whoever fixes it.
   function banner(headline, detail, isError) {
+    const key = headline ? [headline, detail || "", isError ? 1 : 0].join("\n") : "";
+    if (key === bannerShown) return;
+    bannerShown = key;
     const b = $("banner");
     b.hidden = !headline;
     b.replaceChildren();
-    if (!headline) return;
-    b.append(el("strong", null, headline));
-    if (detail) b.append(" ", el("span", null, detail));
-    b.classList.toggle("info", !isError);
+    if (headline) {
+      b.append(el("strong", null, headline));
+      if (detail) b.append(" ", el("span", null, detail));
+      b.classList.toggle("info", !isError);
+    }
+    layout();  // the banner's height changes the space left for the board
   }
 
   // Fit everyone on screen, choosing the column count that gives the biggest names.
@@ -284,6 +298,9 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
 
   function renderRows() {
     const people = S.data && Array.isArray(S.data.people) ? S.data.people : [];
+    const drawn = JSON.stringify([!S.data, people]);
+    if (drawn === shown) return;   // this runs every second
+    shown = drawn;
     board.replaceChildren(...people.map(rowFor));
     $("empty").hidden = !(S.data && people.length === 0);
     if (!S.data) {
@@ -308,7 +325,7 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
     const title = m.title || "Remote team";
     $("title").textContent = title;
     document.title = title + " - Live remote worker tracking";
-    const staleAfter = Number(m.stale_after) || 90;
+    const staleAfter = Number(m.stale_after) || 30;
     const stale = !!S.data && (Date.now() - S.goodAt) / 1000 > staleAfter;
     const reason = S.problem ? "Reason: " + S.problem + "." : "";
     let grey = stale;
@@ -333,7 +350,8 @@ main { flex: 1; min-height: 0; padding: 1.2vh 3vw 0; }
     }
     board.classList.toggle("stale", grey);
     $("updated").textContent = S.data ? "Updated " + hhmmss.format(new Date(S.data.updated * 1000)) : "Waiting for the first update";
-    $("cadence").textContent = "Status from Microsoft Teams, checked every " + (Number(m.poll_seconds) || 30) + " seconds";
+    $("cadence").textContent = "Status from Microsoft Teams, checked " +
+      ((Number(m.poll_seconds) || 1) === 1 ? "every second" : "every " + m.poll_seconds + " seconds");
   }
 
   function receive(msg) {
